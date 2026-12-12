@@ -23,11 +23,15 @@ const bootloader_settings_t const * const mp_bootloader_settings = (bootloader_s
 
 static inline void StartApplication(uint32_t start_addr)
 {
-    __asm volatile("LDR   R2, [R0]\t\n"
+    __asm volatile(
+          "LDR   R2, [%0]\t\n"
           "MSR   MSP, R2\t\n"
-          "LDR   R3, [R0, #0x00000004]\t\n"
+          "LDR   R3, [%0, #0x00000004]\t\n"
           "BX    R3\t\n"
-          ".ALIGN\t\n");
+          ".ALIGN\t\n"
+          :
+          : "r" (start_addr)
+          : "r2", "r3");
 }
 
 

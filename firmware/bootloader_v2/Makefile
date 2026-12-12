@@ -67,7 +67,7 @@ INCLUDE_PATHS +=  $(SDK_PATH)softdevice/common/softdevice_handler
 
 DEPLOY_PATH = './../../../../OneDrive/InsideRide/Builds/'
 
-DEVICE_VARIANT = xxAA
+DEVICE_VARIANT = xxaa
 TARGET_DEVICE = nRF51422_xxAA
 USE_SOFTDEVICE = s310
 SOFTDEVICE = $(SDK_PATH)/s310_nrf51422_2.0.1_softdevice.hex
@@ -91,8 +91,8 @@ debug : LDFLAGS += -u _printf_float				# Required to printf a float.
 # Define the Software Revision.
 ############################################
 SW_REVISION_MAJ := 1
-SW_REVISION_MIN := 2
-SW_REVISION_BLD := 0
+SW_REVISION_MIN := 3
+SW_REVISION_BLD := 1
 
 # Update project name to include the build.
 PROJECT_NAME := $(PROJECT_NAME)_$(SW_REVISION_MAJ)_$(SW_REVISION_MIN)_$(SW_REVISION_BLD)

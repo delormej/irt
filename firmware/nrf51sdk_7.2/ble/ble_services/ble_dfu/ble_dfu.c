@@ -456,11 +456,14 @@ uint32_t ble_dfu_init(ble_dfu_t * p_dfu, ble_dfu_init_t * p_dfu_init)
     ble_uuid_t service_uuid;
     uint32_t   err_code;
 
+    // Custom Inside Ride DFU base UUID (0000xxxx-6972-4d30-a1b2-496e73696465)
+    // Replaces Nordic Legacy DFU base UUID (0000xxxx-1212-efde-1523-785feabcd123)
+    // which is on Chrome's Web Bluetooth GATT blocklist.
     const ble_uuid128_t base_uuid128 =
     {
         {
-            0x23, 0xD1, 0xBC, 0xEA, 0x5F, 0x78, 0x23, 0x15,
-            0xDE, 0xEF, 0x12, 0x12, 0x00, 0x00, 0x00, 0x00
+            0x65, 0x64, 0x69, 0x73, 0x6E, 0x49, 0xB2, 0xA1,
+            0x30, 0x4D, 0x72, 0x69, 0x00, 0x00, 0x00, 0x00
         }
     };
 

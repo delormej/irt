@@ -5,7 +5,9 @@
 #
 ###############################################################################
 # As of Feb-2018 I needed to add SHELL otherwise make: Interrupt/Exception caught
+ifeq ($(OS),Windows_NT)
 SHELL=C:/Windows/System32/cmd.exe
+endif
 SDK_PATH = ../nrf51sdk_7.2/
 TEMPLATE_PATH = $(SDK_PATH)toolchain/gcc/
 
@@ -61,7 +63,7 @@ INCLUDE_PATHS += $(SDK_PATH)ble/ble_error_log/
 DEPLOY_PATH = './../../../../Google Drive/Firmware/'
 DEPLOY_PATH2 = './../../../../OneDrive/InsideRide/Builds/'
 
-DEVICE_VARIANT = xxAA
+DEVICE_VARIANT = xxaa
 USE_SOFTDEVICE = s310
 SOFTDEVICE = $(SDK_PATH)/s310_nrf51422_2.0.1_softdevice.hex
 TARGET_DEVICE = nRF51422_xxAA
@@ -129,13 +131,16 @@ PROJECT_NAME := $(PROJECT_NAME)_$(SW_REVISION_MAJ)_$(SW_REVISION_MIN)_$(SW_REVIS
 
 include $(TEMPLATE_PATH)Makefile.common
 
-DEPLOY_SCRIPT = ..\..\python\deploy\deploy.py 
+DEPLOY_SCRIPT = ../../python/deploy/deploy.py
+PYTHON ?= python3
 
 debug: all 
 
-deploy:
-	python $(DEPLOY_SCRIPT) $(BIN) 
-	cp $(OUTPUT_PATH)$(OUTPUT_NAME).zip $(DEPLOY_PATH2)$(OUTPUT_NAME).zip
+package: all
+	$(PYTHON) $(DEPLOY_SCRIPT) $(BIN)
+
+deploy: package
+	@if [ -d $(DEPLOY_PATH2) ]; then cp $(OUTPUT_PATH)$(OUTPUT_NAME).zip $(DEPLOY_PATH2)$(OUTPUT_NAME).zip; fi
 
 ############################################
 # Flashes both the bootloader & app.
@@ -146,4 +151,4 @@ flash-all:
 name:
 	@echo $(PROJECT_NAME)
 
-.PHONY: debug deploy name prep
+.PHONY: debug package deploy name prep

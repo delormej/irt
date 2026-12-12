@@ -1,4 +1,16 @@
-GNU_INSTALL_ROOT := /usr/local/gcc-arm-none-eabi-4_8-2014q1
-GNU_VERSION := 4.8.3
-GNU_PREFIX := arm-none-eabi
+# Use TOOLCHAIN_PATH if provided (with trailing slash); otherwise rely on PATH.
+TOOLCHAIN_PATH ?=
+
+MAKE_BUILD_FOLDER = @mkdir -p $(OUTPUT_PATH)
+
+GDB_PORT_NUMBER = 2331
+NRFJPROG = nrfjprog $(NRFJPROG_OPTIONS)
+
+clean:
+	rm -rf $(OUTPUT_PATH) *.jlink JLink.log .gdbinit
+
+$(OUTPUT_PATH):
+	mkdir -p $(OUTPUT_PATH)
+
+.PHONY: clean
 
