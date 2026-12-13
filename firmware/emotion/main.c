@@ -77,7 +77,7 @@
 #ifdef ENABLE_DEBUG_LOG
 #define SCHED_QUEUE_SIZE                32
 #else // ENABLE_DEBUG_LOG
-#define SCHED_QUEUE_SIZE                8                                          /**< Maximum number of events in the scheduler queue. */
+#define SCHED_QUEUE_SIZE                16                                         /**< Maximum number of events in the scheduler queue. */
 #endif // ENABLE_DEBUG_LOG
 #define SCHED_MAX_EVENT_DATA_SIZE       MAX(APP_TIMER_SCHED_EVT_SIZE,\
                                             BLE_STACK_HANDLER_SCHED_EVT_SIZE)       /**< Maximum size of scheduler events. */
@@ -1726,15 +1726,46 @@ static uint32_t check_reset_reason()
 	return reason;
 }
 
+static volatile bool m_sd_evt_scheduled = false;
+
+static void coalesced_sd_evt_get(void * p_event_data, uint16_t event_size)
+{
+	UNUSED_PARAMETER(p_event_data);
+	APP_ERROR_CHECK_BOOL(event_size == 0);
+	m_sd_evt_scheduled = false;
+	__asm__ volatile("" ::: "memory");
+	intern_softdevice_events_execute();
+}
+
+static uint32_t coalesced_sd_evt_schedule(void)
+{
+	if (m_sd_evt_scheduled)
+	{
+		return NRF_SUCCESS;
+	}
+
+	uint32_t err_code = app_sched_event_put(NULL, 0, coalesced_sd_evt_get);
+	if (err_code == NRF_SUCCESS)
+	{
+		m_sd_evt_scheduled = true;
+	}
+	return err_code;
+}
+
 /**@brief	Initializes the Nordic Softdevice.  This must be done before
  * 			initializing ANT/BLE or calling any softdevice functions.
  */
 static void s310_init()
 {
 	uint32_t err_code;
+	static uint32_t ble_evt_buffer[CEIL_DIV(BLE_STACK_EVT_MSG_BUF_SIZE, sizeof(uint32_t))];
 
-	// Initialize SoftDevice
-	SOFTDEVICE_HANDLER_INIT(NRF_CLOCK_LFCLKSRC_RC_250_PPM_4000MS_CALIBRATION, true);
+	// Initialize SoftDevice with coalesced scheduler callback so SWI2 bursts occupy at most 1 slot.
+	err_code = softdevice_handler_init(NRF_CLOCK_LFCLKSRC_RC_250_PPM_4000MS_CALIBRATION,
+	                                   ble_evt_buffer,
+	                                   sizeof(ble_evt_buffer),
+	                                   coalesced_sd_evt_schedule);
+	APP_ERROR_CHECK(err_code);
 
     // Subscribe for system events.
     err_code = softdevice_sys_evt_handler_set(sys_evt_dispatch);

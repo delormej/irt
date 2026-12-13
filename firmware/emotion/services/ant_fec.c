@@ -19,7 +19,7 @@
 #include "resistance.h"
 #include "simulation.h"
 #include "ant_bike_power.h"
-#include "app_fifo.h"
+#include "fec_req_queue.h"
 #include "wahoo.h" // need a couple of defines from here.
 #include "debug.h"
 
@@ -77,16 +77,12 @@
 #define GAPOFFSET ((uint8_t) mp_user_profile->ca_mag_factors.gap_offset)
 
 //
-// Circular buffer to queue for page requests.
+// Deduplicating ring buffer for FE-C data page requests.
 //
-#define FIFO_BUFFER_SIZE 4
-static app_fifo_t request_queue;
-static uint8_t m_fifo_buffer[FIFO_BUFFER_SIZE];
+static fec_req_queue_t m_request_queue;
 
 static ant_ble_evt_handlers_t* mp_evt_handlers;
 static user_profile_t* mp_user_profile;
-
-static void queue_request(uint8_t);
 
 // Hold on to these pages to respond with when requested.
 static FEC_Page50 m_page50;
@@ -784,80 +780,75 @@ static void HandleSetServo(ant_evt_t * p_ant_evt) {
 	mp_evt_handlers->on_set_resistance(evt);
 }
 
-/**@brief   Queues a request to send a given page.
- */
-static void queue_request(uint8_t page_number)
-{
-    uint32_t err_code;
-    err_code = app_fifo_put(&request_queue, page_number);
-    
-    // If the queue was full, warn and move on.  We won't be able to respond to
-    // that request. 
-    if (err_code == NRF_ERROR_NO_MEM)
-    {
-        FE_LOG("[FE] queue_request : QUEUE FULL.\r\n"); 
-    }
-}
-
 /**@brief   Checks if there are requested pages queued to send.
  *          If so, sends the requested page.
  */
-static bool dequeue_request()
+static bool dequeue_request(void)
 {
     uint8_t page_number = 0;
-    if (app_fifo_get(&request_queue, &page_number) == NRF_ERROR_NOT_FOUND)
+    uint32_t err_code;
+
+    if (!fec_req_queue_peek(&m_request_queue, &page_number))
     {
-        // No message to send.
+        // No message to send (empty or yielding 1 tick to telemetry).
         return false;
-    } 
-    
+    }
+
     switch (page_number)
     {
         case ANT_COMMON_PAGE_80:
-            ant_common_page_transmit(ANT_FEC_TX_CHANNEL, ant_manufacturer_page);
+            err_code = ant_common_page_transmit(ANT_FEC_TX_CHANNEL, ant_manufacturer_page);
             break;
-            
+
         case ANT_COMMON_PAGE_81:
-            ant_common_page_transmit(ANT_FEC_TX_CHANNEL, ant_product_page);
+            err_code = ant_common_page_transmit(ANT_FEC_TX_CHANNEL, ant_product_page);
             break;
-            
+
         case FE_CAPABILITIES_PAGE:
-            FECapabilitiesDataPage_Send();
+            err_code = FECapabilitiesDataPage_Send();
             break;
-          
+
         case USER_CONFIGURATION_PAGE:
-            UserConfigurationPage_Send();
+            err_code = UserConfigurationPage_Send();
             break;
-            
+
         case WIND_RESISTANCE_PAGE:
-            sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE,
+            err_code = sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE,
                 (uint8_t*)&m_page50);
             break;
-        
+
         case TRACK_RESISTANCE_PAGE:
-            sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE,
+            err_code = sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE,
                 (uint8_t*)&m_page51);
             break;
 
         case COMMAND_STATUS_PAGE:
-            sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, 
-		      (uint8_t*)&m_last_command);       
+            err_code = sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE,
+                (uint8_t*)&m_last_command);
             break;
 
         case ANT_IRT_PAGE_SETTINGS:
-            IRTSettingsPage_Send();
-            break;    
+            err_code = IRTSettingsPage_Send();
+            break;
 
         case ANT_IRT_PAGE_POWER_ADJUST:
-            IRTSettingsPowerAdjustSend();
+            err_code = IRTSettingsPowerAdjustSend();
             break;
 
         default:
-            FE_LOG("[FE] dequeue_request, unrecognized page:%i.\r\n", 
-                page_number); 
+            FE_LOG("[FE] dequeue_request, unrecognized page:%i.\r\n",
+                page_number);
+            fec_req_queue_complete(&m_request_queue, true);
             return false;
     }
-    
+
+    if (err_code != NRF_SUCCESS)
+    {
+        FE_LOG("[FE] dequeue_request, page:%i tx err:0x%lx.\r\n",
+            page_number, (unsigned long)err_code);
+    }
+
+    fec_req_queue_complete(&m_request_queue, err_code == NRF_SUCCESS);
     return true;
 }
 
@@ -870,10 +861,8 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
 	// Assign callback for when resistance message is processed.	
     mp_evt_handlers = evt_handlers;
 
-    // Initialize the queue.
-    err_code = app_fifo_init(&request_queue, m_fifo_buffer, 
-        (uint16_t)sizeof(m_fifo_buffer));
-    APP_ERROR_CHECK(err_code);
+    // Initialize the request queue.
+    fec_req_queue_init(&m_request_queue);
 
     // Get a pointer to the user profile object.
     mp_user_profile = user_profile_get();
@@ -905,8 +894,7 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
  */
 void ant_fec_power_adjust_send(void)
 {
-    //IRTSettingsPowerAdjustSend
-    queue_request(ANT_IRT_PAGE_POWER_ADJUST);
+    fec_req_queue_enqueue(&m_request_queue, ANT_IRT_PAGE_POWER_ADJUST, 1);
 }
 
 /**@brief	Opens the ANT+ channel.
@@ -1044,8 +1032,13 @@ void ant_fec_rx_handle(ant_evt_t * p_ant_evt)
 				FE_LOG("[FE]:requesting data page: [%.2x]\r\n", 
                     p_mesg->ANT_MESSAGE_aucPayload[6]);
                 
-                // Add this to the request queue.
-                queue_request(p_mesg->ANT_MESSAGE_aucPayload[6]);
+                // Add this to the request queue (validates command_type, page, and tx_count).
+                if (!fec_req_queue_enqueue_page70(&m_request_queue, p_mesg->ANT_MESSAGE_aucPayload))
+                {
+                    FE_LOG("[FE] request ignored/dropped: page=0x%.2x cmd=0x%.2x\r\n",
+                        p_mesg->ANT_MESSAGE_aucPayload[6],
+                        p_mesg->ANT_MESSAGE_aucPayload[7]);
+                }
 				break;           
                 
             case ANT_IRT_PAGE_SETTINGS:

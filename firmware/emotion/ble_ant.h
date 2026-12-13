@@ -140,6 +140,6 @@ void ble_advertising_start(void);
 uint8_t encode_resistance_level(irt_context_t * p_power_meas);
 void cycling_power_send(irt_context_t * p_cps_meas);
 void ble_ant_resistance_ack(uint8_t op_code, uint16_t value);
-void ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page);
+uint32_t ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page);
 
 #endif // BLE_ANT_H__
