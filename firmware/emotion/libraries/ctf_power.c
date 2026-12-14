@@ -2,7 +2,6 @@
 */
 #include <stdbool.h>
 #include "math_private.h"
-#include <math.h>
 #include "string.h"
 #include "app_util.h"
 #include "ctf_power.h"
@@ -12,11 +11,11 @@
 #define CTF_ZERO_OFFSET             0x01
 #define EVENTS_PER_SECOND           4
 #define CTF_CADENCE_TIMEOUT_UNITS	6000				// 3 seconds * 1/2000 of a second.
-#define GET_TIMESTAMP(p_ctf)        (p_ctf->timestamp_msb << 8 | p_ctf->timestamp_lsb)
-#define GET_TICKS(p_ctf)            (p_ctf->torque_ticks_msb << 8 | p_ctf->torque_ticks_lsb)
-#define GET_SLOPE(p_ctf)            (p_ctf->slope_msb << 8 | p_ctf->slope_lsb)
-#define DELTA_ROLLOVER_16(prior, current)	(prior > current ? (UINT16_MAX ^ prior) + current : current - prior)  /** Handles the delta between 2 16 bit ints, addressing potential rollover. */
-#define DELTA_ROLLOVER_8(prior, current)	(prior > current ? (UINT8_MAX ^ prior) + current : current - prior)  /** Handles the delta between 2 8 bit ints, addressing potential rollover. */
+#define GET_TIMESTAMP(p_ctf)        ((uint16_t)((p_ctf)->timestamp_msb << 8 | (p_ctf)->timestamp_lsb))
+#define GET_TICKS(p_ctf)            ((uint16_t)((p_ctf)->torque_ticks_msb << 8 | (p_ctf)->torque_ticks_lsb))
+#define GET_SLOPE(p_ctf)            ((uint16_t)((p_ctf)->slope_msb << 8 | (p_ctf)->slope_lsb))
+#define DELTA_ROLLOVER_16(prior, current)	((uint16_t)((uint16_t)(current) - (uint16_t)(prior)))
+#define DELTA_ROLLOVER_8(prior, current)	((uint8_t)((uint8_t)(current) - (uint8_t)(prior)))
 #define ANT_BP_PAGE_CALIBRATION			0x01	// Calibration page
 #define ANT_BP_PAGE_CTF_MAIN            0x20    // Crank Torque Frequency Main Data Page
 
@@ -34,7 +33,10 @@ typedef struct
 } ctf_power_delta_t;
 
 static float get_torque(ctf_power_delta_t delta, uint16_t slope)
-{  
+{
+    if (delta.ticks == 0 || delta.time == 0)
+        return 0.0f;
+
     // The average torque per revolution of the pedal is calculated using the calibrated Offset parameter.
     float torque_frequency = (1.0f / ( (delta.time * 0.0005f) / delta.ticks)) - getCtfOffset(); // hz
 
@@ -46,6 +48,9 @@ static float get_torque(ctf_power_delta_t delta, uint16_t slope)
 
 static uint8_t get_cadence(ctf_power_delta_t delta)
 {
+    if (delta.events == 0 || delta.time == 0)
+        return 0;
+
     float cadence_period = (delta.time / delta.events) * 0.0005f; // Seconds
     return (uint8_t) ROUNDED_DIV(60, cadence_period); // Revs per minute (RPM)
 }
@@ -54,30 +59,25 @@ static int16_t get_watts(ant_bp_ctf_t* p_current, ctf_power_delta_t delta)
 {
     uint8_t cadence;
     float torque;
-    int16_t watts;
+    int16_t watts = 0;
 
     cadence = get_cadence(delta);
     if (cadence > 0)
     {
         torque = get_torque(delta, GET_SLOPE(p_current));
-        watts = roundl(torque * cadence * (MATH_PI/30)); // watts
+        float w = torque * cadence * (MATH_PI / 30.0f); // watts
+        if (w > 0.0f)
+        {
+            watts = (int16_t)(uint16_t)(w + 0.5f);
+        }
     }
-    else
-        watts = 0;
 
     return watts;
 }
 
 static ctf_power_delta_t get_ctf_delta_from_current(ant_bp_ctf_t* p_current, uint8_t events)
 {
-    ant_bp_ctf_t* p_previous;
-    
-    do
-    {
-        // dig back further, until you hit the end.
-        p_previous = (ant_bp_ctf_t*)speed_event_fifo_oldest(&ctf_main_page_fifo, events);
-        
-    } while(p_previous->page_number == 0 && --events > 0);
+    ant_bp_ctf_t* p_previous = (ant_bp_ctf_t*)speed_event_fifo_oldest(&ctf_main_page_fifo, events);
 
     ctf_power_delta_t delta = {
         .events = DELTA_ROLLOVER_8(p_previous->event_count, p_current->event_count),
@@ -120,6 +120,9 @@ int16_t ctf_get_average_power(uint8_t seconds)
     ant_bp_ctf_t* p_current;
     ctf_power_delta_t delta;
     int16_t watts = 0;
+
+    if (ctf_main_page_fifo.count < 2)
+        return 0;
 
     p_current = get_current_ctf_main();
     delta = get_ctf_delta_from_current(p_current, (EVENTS_PER_SECOND * seconds));
@@ -182,6 +185,18 @@ void ctf_set_main_page(ant_bp_ctf_t* p_page)
     if (!ctf_in_use || in_calibration)
         ctf_reset();
     add_ctf_page(p_page);   
+}
+
+void ctf_avg_power_reset(void)
+{
+    page_count = 0;
+    ctf_main_page_fifo = speed_event_fifo_init((uint8_t*)ctf_main_page,
+        sizeof(ant_bp_ctf_t));
+}
+
+uint8_t ctf_avg_power_samples(void)
+{
+    return ctf_main_page_fifo.count;
 }
 
 bool ctf_power_in_use()

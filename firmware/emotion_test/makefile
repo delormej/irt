@@ -10,6 +10,8 @@ INCLUDES += -I../emotion/services/
 INCLUDES += -I../emotion/libraries/
 INCLUDES += -I../emotion/libraries/math/
 INCLUDES += -I../nrf51sdk_7.2/libraries/util/
+INCLUDES += -I../nrf51sdk_7.2/libraries/timer/
+INCLUDES += -I../nrf51sdk_7.2/libraries/scheduler/
 INCLUDES += -I../nrf51sdk_7.2/drivers_nrf/hal/
 INCLUDES += -I../nrf51sdk_7.2/ble/common/
 INCLUDES += -I../nrf51sdk_7.2/ble/ble_services/ble_cscs/
@@ -27,9 +29,11 @@ SOURCES += ../emotion/libraries/magnet.c
 SOURCES += ../emotion/libraries/ctf_offset.c
 SOURCES += ../emotion/libraries/simulation.c
 SOURCES += ../emotion/libraries/fec_req_queue.c
+SOURCES += ../emotion/libraries/power.c
+SOURCES += ../emotion/libraries/resistance.c
 #SOURCES += ../emotion/services/ant_bg_scanner.c 
 
-CFLAGS += -DANT_STACK_SUPPORT_REQD
+CFLAGS += -DANT_STACK_SUPPORT_REQD -DNRF51
 
 all: $(TARGET)
 

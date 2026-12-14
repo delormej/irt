@@ -7,7 +7,6 @@
 ********************************************************************************/
 
 #include <string.h>
-#include <math.h>
 #include "nordic_common.h"
 #include "speed.h"
 #include "speed_event_fifo.h"
@@ -47,7 +46,7 @@
 #define FLYWHEEL_ROAD_DISTANCE		0.115f															// Virtual road distance traveled in meters per complete flywheel rev.
 #define FLYWHEEL_TICK_PER_METER		((1.0f / FLYWHEEL_ROAD_DISTANCE) * FLYWHEEL_TICK_PER_REV)		// # of flywheel ticks per meter
 
-static speed_event_t				m_lastSpeedEvent;												// Last flywheel tick event.
+static volatile speed_event_t		m_lastSpeedEvent;												// Last flywheel tick event.
 static speed_event_t 				m_speed_buffer[SPEED_EVENT_CACHE_SIZE];							// Buffer of speed events.
 static event_fifo_t				  	m_speed_fifo;
 
@@ -85,6 +84,7 @@ static void on_flywheel_tick(uint32_t event_pins_low_to_high, uint32_t event_pin
 	UNUSED_PARAMETER(event_pins_high_to_low);
 
 	m_lastSpeedEvent.event_time_2048 = timestamp_get();
+	__asm__ volatile("" ::: "memory");
 	m_lastSpeedEvent.accum_flywheel_ticks++;
 }
 
@@ -118,10 +118,10 @@ static uint32_t last_wheel_time_calc(float wheel_revs, float avg_wheel_period, u
 	float partial_wheel_rev;
 	
 	// Difference between calculated partial wheel revs and the last full wheel rev.
-	partial_wheel_rev = fmod(wheel_revs, 1);
+	partial_wheel_rev = wheel_revs - (uint32_t)wheel_revs;
 
 	// How long ago in 1/2048's of a second would the last full wheel rev have occurred?
-	time_to_full_rev_2048 = round(partial_wheel_rev * avg_wheel_period);
+	time_to_full_rev_2048 = (uint32_t)((partial_wheel_rev * avg_wheel_period) + 0.5f);
 	
 	return (event_time - time_to_full_rev_2048);
 }
@@ -131,54 +131,20 @@ static uint32_t last_wheel_time_calc(float wheel_revs, float avg_wheel_period, u
  */
 static float speed_calc_mps(speed_event_t first, speed_event_t last)
 {
-	// Deltas between first and last events.
-	uint16_t flywheel_ticks;
-	uint16_t event_period;
-	float distance_m;
+	// Deltas between first and last events (unsigned subtraction handles rollover exactly).
+	uint16_t flywheel_ticks = (uint16_t)(last.accum_flywheel_ticks - first.accum_flywheel_ticks);
+	uint32_t event_period = last.event_time_2048 - first.event_time_2048;
 
-	//
-	// Calculate ticks in the event period.
-	//
-	if (first.accum_flywheel_ticks > last.accum_flywheel_ticks)
-	{
-		// Handle ticks rollover.
-		flywheel_ticks = (0xFFFF ^ first.accum_flywheel_ticks) +
-				last.accum_flywheel_ticks;
-
-		SP_LOG("[SP] speed_calc had a accum tick rollover.\r\n");
-	}
-	else
-	{
-		flywheel_ticks = last.accum_flywheel_ticks - first.accum_flywheel_ticks;
-	}
-
-	//
-	// Only calculate speed if the flywheel has rotated.
-	//
-	if (flywheel_ticks == 0)
+	if (flywheel_ticks == 0 || event_period == 0)
 	{
 		return 0.0f;
 	}
 
-	//
-	// Calculate delta in time between events.
-	//
-	if (first.event_time_2048 > last.event_time_2048)
-	{
-		// Handle time rollover.
-		event_period = (UINT32_MAX ^ first.event_time_2048) +
-			last.event_time_2048;
-	}
-	else
-	{
-		event_period = last.event_time_2048 - first.event_time_2048;
-	}
-
 	// Virtual road distance traveled in meters.
-	distance_m = flywheel_ticks / FLYWHEEL_TICK_PER_METER;
+	float distance_m = flywheel_ticks / FLYWHEEL_TICK_PER_METER;
 
 	// Calculate speed in meters per second.
-	return (distance_m / (event_period / 2048.0f));
+	return (distance_m / ((float)event_period / 2048.0f));
 }
 
 /*****************************************************************************
@@ -215,6 +181,42 @@ float speed_average_mps(uint8_t seconds)
 	return speed_calc_mps(*p_oldest, *p_current);
 }
 
+float speed_accel_mps2(uint8_t seconds)
+{
+	if (m_speed_fifo.count < 3)
+	{
+		return 0.0f;
+	}
+
+	uint8_t avail = m_speed_fifo.count - 1;
+	uint8_t events = seconds * 2;
+	if (events > avail)
+	{
+		events = avail;
+	}
+
+	uint8_t half = events / 2;
+	if (half == 0)
+	{
+		return 0.0f;
+	}
+
+	speed_event_t* p_oldest = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, half * 2);
+	speed_event_t* p_mid    = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, half);
+	speed_event_t* p_curr   = (speed_event_t*)speed_event_fifo_get(&m_speed_fifo);
+
+	uint32_t dt_2048 = p_curr->event_time_2048 - p_oldest->event_time_2048;
+	if (dt_2048 == 0)
+	{
+		return 0.0f;
+	}
+
+	float v_early = speed_calc_mps(*p_oldest, *p_mid);
+	float v_late  = speed_calc_mps(*p_mid, *p_curr);
+
+	return (v_late - v_early) / ((float)dt_2048 / 4096.0f);
+}
+
 /**@brief	Calculates and records current speed measurement relative to last
  * 			measurement.
  *
@@ -227,15 +229,28 @@ uint32_t speed_calc(irt_context_t * p_meas)
 	static uint16_t accumWheelPeriod = 0;
 
 	float fractional_wheel_revs;
+	speed_event_t snapshot;
 	speed_event_t* p_current;
 	speed_event_t* p_previous;
+	uint16_t t1, t2;
+
+	// Lock-free snapshot of m_lastSpeedEvent updated by GPIOTE ISR.
+	do
+	{
+		t1 = m_lastSpeedEvent.accum_flywheel_ticks;
+		__asm__ volatile("" ::: "memory");
+		snapshot.event_time_2048 = m_lastSpeedEvent.event_time_2048;
+		__asm__ volatile("" ::: "memory");
+		t2 = m_lastSpeedEvent.accum_flywheel_ticks;
+	} while (t1 != t2);
+	snapshot.accum_flywheel_ticks = t1;
 
 	// Get handle to previous speed event.
 	p_previous = (speed_event_t*)speed_event_fifo_get(&m_speed_fifo);
 
 	// Make a copy of the current speed event to work on.
 	p_current = (speed_event_t*)speed_event_fifo_put(&m_speed_fifo, 
-		(uint8_t*)&m_lastSpeedEvent);
+		(uint8_t*)&snapshot);
 
 	// Get the flywheel ticks and calculate speed.
 	p_meas->accum_flywheel_ticks = p_current->accum_flywheel_ticks;

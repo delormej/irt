@@ -1,0 +1,595 @@
+#include <math.h>
+#include <string.h>
+#include "cutest/CuTest.h"
+#include "nrf_error.h"
+#include "app_timer.h"
+#include "nrf_pwm.h"
+#include "speed.h"
+#include "power.h"
+#include "simulation.h"
+#include "magnet.h"
+#include "resistance.h"
+
+// ---------------------------------------------------------------------------
+// Hardware & peripheral stubs for host-side testing of resistance.c
+// ---------------------------------------------------------------------------
+
+static app_timer_timeout_handler_t s_timer_cb = NULL;
+static uint32_t s_timer_start_count = 0;
+static uint32_t s_timer_stop_count = 0;
+
+static uint16_t s_pwm_pos = MAGNET_POSITION_OFF;
+static uint8_t  s_pwm_last_smooth = 0;
+static uint32_t s_pwm_set_count = 0;
+static bool     s_pwm_moving = false;
+
+static float    s_speed_mps = 9.0f;
+static float    s_accel_mps2 = 0.0f;
+
+static float    s_pm_avg_watts = 0.0f;
+static uint8_t  s_pm_samples = 0;
+static uint32_t s_pm_reset_count = 0;
+
+void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
+{
+    (void)error_code;
+    (void)line_num;
+    (void)p_file_name;
+}
+
+uint32_t app_timer_create(app_timer_id_t * p_timer_id,
+                          app_timer_mode_t mode,
+                          app_timer_timeout_handler_t timeout_handler)
+{
+    (void)mode;
+    *p_timer_id = 1;
+    s_timer_cb = timeout_handler;
+    return NRF_SUCCESS;
+}
+
+uint32_t app_timer_start(app_timer_id_t timer_id, uint32_t timeout_ticks, void * p_context)
+{
+    (void)timer_id;
+    (void)timeout_ticks;
+    (void)p_context;
+    s_timer_start_count++;
+    return NRF_SUCCESS;
+}
+
+uint32_t app_timer_stop(app_timer_id_t timer_id)
+{
+    (void)timer_id;
+    s_timer_stop_count++;
+    return NRF_SUCCESS;
+}
+
+void pwm_init(uint32_t pwm_pin_output_number)
+{
+    (void)pwm_pin_output_number;
+    s_pwm_pos = MAGNET_POSITION_OFF;
+    s_pwm_last_smooth = 0;
+    s_pwm_set_count = 0;
+    s_pwm_moving = false;
+}
+
+uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
+{
+    s_pwm_pos = pulse_width_us;
+    s_pwm_last_smooth = smooth_steps;
+    s_pwm_set_count++;
+    return NRF_SUCCESS;
+}
+
+uint32_t pwm_stop_servo(void)
+{
+    s_pwm_moving = false;
+    return NRF_SUCCESS;
+}
+
+uint16_t pwm_get_servo_position(void)
+{
+    return s_pwm_pos;
+}
+
+bool pwm_is_moving(void)
+{
+    return s_pwm_moving;
+}
+
+float speed_average_mps(uint8_t seconds)
+{
+    (void)seconds;
+    return s_speed_mps;
+}
+
+float speed_accel_mps2(uint8_t seconds)
+{
+    (void)seconds;
+    return s_accel_mps2;
+}
+
+float ant_bp_avg_power(uint8_t seconds)
+{
+    (void)seconds;
+    return s_pm_avg_watts;
+}
+
+void ant_bp_avg_power_reset(void)
+{
+    s_pm_reset_count++;
+    s_pm_samples = 0;
+}
+
+uint8_t ant_bp_avg_power_samples(void)
+{
+    return s_pm_samples;
+}
+
+// ---------------------------------------------------------------------------
+// Test fixture helper
+// ---------------------------------------------------------------------------
+
+static user_profile_t s_profile;
+static irt_context_t  s_ctx;
+
+static void setup_fixture(int16_t servo_offset, bool pm_paired)
+{
+    memset(&s_profile, 0, sizeof(s_profile));
+    memset(&s_ctx, 0, sizeof(s_ctx));
+
+    s_profile.total_weight_kg       = 8200; // 82.00 kg
+    s_profile.wheel_size_mm         = 2096;
+    s_profile.servo_offset          = servo_offset;
+    s_profile.servo_positions.count = 3;
+    s_profile.servo_positions.positions[0] = MAGNET_POSITION_OFF;
+    s_profile.servo_positions.positions[1] = 1400;
+    s_profile.servo_positions.positions[2] = 1000;
+    s_profile.ca_drag               = 0.002f;
+    s_profile.ca_rr                 = 10.0f;
+    s_profile.ca_mag_factors        = magnet_get_default_factors();
+    s_profile.power_adjust_seconds  = 3;
+    s_profile.power_average_seconds = 3;
+    s_profile.servo_smoothing_steps = 4;
+    s_profile.min_adjust_speed_mps  = 41; // 4.1 m/s
+
+    s_ctx.fe_state           = FE_IN_USE;
+    s_ctx.power_meter_paired = pm_paired;
+
+    s_speed_mps     = 9.0f;
+    s_accel_mps2    = 0.0f;
+    s_pm_avg_watts  = 0.0f;
+    s_pm_samples    = 0;
+    s_pm_reset_count = 0;
+    s_timer_start_count = 0;
+    s_timer_stop_count  = 0;
+    s_pwm_moving    = false;
+
+    magnet_init(&s_profile.ca_mag_factors);
+    power_init(&s_profile);
+    resistance_init(0, &s_profile, &s_ctx);
+}
+
+static void fire_adjust_timer(void)
+{
+    if (s_timer_cb != NULL)
+    {
+        s_timer_cb(NULL);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+// 1. servo_offset = +351 ERG smoothing bypass:
+//    harder (lower user servo_pos) keeps smoothing; easier (higher user servo_pos) sets smooth_steps == 0.
+static void test_erg_smoothing_bypass_with_servo_offset(CuTest* tc)
+{
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+
+    // Initial move from OFF to ERG 150 W (harder): keeps smoothing.
+    resistance_erg_set(150);
+    uint16_t pos_150 = resistance_servo_position();
+    CuAssertIntEquals(tc, 4, s_pwm_last_smooth);
+
+    // Move harder to 250 W (servo_pos < pos_150, even though actual_servo_pos = servo_pos + 351 > pos_150!).
+    resistance_erg_set(250);
+    uint16_t pos_250 = resistance_servo_position();
+    CuAssertTrue(tc, pos_250 < pos_150);
+    CuAssertIntEquals(tc, 4, s_pwm_last_smooth);
+
+    // Move easier back to 150 W (servo_pos > pos_250): bypasses smoothing (smooth_steps == 0).
+    resistance_erg_set(150);
+    CuAssertTrue(tc, resistance_servo_position() > pos_250);
+    CuAssertIntEquals(tc, 0, s_pwm_last_smooth);
+}
+
+// 2. Closed-loop ERG step response with +40 W model bias and 1.5x magnet slope error
+//    (150 -> 250 -> 180 W) converging smoothly without oscillation.
+static float plant_power(float v, uint16_t user_pos)
+{
+    return (power_magoff(v) + 40.0f) + 1.5f * magnet_watts(v, user_pos);
+}
+
+static void run_closed_loop_steps(CuTest* tc, float target_w, int ticks)
+{
+    float prev_err = fabsf(plant_power(s_speed_mps, resistance_servo_position()) - target_w);
+    int sign_flips = 0;
+    float prev_signed = plant_power(s_speed_mps, resistance_servo_position()) - target_w;
+
+    for (int i = 0; i < ticks; i++)
+    {
+        // Simulate servo settling, poll resets PM average, then 3s of fresh PM samples arrive.
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = plant_power(s_speed_mps, resistance_servo_position());
+
+        fire_adjust_timer();
+
+        float signed_err = plant_power(s_speed_mps, resistance_servo_position()) - target_w;
+        if (i > 0 && ((signed_err > 2.0f && prev_signed < -2.0f) ||
+                      (signed_err < -2.0f && prev_signed > 2.0f)))
+        {
+            sign_flips++;
+        }
+        prev_signed = signed_err;
+        prev_err = fabsf(signed_err);
+    }
+
+    CuAssertDblEquals(tc, target_w, plant_power(s_speed_mps, resistance_servo_position()), 3.0);
+    CuAssertTrue(tc, sign_flips <= 1);
+}
+
+static void test_erg_closed_loop_step_response(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(150);
+    run_closed_loop_steps(tc, 150.0f, 12);
+
+    resistance_erg_set(250);
+    run_closed_loop_steps(tc, 250.0f, 12);
+
+    resistance_erg_set(180);
+    run_closed_loop_steps(tc, 180.0f, 12);
+}
+
+// 3. Acceleration & deceleration inertia rejection (P_pm = P_steady + 22*v*a):
+//    no resistance drop on accel, no death spiral on decel.
+static void test_erg_inertia_rejection_accel_and_decel(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 8.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+
+    uint16_t pos_steady = resistance_servo_position();
+    float p_steady = power_magoff(s_speed_mps) + magnet_watts(s_speed_mps, pos_steady);
+
+    // Steady-state tick: exact model match -> position unchanged.
+    s_pm_samples = 12;
+    s_pm_avg_watts = p_steady;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+
+    // Acceleration (+0.5 m/s^2): PM sees extra inertial power 22*v*a = +88 W.
+    s_accel_mps2 = 0.5f;
+    s_pm_samples = 12;
+    s_pm_avg_watts = p_steady + (22.0f * s_speed_mps * s_accel_mps2);
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+
+    // Hard acceleration (+1.0 m/s^2 > 0.6 threshold): PM update skipped entirely.
+    s_accel_mps2 = 1.0f;
+    s_pm_samples = 12;
+    s_pm_avg_watts = p_steady + 300.0f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+
+    // Deceleration (-0.5 m/s^2): PM sees reduced power 22*v*a = -88 W -> no death spiral.
+    s_accel_mps2 = -0.5f;
+    s_pm_samples = 12;
+    s_pm_avg_watts = p_steady + (22.0f * s_speed_mps * s_accel_mps2);
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+}
+
+// 4. Coasting (0 W) rejection: does not poison m_pm_offset_watts.
+static void test_erg_coasting_zero_watts_rejection(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    // Converge with +30 W bias so offset is non-zero.
+    for (int i = 0; i < 8; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = (power_magoff(s_speed_mps) + 30.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        fire_adjust_timer();
+    }
+    uint16_t pos_before = resistance_servo_position();
+
+    // Rider coasts at 0 W (and 10 W < MIN_PM_UPDATE_WATTS=20 W) for several ticks.
+    for (int i = 0; i < 5; i++)
+    {
+        s_pm_samples = 12;
+        s_pm_avg_watts = (i < 3) ? 0.0f : 10.0f;
+        fire_adjust_timer();
+    }
+
+    CuAssertIntEquals(tc, pos_before, resistance_servo_position());
+}
+
+// 5. Post-ramp power-average reset via resistance_poll() and skipping PM updates while pwm_is_moving().
+static void test_post_ramp_reset_and_skip_pm_while_moving(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    // Issue large move (> 25 counts) while servo is moving.
+    s_pwm_moving = true;
+    resistance_erg_set(200);
+    uint16_t pos_after_set = resistance_servo_position();
+
+    // Reset must NOT happen immediately during resistance_position_set().
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Poll while still moving: still no reset.
+    resistance_poll();
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Timer fires while still moving with huge fake PM reading: must be skipped.
+    s_pm_samples = 12;
+    s_pm_avg_watts = 600.0f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_after_set, resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Servo settles -> resistance_poll() triggers exactly one ant_bp_avg_power_reset().
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 1, (int)s_pm_reset_count);
+
+    // Subsequent poll does not reset again.
+    resistance_poll();
+    CuAssertIntEquals(tc, 1, (int)s_pm_reset_count);
+}
+
+// 6. PM disconnect (true -> false) resets m_pm_offset_watts to 0.0f.
+static void test_pm_disconnect_resets_offset(CuTest* tc)
+{
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200);
+    uint16_t pos_openloop = resistance_servo_position();
+
+    // Now run with PM paired and +50 W bias so m_pm_offset_watts becomes significantly positive.
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200);
+    for (int i = 0; i < 10; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = (power_magoff(s_speed_mps) + 50.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        fire_adjust_timer();
+    }
+    uint16_t pos_biased = resistance_servo_position();
+    CuAssertTrue(tc, pos_biased > pos_openloop + 20);
+
+    // Disconnect PM -> next adjust must reset m_pm_offset_watts to 0.0f and return to open-loop position.
+    s_ctx.power_meter_paired = false;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_openloop, resistance_servo_position());
+
+    // Reconnect PM with no samples yet: offset must remain 0.0f.
+    s_ctx.power_meter_paired = true;
+    s_pm_samples = 0;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_openloop, resistance_servo_position());
+}
+
+// 7. SIM mode with PM paired converges smoothly without corrupting m_pm_offset_watts
+//    on immediate grade changes (allow_pm_update == false).
+static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    // Enter SIM mode with extreme bogus PM reading: allow_pm_update is false so offset stays 0.
+    s_pm_samples = 12;
+    s_pm_avg_watts = 900.0f;
+    resistance_grade_set(0.02f);
+
+    float expected_sim_2pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    target_power_e t;
+    uint16_t expected_openloop_pos = magnet_position(s_speed_mps, expected_sim_2pct - power_magoff(s_speed_mps), &t);
+    CuAssertIntEquals(tc, expected_openloop_pos, resistance_servo_position());
+
+    // Converge in SIM mode at 2% grade with +35 W model bias.
+    for (int i = 0; i < 12; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = (power_magoff(s_speed_mps) + 35.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        fire_adjust_timer();
+    }
+    float actual_2pct = (power_magoff(s_speed_mps) + 35.0f) +
+                        magnet_watts(s_speed_mps, resistance_servo_position());
+    CuAssertDblEquals(tc, expected_sim_2pct, actual_2pct, 3.0);
+
+    // Grade change to 4% (~480 W, within magnet physical range at 9 m/s): converges smoothly.
+    resistance_grade_set(0.04f);
+    float expected_sim_4pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    for (int i = 0; i < 12; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = (power_magoff(s_speed_mps) + 35.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        fire_adjust_timer();
+    }
+    float actual_4pct = (power_magoff(s_speed_mps) + 35.0f) +
+                        magnet_watts(s_speed_mps, resistance_servo_position());
+    CuAssertDblEquals(tc, expected_sim_4pct, actual_4pct, 3.0);
+
+    // Immediate grade change (power_adjust_seconds == 0) with bogus PM reading must NOT corrupt offset.
+    s_profile.power_adjust_seconds = 0;
+    s_pm_samples = 12;
+    s_pm_avg_watts = 1500.0f;
+    resistance_grade_set(0.03f);
+    float expected_sim_3pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    float actual_3pct = (power_magoff(s_speed_mps) + 35.0f) +
+                        magnet_watts(s_speed_mps, resistance_servo_position());
+    CuAssertDblEquals(tc, expected_sim_3pct, actual_3pct, 3.0);
+}
+
+// 8. Closed-loop ERG with non-zero gap_offset (+200 and -200) converges accurately without bias.
+static void test_erg_closed_loop_with_gap_offset(CuTest* tc)
+{
+    const int16_t offsets[] = { 200, -200 };
+    for (unsigned k = 0; k < sizeof(offsets) / sizeof(offsets[0]); k++)
+    {
+        setup_fixture(351, true);
+        s_profile.ca_mag_factors.gap_offset = offsets[k];
+        magnet_init(&s_profile.ca_mag_factors);
+        s_speed_mps = 9.0f;
+        s_accel_mps2 = 0.0f;
+
+        resistance_erg_set(220);
+        for (int i = 0; i < 12; i++)
+        {
+            s_pwm_moving = false;
+            resistance_poll();
+            s_pm_samples = 12;
+            s_pm_avg_watts = (power_magoff(s_speed_mps) + 30.0f) +
+                             magnet_watts(s_speed_mps, resistance_servo_position());
+            fire_adjust_timer();
+        }
+        float actual_w = (power_magoff(s_speed_mps) + 30.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        CuAssertDblEquals(tc, 220.0, actual_w, 3.0);
+    }
+}
+
+// 9. Rapid speed drop below min_adjust_speed_mps parks magnet at min resistance,
+//    and recovery uses DEFAULT_SMOOTHING_STEPS (verifying prev_limit fix).
+static void test_speed_drop_parks_and_recovery_uses_default_smoothing(CuTest* tc)
+{
+    setup_fixture(351, false);
+    // Use a distinct servo_smoothing_steps != DEFAULT_SMOOTHING_STEPS (4).
+    s_profile.servo_smoothing_steps = 10;
+    s_speed_mps = 9.0f;
+
+    resistance_erg_set(200);
+    CuAssertIntEquals(tc, 10, s_pwm_last_smooth);
+    CuAssertIntEquals(tc, TARGET_AT_POWER, resistance_state_get()->power_limit);
+
+    // Drop speed below min_adjust_speed_mps (4.1 m/s).
+    s_speed_mps = 3.5f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, MAGNET_POSITION_MIN_RESISTANCE, resistance_servo_position());
+    CuAssertIntEquals(tc, 0, s_pwm_last_smooth);
+    CuAssertIntEquals(tc, TARGET_SPEED_TOO_LOW, resistance_state_get()->power_limit);
+
+    // Recover speed to 9.0 m/s: must use DEFAULT_SMOOTHING_STEPS (4), not 10!
+    s_speed_mps = 9.0f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, DEFAULT_SMOOTHING_STEPS, s_pwm_last_smooth);
+    CuAssertIntEquals(tc, TARGET_AT_POWER, resistance_state_get()->power_limit);
+    CuAssertTrue(tc, resistance_servo_position() < MAGNET_POSITION_MIN_RESISTANCE);
+
+    // Subsequent harder move returns to configured servo_smoothing_steps (10).
+    resistance_erg_set(260);
+    CuAssertIntEquals(tc, 10, s_pwm_last_smooth);
+}
+
+// 10. m_pm_offset_watts stays bounded in [-200, +200] and magoff_watts >= 0.0f
+//     under extreme biased PM readings.
+static void test_pm_offset_clamping_and_non_negative_magoff(CuTest* tc)
+{
+    // A. Extreme high PM -> offset clamps at +200 W.
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    float base_9 = power_magoff(s_speed_mps); // ~91.46 W
+    uint16_t erg_hi = (uint16_t)(base_9 + 200.0f + 60.0f);
+    resistance_erg_set(erg_hi);
+    for (int i = 0; i < 25; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = 2000.0f;
+        fire_adjust_timer();
+    }
+    // If offset clamped at +200 W, magoff_watts = base_9 + 200, so magnet provides ~60 W.
+    CuAssertDblEquals(tc, 60.0, magnet_watts(s_speed_mps, resistance_servo_position()), 3.0);
+
+    // B. Extreme low PM when power_magoff < 200 W -> magoff_watts clamps at 0.0f (never negative).
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(150);
+    for (int i = 0; i < 25; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = 25.0f; // >= MIN_PM_UPDATE_WATTS (20 W)
+        fire_adjust_timer();
+    }
+    // Since magoff_watts >= 0.0f, magnet_position receives at most erg_watts (150 W).
+    CuAssertDblEquals(tc, 150.0, magnet_watts(s_speed_mps, resistance_servo_position()), 3.0);
+
+    // C. Extreme low PM when power_magoff > 200 W -> offset clamps at -200 W.
+    setup_fixture(351, true);
+    s_profile.ca_rr = 20.0f;
+    s_speed_mps = 14.0f;
+    float base_14 = power_magoff(s_speed_mps); // ~285.49 W > 200 W
+    resistance_erg_set(200);
+    for (int i = 0; i < 25; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = 25.0f;
+        fire_adjust_timer();
+    }
+    // Offset clamped at -200 W -> magoff_watts = base_14 - 200 (~85.49 W), so magnet provides ~114.5 W.
+    float expected_mag = 200.0f - (base_14 - 200.0f);
+    CuAssertDblEquals(tc, expected_mag, magnet_watts(s_speed_mps, resistance_servo_position()), 4.0);
+}
+
+CuSuite* cu_getsuite_resistance()
+{
+    CuSuite* suite = CuSuiteNew();
+    SUITE_ADD_TEST(suite, test_erg_smoothing_bypass_with_servo_offset);
+    SUITE_ADD_TEST(suite, test_erg_closed_loop_step_response);
+    SUITE_ADD_TEST(suite, test_erg_inertia_rejection_accel_and_decel);
+    SUITE_ADD_TEST(suite, test_erg_coasting_zero_watts_rejection);
+    SUITE_ADD_TEST(suite, test_post_ramp_reset_and_skip_pm_while_moving);
+    SUITE_ADD_TEST(suite, test_pm_disconnect_resets_offset);
+    SUITE_ADD_TEST(suite, test_sim_mode_pm_convergence_and_grade_change);
+    SUITE_ADD_TEST(suite, test_erg_closed_loop_with_gap_offset);
+    SUITE_ADD_TEST(suite, test_speed_drop_parks_and_recovery_uses_default_smoothing);
+    SUITE_ADD_TEST(suite, test_pm_offset_clamping_and_non_negative_magoff);
+    return suite;
+}

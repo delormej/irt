@@ -56,14 +56,14 @@
 #endif // ENABLE_DEBUG_LOG
 
 static uint32_t m_pwm_pin_output = 0;
-static uint8_t m_period_count = 0;
-static bool m_is_running = false;
-static bool m_stop_requested = false;
+static volatile uint8_t m_period_count = 0;
+static volatile bool m_is_running = false;
+static volatile bool m_stop_requested = false;
 
 // State used to manage smoothing servo moves.
-static uint16_t m_last_us;			// Last position moved to.
-static uint16_t m_target_us;		// Utlimate target position.
-static int8_t m_step_us;			// Amount to step up / down each 20 ms.
+static volatile uint16_t m_last_us;			// Last position moved to.
+static volatile uint16_t m_target_us;		// Utlimate target position.
+static volatile int16_t m_step_us;			// Amount to step up / down each 20 ms.
 
 // 2x faster to release resistance than increase resistance.
 #define STEP_HARDER_FACTOR		-1
@@ -105,20 +105,29 @@ static void inline pwm_set_pulse_us(uint16_t pulse_width_us)
 
 static void pwm_smooth_pulse(uint16_t target_us, uint8_t smooth_steps)
 {
+	uint16_t first_us;
+
 	// Set the goal.
 	m_target_us = target_us;
 
 	if (m_target_us > m_last_us)
 	{
-		m_step_us = smooth_steps * STEP_EASIER_FACTOR;
+		m_step_us = (int16_t)smooth_steps * STEP_EASIER_FACTOR;
+		first_us = m_last_us + (uint16_t)m_step_us;
+		if (first_us > m_target_us)
+		{
+			first_us = m_target_us;
+		}
 	}
 	else
 	{
-		m_step_us = smooth_steps * STEP_HARDER_FACTOR;
+		m_step_us = (int16_t)smooth_steps * STEP_HARDER_FACTOR;
+		int32_t next = (int32_t)m_last_us + m_step_us;
+		first_us = (next < (int32_t)m_target_us) ? m_target_us : (uint16_t)next;
 	}
 
 	// Set first target.
-	pwm_set_pulse_us(m_last_us + m_step_us);
+	pwm_set_pulse_us(first_us);
 }
 
 /**@brief Function for initializing the Timer 2 peripheral.
@@ -227,9 +236,11 @@ uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 	m_is_running = true;
 
     // Assign the interrupt to fire on COMPARE[2].
+    NRF_TIMER2->EVENTS_COMPARE[2] = 0;
     NRF_TIMER2->INTENSET = (TIMER_INTENSET_COMPARE2_Enabled << TIMER_INTENSET_COMPARE2_Pos);
 
-	// Enable interrupt handler.
+	// Clear any stale pending IRQ and enable interrupt handler.
+	sd_nvic_ClearPendingIRQ(TIMER2_IRQn);
 	sd_nvic_EnableIRQ(TIMER2_IRQn);
 
 	//PWM_LOG("[PWM] Set Servo started: %.2f.\r\n", SECONDS_CURRENT);
@@ -282,6 +293,11 @@ uint32_t pwm_stop_servo(void)
 uint16_t pwm_get_servo_position()
 {
 	return m_last_us;
+}
+
+bool pwm_is_moving(void)
+{
+	return m_is_running && (m_step_us != 0 || m_period_count < 15);
 }
 
 /**@brief 	Initializes PWM.

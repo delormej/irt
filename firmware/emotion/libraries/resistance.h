@@ -221,5 +221,10 @@ void resistance_drafting_set(float factor);
  */
 uint32_t resistance_step(bool increment, bool minor_step);
 
+/**@brief		Polls servo ramp state and resets power averaging once the move settles.
+ *
+ */
+void resistance_poll(void);
+
 
 #endif //__RESISTANCE_H__

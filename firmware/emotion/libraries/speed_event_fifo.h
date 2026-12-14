@@ -17,6 +17,7 @@ typedef struct
     uint8_t*		speed_buffer;
     uint8_t			size;           // Size of an individual item.
     uint8_t			write_index;
+    uint8_t			count;
 } event_fifo_t;
 
 // Abstracts a FIFO queue of events.

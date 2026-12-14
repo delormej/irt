@@ -47,6 +47,11 @@ void speed_init(uint32_t pin_flywheel_rev, user_profile_t* p_profile);
  */
 float speed_average_mps(uint8_t seconds);
 
+/**@brief	Calculates average acceleration in m/s^2 over the given # of seconds.
+ *
+ */
+float speed_accel_mps2(uint8_t seconds);
+
 /**@brief	Calculates and records current speed measurement.
  *
  */

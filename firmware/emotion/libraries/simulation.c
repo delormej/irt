@@ -4,7 +4,6 @@
  */
 
 #include "simulation.h"
-#include <math.h>
 
 
 #define	GRAVITY     9.81f // Coefficent of gravity.
@@ -22,8 +21,8 @@ static float wind_force(float speed_mps, irt_resistance_state_t* p_resistance_st
     scale factor ranges from 0.0 to 1.0, where 0.0 removes all air resistance from the simulation, and 1.0 indicates no drafting
     effects (e.g. cycling alone, or in the lead of a pack). 
     */    
-    float wind = (0.5f * (p_resistance_state->c * 
-        pow((speed_mps + p_resistance_state->wind_speed_mps), 2))) *
+    float v = speed_mps + p_resistance_state->wind_speed_mps;
+    float wind = (0.5f * (p_resistance_state->c * (v * v))) *
         p_resistance_state->drafting_factor;    
     return wind;
 }

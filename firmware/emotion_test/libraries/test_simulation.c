@@ -5,7 +5,7 @@
 
 static void test_simulation_watts(CuTest* tc)
 {
-    irt_resistance_state_t resistance_state;
+    irt_resistance_state_t resistance_state = { 0 };
     resistance_state.crr = DEFAULT_CRR;
     resistance_state.c = SIM_C;
     resistance_state.drafting_factor = SIM_DRAFTING_FACTOR;

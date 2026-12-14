@@ -42,6 +42,8 @@ typedef struct
 
 uint32_t ctf_get_power(int16_t* p_watts);
 int16_t ctf_get_average_power(uint8_t seconds);
+void ctf_avg_power_reset(void);
+uint8_t ctf_avg_power_samples(void);
 bool ctf_power_in_use();
 void ctf_set_main_page(ant_bp_ctf_t* p_page);
 void ctf_set_calibration_page(ant_bp_ctf_calibration_t* p_page);

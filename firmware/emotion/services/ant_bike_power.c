@@ -150,26 +150,14 @@ static uint32_t GetPowerMeterId()
  */
 static float CalcAveragePower(power_event_t first, power_event_t last)
 {
-	// Deltas between first and last events.
-	uint16_t event_count = 0;
-	uint16_t accum_power = 0;
+	// Deltas between first and last events (unsigned subtraction handles rollover exactly).
+	uint8_t event_count = (uint8_t)(last.event_count - first.event_count);
 	float average_power = 0.0f;
-
-	// Deal with rollover.
-	if (first.event_count > last.event_count)
-	{
-		// Add 1 because there is an event at count = 0.
-		event_count = 1 + (0xFF ^ first.event_count) + last.event_count;
-	}
-	else
-	{
-		event_count = last.event_count - first.event_count;
-	}
 
 	//
 	// Only calculate power if events have occurred, otherwise return last power reading.
 	//
-	if (event_count == 0 || first.accum_power == 0)
+	if (event_count == 0)
 	{
 		ant_bp_standard_power_only_t* p_page = (ant_bp_standard_power_only_t*)m_last_power_page;
 		average_power = GetWatts(p_page->instant_power_msb, p_page->instant_power_lsb);
@@ -178,21 +166,9 @@ static float CalcAveragePower(power_event_t first, power_event_t last)
 	}
 	else
 	{
-		//
-		// Calculate delta in accum power between events.
-		//
-		if (first.accum_power > last.accum_power)
-		{
-			// Handle power rollover.
-			accum_power = (0xFFFF ^ first.accum_power) + last.accum_power;
-		}
-		else
-		{
-			accum_power = last.accum_power - first.accum_power;
-		}
+		uint16_t accum_power = (uint16_t)(last.accum_power - first.accum_power);
 
 		// Calculate average power.
-		// distance_m = flywheel_ticks / FLYWHEEL_TICK_PER_METER;
 		average_power = (float)accum_power / (float)event_count;
 	}
 
@@ -459,6 +435,16 @@ void ant_bp_avg_power_reset()
 	// Initialize fifo for collecting power events to average.
 	m_power_only_fifo = speed_event_fifo_init((uint8_t*)m_power_only_buffer, 
 		sizeof(power_event_t));
+
+	if (ctf_power_in_use())
+	{
+		ctf_avg_power_reset();
+	}
+}
+
+uint8_t ant_bp_avg_power_samples(void)
+{
+	return ctf_power_in_use() ? ctf_avg_power_samples() : m_power_only_fifo.count;
 }
 
 /**@brief Calculates average power for the period in seconds.
@@ -471,7 +457,12 @@ float ant_bp_avg_power(uint8_t seconds)
 		average_power = ctf_get_average_power(seconds);
 	else
 	{
-		uint8_t events = seconds * 2; // 2 events per second, oldest event is seconds * 2.
+		if (m_power_only_fifo.count == 0)
+		{
+			return 0.0f;
+		}
+
+		uint8_t events = seconds * 4; // 4 events per second (~4Hz ANT+ BP channel).
 
 		power_event_t* p_oldest = 
 			(power_event_t*)speed_event_fifo_oldest(&m_power_only_fifo, events);

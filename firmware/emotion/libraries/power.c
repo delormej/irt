@@ -93,7 +93,7 @@ float power_magoff(float speed_mps)
 		/*
 			* Bicycling Science Power equation = ((K * v^2) + rr) * v
 			*/
-		watts = ( (mp_profile->ca_drag * pow(speed_mps, 2)) +
+		watts = ( (mp_profile->ca_drag * speed_mps * speed_mps) +
 				mp_profile->ca_rr ) * speed_mps ;
 	}
 	/*else if (m_ca_slope != 0xFFFF)

@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include <math.h>
 #include "ant_fec.h"
 #include "ble_ant.h"
 #include "ant_stack_handler_types.h"
@@ -140,8 +139,7 @@ static uint16_t calc_wheel_circ(uint8_t diameter_cm, uint8_t diameter_offset_mm)
     // Calculate circumference from PI.
     circ = (float)diameter * 3.14f; 
 
-    // TODO: use math rounding function.
-    return (uint16_t)round(circ);
+    return (uint16_t)(circ + 0.5f);
 }
 
 /**@brief   Helper method that parses wind resistance simulation.
