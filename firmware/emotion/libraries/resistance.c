@@ -29,7 +29,7 @@
 
 #define ACTUAL_SERVO_POS(POS)	((POS) + mp_user_profile->servo_offset)
 
-#define ROLLER_INERTIA_KG			22.0f
+#define ROLLER_INERTIA_KG			11.2f
 #define PM_OFFSET_GAIN				0.5f
 #define MAX_PM_UPDATE_ACCEL_MPS2	0.6f
 #define MIN_PM_AVG_SAMPLES			5u

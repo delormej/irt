@@ -258,7 +258,7 @@ static void test_erg_closed_loop_step_response(CuTest* tc)
     run_closed_loop_steps(tc, 180.0f, 12);
 }
 
-// 3. Acceleration & deceleration inertia rejection (P_pm = P_steady + 22*v*a):
+// 3. Acceleration & deceleration inertia rejection (P_pm = P_steady + 11.2*v*a):
 //    no resistance drop on accel, no death spiral on decel.
 static void test_erg_inertia_rejection_accel_and_decel(CuTest* tc)
 {
@@ -279,10 +279,10 @@ static void test_erg_inertia_rejection_accel_and_decel(CuTest* tc)
     fire_adjust_timer();
     CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
 
-    // Acceleration (+0.5 m/s^2): PM sees extra inertial power 22*v*a = +88 W.
+    // Acceleration (+0.5 m/s^2): PM sees extra inertial power 11.2*v*a = +44.8 W.
     s_accel_mps2 = 0.5f;
     s_pm_samples = 12;
-    s_pm_avg_watts = p_steady + (22.0f * s_speed_mps * s_accel_mps2);
+    s_pm_avg_watts = p_steady + (11.2f * s_speed_mps * s_accel_mps2);
     fire_adjust_timer();
     CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
 
@@ -293,10 +293,10 @@ static void test_erg_inertia_rejection_accel_and_decel(CuTest* tc)
     fire_adjust_timer();
     CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
 
-    // Deceleration (-0.5 m/s^2): PM sees reduced power 22*v*a = -88 W -> no death spiral.
+    // Deceleration (-0.5 m/s^2): PM sees reduced power 11.2*v*a = -44.8 W -> no death spiral.
     s_accel_mps2 = -0.5f;
     s_pm_samples = 12;
-    s_pm_avg_watts = p_steady + (22.0f * s_speed_mps * s_accel_mps2);
+    s_pm_avg_watts = p_steady + (11.2f * s_speed_mps * s_accel_mps2);
     fire_adjust_timer();
     CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
 }
