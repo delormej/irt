@@ -1,6 +1,7 @@
 CC = gcc
-CFLAGS = -g
+CFLAGS = -g -Wall -DANT_STACK_SUPPORT_REQD -DNRF51
 TARGET = test.exe
+POWER_SPEED_TARGET = test_power_speed.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -18,27 +19,44 @@ INCLUDES += -I../nrf51sdk_7.2/ble/ble_services/ble_cscs/
 INCLUDES += -I../nrf51sdk_7.2/softdevice/s310/headers/
 INCLUDES += -I../nrf51sdk_7.2/softdevice/common/softdevice_handler/
 
-SOURCES = ./*.c 
-SOURCES += ./cutest/*.c 
-SOURCES += ./libraries/*.c 
-SOURCES += ./services/*.c
+HEADERS = $(wildcard ./include/*.h)
+HEADERS += $(wildcard ./cutest/*.h)
+HEADERS += $(wildcard ../emotion/*.h)
+HEADERS += $(wildcard ../emotion/libraries/*.h)
+HEADERS += $(wildcard ../emotion/services/*.h)
+
+SOURCES = $(wildcard ./*.c)
+SOURCES += $(wildcard ./cutest/*.c)
+SOURCES += $(wildcard ./libraries/*.c)
+SOURCES += $(wildcard ./services/*.c)
 SOURCES += ../emotion/libraries/speed_event_fifo.c
-SOURCES += ../emotion/libraries/math/*.c
-SOURCES +=  ../emotion/libraries/ctf_power.c
+SOURCES += $(wildcard ../emotion/libraries/math/*.c)
+SOURCES += ../emotion/libraries/ctf_power.c
 SOURCES += ../emotion/libraries/magnet.c
 SOURCES += ../emotion/libraries/ctf_offset.c
 SOURCES += ../emotion/libraries/simulation.c
 SOURCES += ../emotion/libraries/fec_req_queue.c
 SOURCES += ../emotion/libraries/power.c
 SOURCES += ../emotion/libraries/resistance.c
-#SOURCES += ../emotion/services/ant_bg_scanner.c 
 
-CFLAGS += -DANT_STACK_SUPPORT_REQD -DNRF51
+POWER_SPEED_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/
+POWER_SPEED_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
+POWER_SPEED_SOURCES = ./cutest/CuTest.c
+POWER_SPEED_SOURCES += ./power_speed/test_power_speed.c
+POWER_SPEED_SOURCES += ../emotion/libraries/speed.c
+POWER_SPEED_SOURCES += ../emotion/libraries/speed_event_fifo.c
+POWER_SPEED_SOURCES += ../emotion/libraries/power.c
+POWER_SPEED_SOURCES += ../emotion/libraries/magnet.c
 
-all: $(TARGET)
+.PHONY: all clean
 
-$(TARGET): $(SOURCES)
+all: $(TARGET) $(POWER_SPEED_TARGET)
+
+$(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
 
+$(POWER_SPEED_TARGET): $(POWER_SPEED_SOURCES) $(HEADERS) makefile
+	$(CC) $(POWER_SPEED_CFLAGS) -o $(POWER_SPEED_TARGET) $(POWER_SPEED_INCLUDES) $(POWER_SPEED_SOURCES) $(LIB)
+
 clean:
-	#$(RM) $(TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET)

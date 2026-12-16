@@ -17,7 +17,7 @@
 #include "irt_common.h"
 #include "magnet.h"
 
-#define PROFILE_VERSION					19u	            // Current version of the profile.
+#define PROFILE_VERSION					20u	            // Current version of the profile.
 
 #define SETTING_ACL_SLEEP_ON			1UL				// Put device to sleep when accelerometer signals no motion.
 #define SETTING_BTLE_ENABLED			2UL				// BTLE Enabled
@@ -74,6 +74,8 @@ typedef struct user_profile_s {
 	uint8_t		min_adjust_speed_mps;		// Stored in 1/10, i.e. 4.1mps = 41.  In erg/sim mode, minimum speed when we no longer adjust resistance (prevents erging out).
 	uint8_t		reserved_2[9];				// Forcing 16 bit block size alignment.
 } user_profile_t;
+
+typedef char user_profile_size_check[(sizeof(user_profile_t) == 108u) ? 1 : -1];
 
 /**@brief Returns a pointer to the user profile object. */
 user_profile_t* user_profile_get(void);

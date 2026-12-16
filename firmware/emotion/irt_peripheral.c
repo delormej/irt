@@ -303,21 +303,14 @@ void peripheral_wakeup_set()
 	}
 }
 
-/**@brief 	Returns the count of 1/2048th seconds (2048 per second) since the
+/**@brief 	Returns the count of 1/2048th seconds (2048 per second) since
  *			the counter started.
  *
- * @note	This value rolls over at 32 seconds.
+ * @note	Strict 20-bit [0, 0xFFFFF] in 1/2048 s; wraps at 512 s.
  */
-uint32_t timestamp_get()
+uint32_t timestamp_get(void)
 {
-	// Get current tick count.
-	uint32_t ticks = NRF_RTC1->COUNTER;
-
-	// Based on frequence of ticks, calculate 1/2048 seconds.
-	// freq (hz) = times per second.
-	uint32_t seconds_2048 = ROUNDED_DIV(ticks, (TICK_FREQUENCY / 2048));
-
-	return seconds_2048;
+	return (NRF_RTC1->COUNTER >> 4);
 }
 
 void peripheral_init(peripheral_evt_t *p_on_peripheral_evt)

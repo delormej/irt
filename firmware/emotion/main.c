@@ -472,7 +472,6 @@ static void ant_ctrl_available(void)
 static void ant_4hz_timeout_handler(void * p_context)
 {
 	UNUSED_PARAMETER(p_context);
-	static uint16_t event_count;
 	uint32_t err_code;
 
 	// All ANT messages on the Bike Power channel are sent in this function:
@@ -481,9 +480,6 @@ static void ant_4hz_timeout_handler(void * p_context)
 	// Request Data Page responses
 	// Extra Info debug messages (to be removed before production and replaced with request data page)
 	// Acknowledgments to resistance control
-
-	// Maintain a static event count, we don't do everything each time.
-	event_count++;
 
 	// Make a copy of the resistance state
 	update_resistance_state();
@@ -498,42 +494,45 @@ static void ant_4hz_timeout_handler(void * p_context)
 		m_accelerometer_data.source = 0;
 	}
 
-	//
-	// Only calculate speed/power every 1/2 second, unless in calibration.
-	//
-	if (event_count % 2 == 0 || calibration_in_progress)
+	// Calculate speed, power, and virtual drum thermal model at 4 Hz (250 ms).
+	m_current_state.event_count++;	// Increment to indicate we're recording data.
+
+	// Calculate speed.
+	err_code = speed_calc(&m_current_state);
+	APP_ERROR_CHECK(err_code);
+
+	// If we're moving.
+	if (m_current_state.instant_speed_mps > 0.0f)
 	{
-		m_current_state.event_count++;	// Increment to indicate we're recording data.
+		// Reload the WDT since there was motion, preventing the device from going to sleep.
+		WDT_RELOAD();
 
-		// Calculate speed.
-		err_code = speed_calc(&m_current_state);
-		APP_ERROR_CHECK(err_code);
-
-		// If we're moving.
-		if (m_current_state.instant_speed_mps > 0.0f)
+		// Calculate estimated power if no power meter paired.
+		if (!m_current_state.power_meter_paired)
 		{
-			// Reload the WDT since there was motion, preventing the device from going to sleep.
-			WDT_RELOAD();
-
-			// Calculate estimated power if no power meter paired.
-			if (!m_current_state.power_meter_paired) 
-			{
-				err_code = power_calc(&m_current_state);
-				APP_ERROR_CHECK(err_code);
-			}
+			err_code = power_calc(&m_current_state);
+			APP_ERROR_CHECK(err_code);
 		}
 		else
 		{
-			//
-			// Stopped, no speed = no power.
-			//
-
-			// From the ANT spec:
-			// To indicate zero rotational velocity, do not increment the accumulated wheel period and do not increment the wheel ticks.
-			// The update event count continues incrementing to indicate that updates are occurring, but since the wheel is not rotating
-			// the wheel ticks do not increase.
-			m_current_state.instant_power = 0;
+			// Keep virtual drum thermal state synchronized while PM provides power.
+			power_thermal_step(m_current_state.instant_speed_mps,
+				m_current_state.servo_position,
+				speed_last_dt_s());
 		}
+	}
+	else
+	{
+		//
+		// Stopped, no speed = no power.
+		//
+
+		// From the ANT spec:
+		// To indicate zero rotational velocity, do not increment the accumulated wheel period and do not increment the wheel ticks.
+		// The update event count continues incrementing to indicate that updates are occurring, but since the wheel is not rotating
+		// the wheel ticks do not increase.
+		m_current_state.instant_power = 0;
+		power_thermal_step(0.0f, m_current_state.servo_position, speed_last_dt_s());
 	}
 
     if (calibration_in_progress)
@@ -1602,12 +1601,8 @@ static void on_request_calibration()
  */
 static void on_set_mag_calibration(mag_calibration_factors_t* p_factors)
 {
-	LOG("[MAIN] on_set_mag_calibration: received magnet factors: %i, %i\r\n%.5f,%.5f,%.5f,%.5f",
-			p_factors->low_speed_mps, p_factors->high_speed_mps,
-			p_factors->low_factors[0],
-			p_factors->low_factors[1],
-			p_factors->low_factors[2],
-			p_factors->low_factors[3]);
+	LOG("[MAIN] on_set_mag_calibration: version=%u, gap_offset=%i, v_pk0=%.3f\r\n",
+			p_factors->version, p_factors->gap_offset, p_factors->v_pk0);
 
 	// Update profile.
 	memcpy(&mp_user_profile->ca_mag_factors, p_factors, 

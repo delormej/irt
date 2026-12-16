@@ -2,20 +2,19 @@
 #include <stdint.h>
 #include "cutest/CuTest.h"
 
-CuSuite* cu_getsuite_ctf_power();
-CuSuite* cu_getsuite_magnet();
-CuSuite* cu_getsuite_simulation();
-CuSuite* cu_getsuite_fec_req_queue();
-CuSuite* cu_getsuite_speed_fifo();
-CuSuite* cu_getsuite_resistance();
-//CuSuite* cu_getsuite_ant_bg_scanner();
-CuSuite* cu_getsuite_ant_fec();
-static CuString* output;
+CuSuite* cu_getsuite_ctf_power(void);
+CuSuite* cu_getsuite_magnet(void);
+CuSuite* cu_getsuite_simulation(void);
+CuSuite* cu_getsuite_fec_req_queue(void);
+CuSuite* cu_getsuite_speed_fifo(void);
+CuSuite* cu_getsuite_resistance(void);
+//CuSuite* cu_getsuite_ant_bg_scanner(void);
+CuSuite* cu_getsuite_ant_fec(void);
 
-static void RunAllTests()
+static int RunAllTests(void)
 {
-	CuString *output = CuStringNew();
-	CuSuite* suite = CuSuiteNew();
+    CuString *output = CuStringNew();
+    CuSuite* suite = CuSuiteNew();
 
     CuSuiteAddSuite(suite, cu_getsuite_ctf_power());
     CuSuiteAddSuite(suite, cu_getsuite_magnet());
@@ -24,15 +23,17 @@ static void RunAllTests()
     CuSuiteAddSuite(suite, cu_getsuite_speed_fifo());
     CuSuiteAddSuite(suite, cu_getsuite_resistance());
     //CuSuiteAddSuite(suite, cu_getsuite_ant_bg_scanner());
-	//CuSuiteAddSuite(suite, cu_getsuite_ant_fec());
+    //CuSuiteAddSuite(suite, cu_getsuite_ant_fec());
 
-	CuSuiteRun(suite);
-	CuSuiteSummary(suite, output);
-	CuSuiteDetails(suite, output);
-	printf("%s\n", output->buffer);
+    CuSuiteRun(suite);
+    CuSuiteSummary(suite, output);
+    CuSuiteDetails(suite, output);
+    printf("%s\n", output->buffer);
+
+    return (suite->failCount > 0) ? 1 : 0;
 }
 
-int main(char args[])
+int main(void)
 {
-    RunAllTests();
+    return RunAllTests();
 }

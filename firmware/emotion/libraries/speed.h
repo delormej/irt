@@ -8,18 +8,6 @@
 * This module is responsible for interacting with the photo sensor measuring 
 * revolutions on the fly wheel and reporting speed/distance based on this.
 * 
-* Speed is calculated by polling this module.  There is a margin of error 
-* when you poll the flywheel could be anywhere from just recording a rev to
-* just about to record a new revolution.  Assuming the user polls this module
-* once per second at 18mph there is a 1.39% margin of error:
-*
-*		Wheel Size = 2.07m, Flywheel revolutions per second @ 18mph = 71.99982
-*		Margin of error = 1/71.99982 = 1.39% or 0.25 mph +/-.
-*
-* Getting more exact is possible if we record the time stamp of every flywheel
-* revolution, but that comes at a CPU expense.  This could be evaluated in the
-* future based on need.
-*
 ********************************************************************************/
 
 #ifndef __REVOLUTIONS_H__
@@ -32,7 +20,7 @@
 
 typedef struct
 {
-	uint32_t	event_time_2048;											// Event time in 1/2048s.
+	uint32_t	event_time_2048;											// Event time in 1/2048s (20-bit [0, 0xFFFFF]).
 	uint16_t	accum_flywheel_ticks;										// Currently 2 ticks per flywheel rev.
 } speed_event_t;
 
@@ -52,6 +40,15 @@ float speed_average_mps(uint8_t seconds);
  */
 float speed_accel_mps2(uint8_t seconds);
 
+/**@brief	Exposes current and previous 1.5s (6-sample @ 4Hz) causal boxcar speed (m/s)
+ *			and the 4Hz sample dt (seconds, 20-bit masked 1/2048s, clamped to [0.10, 1.00]).
+ */
+void speed_filtered_mps(float* p_v_curr, float* p_v_prev, float* p_dt_s);
+
+/**@brief	Returns the last 4Hz sample interval dt (seconds, clamped to [0.10, 1.00]).
+ */
+float speed_last_dt_s(void);
+
 /**@brief	Calculates and records current speed measurement.
  *
  */
@@ -60,7 +57,7 @@ uint32_t speed_calc(irt_context_t * p_meas);
 /**@brief 	Returns the accumulated count of flywheel ticks (2x revolutions).
  *
  */
-uint16_t flywheel_ticks_get();
+uint16_t flywheel_ticks_get(void);
 
 /**@brief 	Returns the last tick event time in 1/2048's of a second.
  *

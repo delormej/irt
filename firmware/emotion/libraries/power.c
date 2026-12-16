@@ -8,18 +8,19 @@
 
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 #include "math_private.h"
 #include "power.h"
 #include "nrf_error.h"
 #include "app_error.h"
 #include "resistance.h"
 #include "simulation.h"
+#include "speed.h"
 #include "debug.h"
 #include "irt_common.h"
 #include "magnet.h"
 
 /**@brief Debug logging for module.
- *
  */
 #ifdef ENABLE_DEBUG_LOG
 #define PW_LOG debug_log
@@ -27,119 +28,137 @@
 #define PW_LOG(...)
 #endif // ENABLE_DEBUG_LOG
 
-static float m_rr_force;
-//static float m_ca_slope;			// calibration parameters
-//static float m_ca_intercept;
-static user_profile_t* mp_profile;
-//static bool  m_use_big_mag;
+#define THERMAL_C_DRUM          2383.0f     // J/K
+#define THERMAL_H0              1.14f       // W/K
+#define THERMAL_H1              0.504f      // W/(K * m/s)
+#define THERMAL_MAX_DELTA_T     120.0f      // Safety upper bound (C)
+#define FEC_MAX_POWER_W         4094.0f     // 12-bit unsigned max (0xFFF = invalid)
 
-
-/* Calculates angular velocity based on wheel ticks and time.
-static float angular_vel_calc(uint8_t wheel_ticks, uint16_t period_2048)
-{
-	float value;
-
-	value = (2.0f * MATH_PI * wheel_ticks) / (period_2048 / 2048.0f);
-
-	return value;
-}*/
+static user_profile_t* mp_profile = NULL;
+static float m_drum_delta_t = 0.0f;
 
 /**@brief	Calculates estimated torque given watts and time.
  */
 static uint16_t power_torque_calc(int16_t watts, uint16_t period_seconds_2048)
 {
-	uint16_t torque;
-
-	if (watts == 0 || period_seconds_2048 == 0)
+	if (watts <= 0 || period_seconds_2048 == 0u)
 	{
-		torque = 0;
-	}
-	else
-	{
-		torque = (watts * period_seconds_2048) / (128 * MATH_PI);
+		return 0u;
 	}
 
-	//PW_LOG("[PW] torque: %i\r\n", torque);
-
-	return torque;
+	return (uint16_t)(((float)watts * (float)period_seconds_2048) / (128.0f * MATH_PI));
 }
 
-/**@brief	Initializes power module with a profile pointer that contains things like
- * 			the total rider weight, calibration details, etc...
- * 			Takes a default co-efficient for rolling resistance (i.e. 0.03).
- * 			This is only used if profile doesn't contain a slope/intercept override.
- *
+/**@brief	Advances the virtual drum thermal ODE using precomputed magnetic power.
  */
+static void power_thermal_update_from_pmag(float v, float p_mag, float dt_s)
+{
+	if (!(dt_s > 0.0f))
+	{
+		return;
+	}
+
+	float v_safe = (v > 0.0f) ? v : 0.0f;
+	float p_safe = (p_mag > 0.0f) ? p_mag : 0.0f;
+	float cooling = (THERMAL_H0 + (THERMAL_H1 * v_safe)) * m_drum_delta_t;
+
+	m_drum_delta_t += (dt_s * (p_safe - cooling)) / THERMAL_C_DRUM;
+
+	if (!(m_drum_delta_t > 0.0f))
+	{
+		m_drum_delta_t = 0.0f;
+	}
+	else if (m_drum_delta_t > THERMAL_MAX_DELTA_T)
+	{
+		m_drum_delta_t = THERMAL_MAX_DELTA_T;
+	}
+
+	magnet_set_drum_delta_t(m_drum_delta_t);
+}
+
+void power_thermal_reset(void)
+{
+	m_drum_delta_t = 0.0f;
+	magnet_set_drum_delta_t(0.0f);
+}
+
+float power_drum_delta_t_get(void)
+{
+	return m_drum_delta_t;
+}
+
+void power_thermal_step(float speed_mps, uint16_t servo_pos, float dt_s)
+{
+	power_thermal_update_from_pmag(speed_mps, magnet_watts(speed_mps, servo_pos), dt_s);
+}
+
 void power_init(user_profile_t* p_profile)
 {
-	//m_use_big_mag = FEATURE_AVAILABLE(FEATURE_BIG_MAG);
-	//PW_LOG("[PW] Use small mag?: %i\r\n", m_use_big_mag);
 	mp_profile = p_profile;
+	power_thermal_reset();
 }
 
-/**@brief	Determines the right power calculation method (linear vs. bicycling science)
- * 			and returns estimated power based on speed (no magnet).
- */
-float power_magoff(float speed_mps) 
+float power_magoff(float speed_mps)
 {
 	float watts = 0.0f;
 
-	/* There are currently 2 ways to calculate base resistance as shown below.
-		* The goal is to get to 1, but for legacy reasons we support both until we  
-		* know which one is best.
-		*/
-	if (!isnan(mp_profile->ca_drag) && !isnan(mp_profile->ca_rr))
+	if (!(speed_mps > 0.0f) || mp_profile == NULL)
 	{
-		/*
-			* Bicycling Science Power equation = ((K * v^2) + rr) * v
-			*/
-		watts = ( (mp_profile->ca_drag * speed_mps * speed_mps) +
-				mp_profile->ca_rr ) * speed_mps ;
-	}
-	/*else if (m_ca_slope != 0xFFFF)
-	{
-		*
-			* Calibrated linear power equation.
-			*
-		p_meas->magoff_power =
-				(p_meas->instant_speed_mps * m_ca_slope - m_ca_intercept);
-	}*/
-	else
-	{
-		// Default linear power equation, total hack from original IRT formula
-		float mph = speed_mps * 2.237;
-		float lbs = (mp_profile->total_weight_kg / 100.0f) *  2.205;
-		watts = (mph*14.04-33.6)-(((mph*14.04-33.06)-(mph*8.75-16.21))/90)*(220-lbs);
+		return 0.0f;
 	}
 
-	//PW_LOG("[PW] power_magoff: %.2f\r\n", watts);
+	if (!isnan(mp_profile->ca_drag) && !isnan(mp_profile->ca_rr))
+	{
+		// Bicycling Science power equation: ((K * v^2) + rr) * v
+		watts = ((mp_profile->ca_drag * speed_mps * speed_mps) + mp_profile->ca_rr) * speed_mps;
+	}
+	else
+	{
+		// Legacy fallback linear power equation (single-precision float literals).
+		float mph = speed_mps * 2.237f;
+		float lbs = ((float)mp_profile->total_weight_kg / 100.0f) * 2.205f;
+		watts = (mph * 14.04f - 33.6f) -
+			((((mph * 14.04f - 33.06f) - (mph * 8.75f - 16.21f)) / 90.0f) * (220.0f - lbs));
+	}
+
+	if (!(watts > 0.0f))
+	{
+		watts = 0.0f;
+	}
+
 	return watts;
 }
 
-/**@brief	Calculates and records current power measurement relative to last measurement.
- *
- */
 uint32_t power_calc(irt_context_t* p_meas)
 {
-	uint16_t torque = 0;
-	float mag_watts = 0.0f;
-	float magoff_power = 0.0f;
+	float v = p_meas->instant_speed_mps;
+	float v_curr = 0.0f;
+	float v_prev = 0.0f;
+	float dt_s = 0.0f;
 
-	// Calculate estimated power with no magnet.
-	magoff_power = power_magoff(p_meas->instant_speed_mps);
+	speed_filtered_mps(&v_curr, &v_prev, &dt_s);
 
-	// Calculate watts added by magnet.
-	mag_watts = magnet_watts(p_meas->instant_speed_mps, p_meas->servo_position);
+	float p_base = power_magoff(v);
+	float p_mag  = magnet_watts(v, p_meas->servo_position);
+	float p_accel = (dt_s > 0.0f)
+		? (0.5f * ROLLER_INERTIA_KG * ((v_curr * v_curr) - (v_prev * v_prev)) / dt_s)
+		: 0.0f;
 
-	// Calculate power.
-	p_meas->instant_power = magoff_power + mag_watts;
+	power_thermal_update_from_pmag(v, p_mag, dt_s);
 
-	// PW_LOG("[PW] rr: %.2f, servo: %.2f, watts: %i\r\n", *p_rr_force, servo, p_current->instant_power);
-	// PW_LOG("[PW] Estimated power, speed: %.2f, watts: %i\r\n", p_meas->instant_speed_mps,
-	// 	p_meas->instant_power);
+	float p_total = p_base + p_mag + p_accel;
+	if (!(p_total > 0.0f) || !(v > 0.0f))
+	{
+		p_total = 0.0f;
+	}
+	else if (p_total > FEC_MAX_POWER_W)
+	{
+		p_total = FEC_MAX_POWER_W;
+	}
 
-	// Accumulate torque from last measure.	
-	torque = power_torque_calc(p_meas->instant_power, p_meas->wheel_period);
+	p_meas->instant_power = (int16_t)(p_total + 0.5f);
+
+	uint16_t torque = power_torque_calc(p_meas->instant_power, p_meas->wheel_period);
 	p_meas->accum_torque += torque;
 
 	return IRT_SUCCESS;

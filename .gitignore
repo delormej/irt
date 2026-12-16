@@ -116,6 +116,7 @@ ClientBin/
 *.pfx
 *.publishsettings
 test.exe
+test_power_speed.exe
 
 # RIA/Silverlight projects
 Generated_Code/

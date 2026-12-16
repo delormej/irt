@@ -32,4 +32,16 @@ uint32_t power_calc(irt_context_t* p_meas);
  */
 void power_init(user_profile_t* p_profile);
 
+/**@brief	Advances the virtual drum thermal ODE by dt_s seconds at (speed_mps, servo_pos).
+ */
+void power_thermal_step(float speed_mps, uint16_t servo_pos, float dt_s);
+
+/**@brief	Returns the current virtual drum temperature rise above ambient (deg C).
+ */
+float power_drum_delta_t_get(void);
+
+/**@brief	Resets the virtual drum temperature rise to 0.0 C (cold ambient).
+ */
+void power_thermal_reset(void);
+
 #endif // __POWER_H__

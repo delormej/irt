@@ -243,6 +243,7 @@ typedef struct irt_device_info_s
 	} while(0) 												\
 
 #define MAX_RESISTANCE_LEVEL_COUNT 		10u 			// Max number of resistance levels possible to set.
+#define ROLLER_INERTIA_KG				11.2f			// Effective rotational mass (drums + flywheel + wheels)
 
 /**@brief	Servo positions available.
  */

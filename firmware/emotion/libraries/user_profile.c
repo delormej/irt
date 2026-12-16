@@ -1,4 +1,5 @@
 // Wraps access to non-volatile storage.
+#include <math.h>
 #include <stdbool.h>
 #include <string.h>
 #include "user_profile.h"
@@ -17,6 +18,10 @@
 #define DEFAULT_TOTAL_WEIGHT_KG			        8500ul 										// Default weight 85kg (75kg user, 10kg bike) as per FE-C spec.
 #define DEFAULT_SETTINGS				        SETTING_INVALID								// Default 32bit field of settings.
 #define DEFAULT_RESISTANCE_MIN_SPEED_ADJUST		40u				// 40/10 = 4mps (~9mph) Minimum speed in meters per second at which we adjust resistance.
+#define DEFAULT_CA_DRAG							0.015728f		// N*s^2/m^2 (Phase 2 fit: 0.01572758)
+#define DEFAULT_CA_RR							15.018f			// N         (Phase 2 fit: 15.01828)
+#define MAX_CA_DRAG								0.065535f		// Page 0xF2 uint16_t ceiling (drag * 1e6 <= 65535)
+#define MAX_CA_RR								65.535f			// Page 0xF2 uint16_t ceiling (rr * 1e3 <= 65535)
 
 /**@brief Debug logging for main module.
  *
@@ -48,7 +53,7 @@ static void profile_dump_to_log()
         "\tuser_weight_kg: %i \r\n" \
         "\twheel: %i \r\n " \
         "\tsettings: %lu \r\n " \
-        "\tdrag: %.3f, rr: %.3f \r\n" \ 
+        "\tdrag: %.3f, rr: %.3f \r\n" \
         "\tmag gap offset: %i\r\n" \
         "\tpower_meter_id: %i\r\n" \
         "\tpower_adjust_seconds: %i, power_average_seconds: %i\r\n" \
@@ -139,8 +144,10 @@ static uint32_t user_profile_init()
     //
     if (m_user_profile.version != PROFILE_VERSION)
     {
+        uint8_t prev_version = m_user_profile.version;
+
         UP_LOG("[UP]: Older profile version %i. Setting defaults where needed.\r\n",
-                m_user_profile.version);
+                prev_version);
 
         m_user_profile.version = PROFILE_VERSION;
 
@@ -184,8 +191,23 @@ static uint32_t user_profile_init()
             m_user_profile.servo_positions.positions[6] = 800;
         }
 
-        // Initialize default magnet calibration.
-        if (m_user_profile.ca_mag_factors.low_speed_mps == 0xFFFF)
+        // Migrate base drag/rolling resistance coefficients for Eddy v2 (PROFILE_VERSION 20).
+        if (prev_version < 20u || prev_version == 0xFF ||
+            isnan(m_user_profile.ca_drag) || m_user_profile.ca_drag <= 0.0f ||
+            m_user_profile.ca_drag > MAX_CA_DRAG)
+        {
+            m_user_profile.ca_drag = DEFAULT_CA_DRAG;
+        }
+
+        if (prev_version < 20u || prev_version == 0xFF ||
+            isnan(m_user_profile.ca_rr) || m_user_profile.ca_rr <= 0.0f ||
+            m_user_profile.ca_rr > MAX_CA_RR)
+        {
+            m_user_profile.ca_rr = DEFAULT_CA_RR;
+        }
+
+        // Initialize default magnet calibration if schema does not match Eddy v2.
+        if (m_user_profile.ca_mag_factors.version != MAG_CAL_VERSION)
         {
             m_user_profile.ca_mag_factors = magnet_get_default_factors();
         }

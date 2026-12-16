@@ -108,6 +108,18 @@ float speed_accel_mps2(uint8_t seconds)
     return s_accel_mps2;
 }
 
+void speed_filtered_mps(float* p_v_curr, float* p_v_prev, float* p_dt_s)
+{
+    if (p_v_curr != NULL) *p_v_curr = s_speed_mps;
+    if (p_v_prev != NULL) *p_v_prev = s_speed_mps;
+    if (p_dt_s != NULL)   *p_dt_s   = 0.25f;
+}
+
+float speed_last_dt_s(void)
+{
+    return 0.25f;
+}
+
 float ant_bp_avg_power(uint8_t seconds)
 {
     (void)seconds;
@@ -214,7 +226,6 @@ static float plant_power(float v, uint16_t user_pos)
 
 static void run_closed_loop_steps(CuTest* tc, float target_w, int ticks)
 {
-    float prev_err = fabsf(plant_power(s_speed_mps, resistance_servo_position()) - target_w);
     int sign_flips = 0;
     float prev_signed = plant_power(s_speed_mps, resistance_servo_position()) - target_w;
 
@@ -235,7 +246,6 @@ static void run_closed_loop_steps(CuTest* tc, float target_w, int ticks)
             sign_flips++;
         }
         prev_signed = signed_err;
-        prev_err = fabsf(signed_err);
     }
 
     CuAssertDblEquals(tc, target_w, plant_power(s_speed_mps, resistance_servo_position()), 3.0);
@@ -436,9 +446,9 @@ static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
                         magnet_watts(s_speed_mps, resistance_servo_position());
     CuAssertDblEquals(tc, expected_sim_2pct, actual_2pct, 3.0);
 
-    // Grade change to 4% (~480 W, within magnet physical range at 9 m/s): converges smoothly.
-    resistance_grade_set(0.04f);
-    float expected_sim_4pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    // Grade change to 3% (~432 W, within Eddy v2 magnet physical range at 9 m/s): converges smoothly.
+    resistance_grade_set(0.03f);
+    float expected_sim_3pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
     for (int i = 0; i < 12; i++)
     {
         s_pwm_moving = false;
@@ -448,19 +458,19 @@ static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
                          magnet_watts(s_speed_mps, resistance_servo_position());
         fire_adjust_timer();
     }
-    float actual_4pct = (power_magoff(s_speed_mps) + 35.0f) +
+    float actual_3pct = (power_magoff(s_speed_mps) + 35.0f) +
                         magnet_watts(s_speed_mps, resistance_servo_position());
-    CuAssertDblEquals(tc, expected_sim_4pct, actual_4pct, 3.0);
+    CuAssertDblEquals(tc, expected_sim_3pct, actual_3pct, 3.0);
 
     // Immediate grade change (power_adjust_seconds == 0) with bogus PM reading must NOT corrupt offset.
     s_profile.power_adjust_seconds = 0;
     s_pm_samples = 12;
     s_pm_avg_watts = 1500.0f;
-    resistance_grade_set(0.03f);
-    float expected_sim_3pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
-    float actual_3pct = (power_magoff(s_speed_mps) + 35.0f) +
-                        magnet_watts(s_speed_mps, resistance_servo_position());
-    CuAssertDblEquals(tc, expected_sim_3pct, actual_3pct, 3.0);
+    resistance_grade_set(0.025f);
+    float expected_sim_25pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    float actual_25pct = (power_magoff(s_speed_mps) + 35.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+    CuAssertDblEquals(tc, expected_sim_25pct, actual_25pct, 3.0);
 }
 
 // 8. Closed-loop ERG with non-zero gap_offset (+200 and -200) converges accurately without bias.
@@ -578,7 +588,63 @@ static void test_pm_offset_clamping_and_non_negative_magoff(CuTest* tc)
     CuAssertDblEquals(tc, expected_mag, magnet_watts(s_speed_mps, resistance_servo_position()), 4.0);
 }
 
-CuSuite* cu_getsuite_resistance()
+// 11. SIM mode speed drop below min_adjust_speed_mps parks at min resistance (1600)
+//     and sets TARGET_SPEED_TOO_LOW; recovery re-engages magnet resistance.
+static void test_sim_speed_drop_parks_at_min_resistance(CuTest* tc)
+{
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+
+    resistance_grade_set(0.03f);
+    CuAssertTrue(tc, resistance_servo_position() < MAGNET_POSITION_MIN_RESISTANCE);
+    CuAssertIntEquals(tc, TARGET_AT_POWER, resistance_state_get()->power_limit);
+
+    // Speed drops below min_adjust_speed_mps (4.1 m/s).
+    s_speed_mps = 3.5f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, MAGNET_POSITION_MIN_RESISTANCE, resistance_servo_position());
+    CuAssertIntEquals(tc, 0, s_pwm_last_smooth);
+    CuAssertIntEquals(tc, TARGET_SPEED_TOO_LOW, resistance_state_get()->power_limit);
+
+    // Speed recovers to 9.0 m/s -> magnet re-engages.
+    s_speed_mps = 9.0f;
+    fire_adjust_timer();
+    CuAssertTrue(tc, resistance_servo_position() < MAGNET_POSITION_MIN_RESISTANCE);
+    CuAssertIntEquals(tc, TARGET_AT_POWER, resistance_state_get()->power_limit);
+}
+
+// 12. ERG adjust_pct (+10% via resistance_step) applies while PM closed-loop adjustment is active.
+static void test_erg_adjust_pct_with_pm_active(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    CuAssertIntEquals(tc, 200, resistance_state_get()->erg_watts);
+
+    // Step +10% (major increment) -> adjust_pct = 110 -> target = 220 W.
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertIntEquals(tc, 110, resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 220, resistance_state_get()->erg_watts);
+
+    // Run closed-loop PM ticks with +25 W model bias; must converge to 220 W (not 200 W).
+    for (int i = 0; i < 12; i++)
+    {
+        s_pwm_moving = false;
+        resistance_poll();
+        s_pm_samples = 12;
+        s_pm_avg_watts = (power_magoff(s_speed_mps) + 25.0f) +
+                         magnet_watts(s_speed_mps, resistance_servo_position());
+        fire_adjust_timer();
+    }
+    float actual_w = (power_magoff(s_speed_mps) + 25.0f) +
+                     magnet_watts(s_speed_mps, resistance_servo_position());
+    CuAssertIntEquals(tc, 220, resistance_state_get()->erg_watts);
+    CuAssertDblEquals(tc, 220.0, actual_w, 3.0);
+}
+
+CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
     SUITE_ADD_TEST(suite, test_erg_smoothing_bypass_with_servo_offset);
@@ -591,5 +657,7 @@ CuSuite* cu_getsuite_resistance()
     SUITE_ADD_TEST(suite, test_erg_closed_loop_with_gap_offset);
     SUITE_ADD_TEST(suite, test_speed_drop_parks_and_recovery_uses_default_smoothing);
     SUITE_ADD_TEST(suite, test_pm_offset_clamping_and_non_negative_magoff);
+    SUITE_ADD_TEST(suite, test_sim_speed_drop_parks_at_min_resistance);
+    SUITE_ADD_TEST(suite, test_erg_adjust_pct_with_pm_active);
     return suite;
 }

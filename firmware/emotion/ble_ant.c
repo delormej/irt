@@ -222,7 +222,7 @@ static void ble_dis_service_init() {
 	uint32_t err_code;
 	ble_dis_init_t dis_init;
 	irt_device_info_t device_info;
-	char sw_revision[8];	//xx.xx.xx
+	char sw_revision[12];	// Max "15.15.255" + NUL = 10 bytes
 
 	// Initialize Device Information Service
 	memset(&dis_init, 0, sizeof(dis_init));

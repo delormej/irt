@@ -2,21 +2,21 @@
  * Copyright (c) 2015 Inside Ride Technologies, LLC. All Rights Reserved.
  *
  * @file  	magnet.c
- * @brief	Encapsulates the calculations for magnetic resistance.
+ * @brief	Encapsulates the calculations for magnetic resistance (Eddy v2 LUT).
  *
  */
 
 #include "magnet.h"
 
+#include <math.h>
 #include <stdbool.h>
-#include <float.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "irt_common.h"
-
 #include "debug.h"
 
 /**@brief Debug logging for module.
- *
  */
 #ifdef ENABLE_DEBUG_LOG
 #define MAG_LOG debug_log
@@ -24,81 +24,169 @@
 #define MAG_LOG(...)
 #endif // ENABLE_DEBUG_LOG
 
-#define COEFF_COUNT							4u				// Cubic poynomial has 4 coefficients.
-															// The position between MAGNET_POSITION_MIN_RESISTANCE and this is linear.
+#define MAG_LUT_STEP                    25u
+#define MAG_LUT_LEN                     33u
+#define MAG_ALPHA_AL                    0.0040f
+#define MAG_ADJUST_GAIN                 0.5f
 
-#define SPEED1 		(float)(mp_mag_calibration_factors->low_speed_mps) / 1000.0f
-#define SPEED2 		(float)(mp_mag_calibration_factors->high_speed_mps) / 1000.0f
-#define COEFF_1		mp_mag_calibration_factors->low_factors
-#define COEFF_2		mp_mag_calibration_factors->high_factors
-#define GAP_OFFSET	((float)(mp_mag_calibration_factors->gap_offset) / 100.0f)	// Macro to convert gap offset storage format to decimal.
-#define HAS_GAP_OFFSET() (mp_mag_calibration_factors->gap_offset != 0 && mp_mag_calibration_factors->gap_offset != -1)
+// Scaled x10 (0.1 W resolution); positions 800, 825, ..., 1600. Strictly decreasing.
+static const uint16_t MAG_LUT_A10[MAG_LUT_LEN] = {
+	5997u, 5879u, 5748u, 5601u, 5438u, 5259u, 5062u, 4849u, 4619u, 4374u, 4114u,
+	3843u, 3563u, 3277u, 2989u, 2702u, 2420u, 2146u, 1885u, 1638u, 1408u, 1197u,
+	1004u,  832u,  678u,  543u,  425u,  323u,  235u,  161u,   98u,   45u,    0u
+};
 
-static mag_calibration_factors_t* mp_mag_calibration_factors;
+static mag_calibration_factors_t* mp_mag_calibration_factors = NULL;
+static float m_drum_delta_t = 0.0f;
 
-/**@brief	Calculates the coefficient values for a cubic polynomial
- *			that plots a power curve for the magnet at a given speed.
- *
- *@note		Uses linear interpolation to calculate each coefficient
- *			value based on known curves for 15 mph & 25 mph.
- */
-static void curve_coeff(float speed_mps, float *coeff)
+void magnet_init(mag_calibration_factors_t* p_factors)
 {
-	for (uint8_t ix = 0; ix < COEFF_COUNT; ix++)
+	mp_mag_calibration_factors = p_factors;
+}
+
+mag_calibration_factors_t magnet_get_default_factors(void)
+{
+	mag_calibration_factors_t ca_mag_factors;
+	memset(&ca_mag_factors, 0, sizeof(ca_mag_factors));
+
+	ca_mag_factors.gap_offset = 0;
+	ca_mag_factors.version    = MAG_CAL_VERSION;
+	ca_mag_factors.v_pk0      = MAG_V_PK0_MPS;
+
+	return ca_mag_factors;
+}
+
+void magnet_set_drum_delta_t(float delta_t_c)
+{
+	m_drum_delta_t = (delta_t_c > 0.0f) ? delta_t_c : 0.0f;
+}
+
+float magnet_get_drum_delta_t(void)
+{
+	return m_drum_delta_t;
+}
+
+float magnet_k_gap(void)
+{
+	if (mp_mag_calibration_factors == NULL)
 	{
-		coeff[ix] = COEFF_1[ix] +
-			((speed_mps - SPEED1) / (SPEED2 - SPEED1)) *
-			(COEFF_2[ix] - COEFF_1[ix]);
-	}
-}
-
-/**@brief	Calculates the bottom linear portion of watts returned between
- * 			the lowest spot the model calcuates and where we have known 0
- * 			watt values returned for a given speed.
- */
-static float watts_linear(const float watts, uint16_t position)
-{
-	/* Adjust to a simple linear formula between the minimum watts returned by the model
-			 * position and the position where we know it is 0.  */
-	float linear_watts;
-
-	linear_watts = (
-				(float)(MAGNET_POSITION_MIN_RESISTANCE - position) /
-				(float)(MAGNET_POSITION_MIN_RESISTANCE - mp_mag_calibration_factors->root_position)
-			) * watts;
-
-	/*
-    MAG_LOG("pos: %i, watts_linear: %.2f from min: %.2f\r\n", position,
-			linear_watts, watts);
-            */
-	return linear_watts;
-}
-
-static float curve_watts(const float *coeff, uint16_t position)
-{
-	float p = (float)position;
-	return ((coeff[0] * p + coeff[1]) * p + coeff[2]) * p + coeff[3];
-}
-
-/*@brief    Solves for the servo position on the 3rd order polynomial which
- *          produces mag_watts, using binary search over
- *          [MAGNET_POSITION_MAX_RESISTANCE, root_position].
- *          Returns 0 if mag_watts exceeds maximum resistance at this speed.
- */
-static uint16_t position_root(const float *coeff, float mag_watts)
-{
-	uint16_t lo = MAGNET_POSITION_MAX_RESISTANCE;
-	uint16_t hi = mp_mag_calibration_factors->root_position;
-
-	if (mag_watts > curve_watts(coeff, lo))
-	{
-		return 0;
+		return 1.0f;
 	}
 
-	while (hi - lo > 1)
+	int16_t g = mp_mag_calibration_factors->gap_offset;
+	if (g == 0 || g == MAG_GAP_OFFSET_UNINIT)
 	{
-		uint16_t mid = (lo + hi) >> 1;
-		if (curve_watts(coeff, mid) > mag_watts)
+		return 1.0f;
+	}
+
+	float k = 1.0f + ((float)g / 1000.0f);
+	if (k < MAG_K_GAP_MIN)
+	{
+		k = MAG_K_GAP_MIN;
+	}
+	else if (k > MAG_K_GAP_MAX)
+	{
+		k = MAG_K_GAP_MAX;
+	}
+
+	return k;
+}
+
+float eddy_a_of_x(uint16_t position)
+{
+	if (position >= MAGNET_POSITION_MIN_RESISTANCE)
+	{
+		return 0.0f;
+	}
+	if (position <= MAGNET_POSITION_MAX_RESISTANCE)
+	{
+		return (float)MAG_LUT_A10[0] * 0.1f;
+	}
+
+	uint16_t offset = position - MAGNET_POSITION_MAX_RESISTANCE;
+	uint8_t idx = (uint8_t)(offset / MAG_LUT_STEP);
+	uint16_t rem = offset - ((uint16_t)idx * MAG_LUT_STEP);
+
+	float a0 = (float)MAG_LUT_A10[idx];
+	float a1 = (float)MAG_LUT_A10[idx + 1u];
+	float a10 = a0 + ((a1 - a0) * ((float)rem / (float)MAG_LUT_STEP));
+
+	return a10 * 0.1f;
+}
+
+float eddy_speed_factor(float speed_mps, float drum_delta_t)
+{
+	if (!(speed_mps > 0.0f))
+	{
+		return 0.0f;
+	}
+
+	float dt_c = (drum_delta_t > 0.0f) ? drum_delta_t : 0.0f;
+	float v_pk0 = MAG_V_PK0_MPS;
+
+	if (mp_mag_calibration_factors != NULL &&
+		!isnan(mp_mag_calibration_factors->v_pk0) &&
+		mp_mag_calibration_factors->v_pk0 > 1.0f)
+	{
+		v_pk0 = mp_mag_calibration_factors->v_pk0;
+	}
+
+	float v_pk = v_pk0 * (1.0f + (MAG_ALPHA_AL * dt_c));
+	float v2 = speed_mps * speed_mps;
+
+	return v2 / ((v_pk * v_pk) + v2);
+}
+
+float magnet_watts_thermal(float speed_mps, uint16_t position, float drum_delta_t)
+{
+	if (!(speed_mps > 0.0f) || position >= MAGNET_POSITION_MIN_RESISTANCE)
+	{
+		return 0.0f;
+	}
+
+	return magnet_k_gap() * eddy_a_of_x(position) * eddy_speed_factor(speed_mps, drum_delta_t);
+}
+
+float magnet_watts(float speed_mps, uint16_t position)
+{
+	return magnet_watts_thermal(speed_mps, position, m_drum_delta_t);
+}
+
+uint16_t magnet_position_thermal(float speed_mps, float mag_watts, float drum_delta_t, target_power_e* p_target)
+{
+	target_power_e local_target = TARGET_AT_POWER;
+	if (p_target == NULL)
+	{
+		p_target = &local_target;
+	}
+
+	if (!(mag_watts > 0.0f))
+	{
+		*p_target = (mag_watts < 0.0f) ? TARGET_SPEED_TOO_HIGH : TARGET_AT_POWER;
+		return MAGNET_POSITION_MIN_RESISTANCE;
+	}
+
+	float denom = magnet_k_gap() * eddy_speed_factor(speed_mps, drum_delta_t);
+	if (!(denom > 0.0f))
+	{
+		*p_target = TARGET_SPEED_TOO_LOW;
+		return MAGNET_POSITION_MAX_RESISTANCE;
+	}
+
+	float a_target10 = (mag_watts / denom) * 10.0f;
+	if (a_target10 > (float)MAG_LUT_A10[0])
+	{
+		*p_target = TARGET_SPEED_TOO_LOW;
+		return MAGNET_POSITION_MAX_RESISTANCE;
+	}
+
+	// 5-step binary search over strictly decreasing 33-entry LUT.
+	uint8_t lo = 0u;
+	uint8_t hi = MAG_LUT_LEN - 1u;
+	while ((hi - lo) > 1u)
+	{
+		uint8_t mid = (uint8_t)((lo + hi) >> 1);
+		if ((float)MAG_LUT_A10[mid] >= a_target10)
 		{
 			lo = mid;
 		}
@@ -108,195 +196,86 @@ static uint16_t position_root(const float *coeff, float mag_watts)
 		}
 	}
 
-	float err_lo = curve_watts(coeff, lo) - mag_watts;
-	float err_hi = mag_watts - curve_watts(coeff, hi);
-	return (err_hi < err_lo) ? hi : lo;
+	float a_lo = (float)MAG_LUT_A10[lo];
+	float a_hi = (float)MAG_LUT_A10[hi];
+	float span = a_lo - a_hi; // >= 45.0f across entire LUT, never zero.
+	float frac = (a_lo - a_target10) / span;
+	if (frac < 0.0f)
+	{
+		frac = 0.0f;
+	}
+	else if (frac > 1.0f)
+	{
+		frac = 1.0f;
+	}
+
+	uint16_t pos = (uint16_t)(MAGNET_POSITION_MAX_RESISTANCE +
+	                          ((uint16_t)lo * MAG_LUT_STEP) +
+	                          (uint16_t)((frac * (float)MAG_LUT_STEP) + 0.5f));
+	if (pos < MAGNET_POSITION_MAX_RESISTANCE)
+	{
+		pos = MAGNET_POSITION_MAX_RESISTANCE;
+	}
+	else if (pos > MAGNET_POSITION_MIN_RESISTANCE)
+	{
+		pos = MAGNET_POSITION_MIN_RESISTANCE;
+	}
+
+	*p_target = TARGET_AT_POWER;
+	return pos;
 }
 
-/*@brief 	The model only goes so low.  For higher speeds at the model min
- * 			there may be less watts obtainable in between the model min and
- * 			where we know 0 occurs.
- *
- * 			Returns 0 if the value is in range.
- */
-static uint16_t position_linear(const float *coeff, float mag_watts)
-{
-	uint16_t position = 0;
-	float min_watts = curve_watts(coeff, mp_mag_calibration_factors->root_position);
-
-	// Check if we're asking for less than the model can support.
-	if (min_watts > 0.0f && mag_watts < min_watts)
-	{
-		position = (uint16_t)((((min_watts - mag_watts) / min_watts) *
-				(MAGNET_POSITION_MIN_RESISTANCE - mp_mag_calibration_factors->root_position)) +
-				mp_mag_calibration_factors->root_position);
-	}
-
-	return position;
-}
-
-/*@brief	Calculates the *MAG ONLY* portion of power given an offset.
- *
- */
-static float watts_offset(float speed_mps, float watts, bool invert)
-{
-	float offset = GAP_OFFSET;
-	if (invert)
-	{
-		offset = -offset;
-	}
-
-	float adjusted_watts = watts + (offset * speed_mps);
-
-	MAG_LOG("[MAG] invert: %i, watts: %i, gap_offset: %i adjusted_watts: %i, speed_mps: %i\r\n", 
-			invert, (int16_t)(watts), (int16_t)(offset*100.0f),
-			(int16_t)(adjusted_watts), (uint16_t)(speed_mps*10));            
-
-	return adjusted_watts;
-}
-
-/**@brief	Initializes the magnet module with a set of factors for a low and
- * 			high speed polynomial.
- */
-void magnet_init(mag_calibration_factors_t* p_factors)
-{
-	mp_mag_calibration_factors = p_factors;
-}
-
-mag_calibration_factors_t magnet_get_default_factors()
-{
-	mag_calibration_factors_t ca_mag_factors;
-
-	// Default to no gap offset.
-	ca_mag_factors.gap_offset = 0;				
-
-	// 15 mph in meters per second * 1,000.
-	ca_mag_factors.low_speed_mps = 6705;
-
-	// 25 mph in meters per second * 1,000.
-	ca_mag_factors.high_speed_mps = 11176;
-
-	// Position at which we no longer use power curve, revert to linear.
-	ca_mag_factors.root_position = 1454;
-
-	ca_mag_factors.low_factors[0] = 1.27516039631e-06f;
-	ca_mag_factors.low_factors[1] = -0.00401345920329f;
-	ca_mag_factors.low_factors[2] = 3.58655403892f;
-	ca_mag_factors.low_factors[3] = -645.523540742f;
-
-	ca_mag_factors.high_factors[0] = 2.19872670294e-06f;
-	ca_mag_factors.high_factors[1] = -0.00686992504214f;
-	ca_mag_factors.high_factors[2] = 6.03431060782f;
-	ca_mag_factors.high_factors[3] = -998.115074474f;	
-
-	return ca_mag_factors;
-}
-
-/**@brief	Calculates watts added by the magnet for a given speed at magnet
- *			position.  
- */
-float magnet_watts(float speed_mps, uint16_t position)
-{
-	float coeff[COEFF_COUNT];
-	float watts;
-	uint16_t linear_position = 0;
-
-	/*
-	 * After max servo position the curve turns upwards.
-	 * Below 7 mps, the method fails, so we don't adjust below this speed for now.
-	 */
-	if (position >= MAGNET_POSITION_MIN_RESISTANCE ||
-		speed_mps < MIN_SPEED_MPS)
-	{
-		return 0.0f;
-	}
-	else if (position < MAGNET_POSITION_MAX_RESISTANCE)
-	{
-		position = MAGNET_POSITION_MAX_RESISTANCE;
-	}
-	else if (position > mp_mag_calibration_factors->root_position &&
-			position < MAGNET_POSITION_MIN_RESISTANCE)
-	{
-		/* Between where the model stops and 0 watts is very little at low speed
-		 * but could be ~10-15 watts at higher speeds.  Use a linear model to
-		 * determine watts in this zone.
-		 */
-		linear_position = position;
-		position = mp_mag_calibration_factors->root_position;
-	}
-
-	// Determine the curve for the speed.
-	curve_coeff(speed_mps, coeff);
-
-	watts = curve_watts(coeff, position);
-
-	if (linear_position > 0)
-	{
-		// We're at the bottom range, so use linear equation.
-		watts = watts_linear(watts, linear_position);
-	}
-
-	// If we have a gap offset, use it here.
-	if (HAS_GAP_OFFSET())
-	{
-		watts = watts_offset(speed_mps, watts, false);
-	}
-
-	if (watts < 0.0f)
-	{
-		watts = 0.0f;
-	}
-
-	return watts;
-}
-
-/**@brief	Calculates magnet position for a given speed and watt target.
- *
- */
 uint16_t magnet_position(float speed_mps, float mag_watts, target_power_e* p_target)
 {
-	float coeff[COEFF_COUNT];
-	uint16_t position = 0;
+	return magnet_position_thermal(speed_mps, mag_watts, m_drum_delta_t, p_target);
+}
 
-	// Send the magnet to the home position if no mag watts required (check before gap_offset).
-	if (mag_watts <= 0.0f)
+uint16_t magnet_position_adjust(float pm_watts, float target_watts, float speed_mps,
+                                uint16_t current_x, float drum_delta_t, float accel_mps2,
+                                target_power_e* p_target)
+{
+	target_power_e local_target = TARGET_AT_POWER;
+	if (p_target == NULL)
 	{
-		*p_target = (mag_watts < 0.0f) ? TARGET_SPEED_TOO_HIGH : TARGET_AT_POWER;
-		return MAGNET_POSITION_MIN_RESISTANCE;
+		p_target = &local_target;
 	}
 
-	// Calculate the offset.
-	if (HAS_GAP_OFFSET())
+	if (!(speed_mps > 0.0f))
 	{
-		mag_watts = watts_offset(speed_mps, mag_watts, true);
-		if (mag_watts <= 0.0f)
+		*p_target = TARGET_SPEED_TOO_LOW;
+		return MAGNET_POSITION_MAX_RESISTANCE;
+	}
+
+	float steady_pm = pm_watts - (ROLLER_INERTIA_KG * speed_mps * accel_mps2);
+	float err = target_watts - steady_pm;
+
+	if (fabsf(err) <= MAG_ADJUST_DEADBAND_WATTS)
+	{
+		uint16_t clamped_x = current_x;
+		if (clamped_x < MAGNET_POSITION_MAX_RESISTANCE)
+		{
+			clamped_x = MAGNET_POSITION_MAX_RESISTANCE;
+		}
+		else if (clamped_x > MAGNET_POSITION_MIN_RESISTANCE)
+		{
+			clamped_x = MAGNET_POSITION_MIN_RESISTANCE;
+		}
+
+		if (clamped_x <= MAGNET_POSITION_MAX_RESISTANCE && err > 0.0f)
+		{
+			*p_target = TARGET_SPEED_TOO_LOW;
+		}
+		else if (clamped_x >= MAGNET_POSITION_MIN_RESISTANCE && err < 0.0f)
+		{
+			*p_target = TARGET_SPEED_TOO_HIGH;
+		}
+		else
 		{
 			*p_target = TARGET_AT_POWER;
-			return MAGNET_POSITION_MIN_RESISTANCE;
 		}
+		return clamped_x;
 	}
 
-	curve_coeff(speed_mps, coeff);
-
-	// Attempt to solve for the position linearly.
-	position = position_linear(coeff, mag_watts);
-
-	// Otherwise, solve for the root.
-	if (position == 0)
-	{
-		position = position_root(coeff, mag_watts);
-	}
-
-	if (position == 0 || position < MAGNET_POSITION_MAX_RESISTANCE)
-	{
-		// Requested power exceeds max resistance at this speed.
-		*p_target = TARGET_SPEED_TOO_LOW;
-		position = MAGNET_POSITION_MAX_RESISTANCE;
-	}
-	else
-	{
-		*p_target = TARGET_AT_POWER;
-	}
-
-	return position;
+	float p_mag_new = magnet_watts_thermal(speed_mps, current_x, drum_delta_t) + (MAG_ADJUST_GAIN * err);
+	return magnet_position_thermal(speed_mps, p_mag_new, drum_delta_t, p_target);
 }

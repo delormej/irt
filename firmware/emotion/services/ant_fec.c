@@ -260,9 +260,14 @@ static uint32_t SpecificTrainerDataPage_Send(irt_context_t* context)
         .InstantCadence = CADENCE_INVALID };
 
     int16_t watts = context->instant_power;
+    uint16_t fec_watts = 0u;
+    if (watts > 0)
+    {
+        fec_watts = (watts > 4094) ? 4094u : (uint16_t)watts;
+    }
 
 	// Increment static fields.
-	accumulated_power += watts;
+	accumulated_power += fec_watts;
 	
 	// Update the page.
 	page.UpdateEventCount = event_count++;
@@ -270,8 +275,8 @@ static uint32_t SpecificTrainerDataPage_Send(irt_context_t* context)
 	page.AccumulatedPowerMSB = HIGH_BYTE(accumulated_power);
 	/* 1.5 bytes used for instantaneous power.  Full 8 bits for byte LSB
 	   only 4 bits (0-3) used for the MSB. */
-	page.InstantPowerLSB = LOW_BYTE(watts);
-	page.InstantPowerMSB = HIGH_BYTE(watts) & 0x0F;
+	page.InstantPowerLSB = LOW_BYTE(fec_watts);
+	page.InstantPowerMSB = HIGH_BYTE(fec_watts) & 0x0F;
 	
 	/* MSB (bit 3) reserved, 3 bits used for calibration required flags */
 	page.TrainerStatusBit = 
