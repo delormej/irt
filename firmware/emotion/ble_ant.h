@@ -30,6 +30,7 @@
 #define ANT_IRT_PAGE_EXTRA_INFO				0xF1   // Manufacturer specific page sending servo position, etc...
 #define ANT_IRT_PAGE_SETTINGS				0xF2   // Manufacturer specific page sending device specific settings.
 #define ANT_IRT_PAGE_POWER_ADJUST			0xF3   // Manufacturer specific page sending power adjustment settings.
+#define ANT_IRT_PAGE_DIAGNOSTICS			0xF4   // Manufacturer specific page sending boot/error diagnostics.
 
 #define ANT_COMMON_PAGE_80          		0x50u   /**< Manufacturer's identification common data page. */
 #define ANT_COMMON_PAGE_81          		0x51u   /**< Product information common data page. */

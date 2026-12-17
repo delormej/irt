@@ -67,6 +67,7 @@
 #include "bp_response_queue.h"
 #include "calibration.h"
 #include "ant_bg_scanner.h"
+#include "boot_diag.h"
 
 #define ANT_4HZ_INTERVAL				APP_TIMER_TICKS(250, APP_TIMER_PRESCALER)  	// Remote control & bike power sent at 4hz.
 #define SENSOR_READ_INTERVAL			APP_TIMER_TICKS(128768, APP_TIMER_PRESCALER) // ~2 minutes sensor read interval, which should be out of sequence with 4hz.
@@ -149,18 +150,58 @@ static void on_bp_power_data(ant_bp_message_type_e state, uint16_t data);
  */
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
-	// Set LED indicator.
-	led_set(LED_ERROR);
+	// Guard against recursive faults (e.g., if led_set/app_timer fails) so we never
+	// overwrite the original root-cause fault in .NoInit RAM or overflow the stack.
+	static volatile bool m_in_error_handler = false;
+	if (m_in_error_handler)
+	{
+		__disable_irq();
+		NVIC_SystemReset();
+	}
+	m_in_error_handler = true;
 
-	// Fetch the stack and save the error.
-	//irt_error_save(error_code, line_num, p_file_name);
+	// Latch fault diagnostics in .NoInit RAM FIRST (pure RAM writes, safe in any IRQ context).
+	boot_diag_record_error(error_code, line_num, (const char *)p_file_name);
 
-    // Indicate error state in General Purpose Register.
-	sd_power_gpregret_set(IRT_GPREG_ERROR);
+	// SoftDevice SVCs are only legal in Thread mode or APP_IRQ_PRIORITY_LOW (prio >= 3).
+	// Executing an SVC from a SoftDevice assert, core exception (<16), or APP_IRQ_PRIORITY_HIGH
+	// triggers a HardFault -> 5-min WDT -> SYSTEMOFF which would wipe .NoInit RAM.
+	uint32_t vectactive = SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk;
+	bool can_call_svc = (vectactive == 0u) ||
+						(vectactive >= EXTERNAL_INT_VECTOR_OFFSET &&
+						 current_int_priority_get() >= APP_IRQ_PRIORITY_LOW);
 
-	// Kill the softdevice and any pending interrupt requests.
-	sd_softdevice_disable();
+	if (!can_call_svc)
+	{
+		// .NoInit pending_error is already latched (sets BOOT_REASON_APP_ERROR on reboot).
+		// Skip app_timer/led_set, SoftDevice SVCs, and direct NRF_POWER writes.
+		__disable_irq();
+		NVIC_SystemReset();
+	}
+
+	// Indicate error state in General Purpose Register and safely disable SoftDevice.
+	uint8_t sd_enabled = 0;
+	bool can_touch_power_reg = true;
+	if (sd_softdevice_is_enabled(&sd_enabled) == NRF_SUCCESS && sd_enabled)
+	{
+		(void)sd_power_gpregret_set(IRT_GPREG_ERROR);
+		// Set LED indicator while SoftDevice is still active; protected by m_in_error_handler.
+		led_set(LED_ERROR);
+		if (sd_softdevice_disable() != NRF_SUCCESS)
+		{
+			can_touch_power_reg = false;
+		}
+	}
+	else
+	{
+		led_set(LED_ERROR);
+	}
+
 	__disable_irq();
+	if (can_touch_power_reg)
+	{
+		NRF_POWER->GPREGRET |= IRT_GPREG_ERROR;
+	}
 
 #if defined(ENABLE_DEBUG_ASSERT)
 	//irt_error_log_data_t* p_error = irt_error_last();
@@ -473,6 +514,9 @@ static void ant_4hz_timeout_handler(void * p_context)
 {
 	UNUSED_PARAMETER(p_context);
 	uint32_t err_code;
+
+	// Monotonic 4 Hz uptime tick (runs even while stopped or calibrating).
+	boot_diag_tick_4hz();
 
 	// All ANT messages on the Bike Power channel are sent in this function:
 
@@ -1649,10 +1693,13 @@ static void config_dcpower()
 static uint32_t check_reset_reason()
 {
 	uint32_t reason, gpreg;
-	//irt_error_log_data_t* p_error;
 
-	// Read the reset reason
+	// Read both reset reason and retention register before clearing either or entering WDT SYSTEMOFF.
 	reason = NRF_POWER->RESETREAS;
+	gpreg  = NRF_POWER->GPREGRET;
+
+	// Capture boot diagnostics into .NoInit RAM before clearing registers.
+	boot_diag_init(reason, gpreg);
 
 	// Reset the battery clock ONLY if the reset reason was NOT from an
 	// interrupt or watch dog timer.
@@ -1663,6 +1710,25 @@ static uint32_t check_reset_reason()
 	}
 
 	LOG("[MAIN]:Battery Ticks: %i\r\n", m_battery_start_ticks);
+
+	#ifdef ENABLE_DEBUG_LOG
+	{
+		const irt_boot_diag_t * p_diag = boot_diag_get();
+		LOG("[MAIN]:boot_diag count=%u reason=0x%.2x err=0x%.8lx line=%u file=0x%.4x\r\n",
+				(unsigned int)p_diag->boot_count,
+				(unsigned int)p_diag->reset_reason,
+				(unsigned long)p_diag->last_error_code,
+				(unsigned int)p_diag->last_line_num,
+				(unsigned int)p_diag->last_file_hash);
+	}
+	#endif
+
+	// Clear error bit from GPREGRET while preserving any other bits.
+	if (gpreg & IRT_GPREG_ERROR)
+	{
+		LOG("[MAIN]:check_reset_reason Resetting from previous error.\r\n");
+		NRF_POWER->GPREGRET = gpreg & ~IRT_GPREG_ERROR;
+	}
 
 	if (reason > 0)
 	{
@@ -1695,29 +1761,6 @@ static uint32_t check_reset_reason()
 	{
 		//  A "cold" start, first time after the battery was unplugged.
 		LOG("[MAIN]:Normal power on.\r\n");
-	}
-
-	gpreg = NRF_POWER->GPREGRET;
-	// Check and see if the device last reset due to error.
-	if (gpreg == IRT_GPREG_ERROR)
-	{
-		// Log the occurrence.
-		//p_error = irt_error_last();
-
-		LOG("[MAIN]:check_reset_reason Resetting from previous error.\r\n");
-		/*LOG("\t{COUNT: %i, ERROR: %#.8x}: %s:%lu\r\n",
-				p_error->failure,
-				p_error->err_code,
-				p_error->message,
-				p_error->line_number); */
-
-		// Now clear the register.
-		NRF_POWER->GPREGRET = 0;
-	}
-	else
-	{
-		// Initialize the error structure.
-		//irt_error_init();
 	}
 
 	return reason;

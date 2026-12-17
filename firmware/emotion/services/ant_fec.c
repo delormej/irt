@@ -19,6 +19,7 @@
 #include "simulation.h"
 #include "ant_bike_power.h"
 #include "fec_req_queue.h"
+#include "boot_diag.h"
 #include "wahoo.h" // need a couple of defines from here.
 #include "debug.h"
 
@@ -446,6 +447,15 @@ static uint32_t IRTSettingsPowerAdjustSend() {
 		(uint8_t*)&page);
 }
 
+/**@brief	Sends manufacturer specific page containing boot/error diagnostics (0xF4).
+ */
+static uint32_t IRTDiagnosticsPage_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    boot_diag_fill_page_f4(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
 /**@brief   Sends current battery status (every 61 messages by spec.)
  */
 static uint32_t BatteryStatusSend(irt_battery_status_t status)
@@ -836,6 +846,10 @@ static bool dequeue_request(void)
             err_code = IRTSettingsPowerAdjustSend();
             break;
 
+        case ANT_IRT_PAGE_DIAGNOSTICS:
+            err_code = IRTDiagnosticsPage_Send();
+            break;
+
         default:
             FE_LOG("[FE] dequeue_request, unrecognized page:%i.\r\n",
                 page_number);
@@ -862,8 +876,9 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
 	// Assign callback for when resistance message is processed.	
     mp_evt_handlers = evt_handlers;
 
-    // Initialize the request queue.
+    // Initialize the request queue and enqueue 2 immediate boot diagnostic broadcasts.
     fec_req_queue_init(&m_request_queue);
+    fec_req_queue_enqueue(&m_request_queue, ANT_IRT_PAGE_DIAGNOSTICS, 2u);
 
     // Get a pointer to the user profile object.
     mp_user_profile = user_profile_get();
@@ -971,6 +986,11 @@ void ant_fec_tx_send(irt_context_t * p_power_meas)
     {
         // Send battery status every 61 messages.
         BatteryStatusSend(p_power_meas->battery_status);
+    }
+    else if (count == 125)
+    {
+        // Send boot/error diagnostics once per ~32.5 s superframe.
+        IRTDiagnosticsPage_Send();
     }
     else if (  (~(0b10 ^ count) & 3) == 3  )
     {

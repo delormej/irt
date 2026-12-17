@@ -24,9 +24,10 @@ static void test_struct_size_52_bytes(CuTest *tc)
 
 static void test_supported_pages_and_rejection(CuTest *tc)
 {
-    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u };
+    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u, 0xF4u };
     static const uint8_t unsupported[] = { 0u, 16u, 25u, 48u, 49u, 70u, 82u, 0xF0u, 0xFFu };
     fec_req_queue_t q;
+    uint8_t payload[8];
 
     fec_req_queue_init(&q);
 
@@ -34,15 +35,23 @@ static void test_supported_pages_and_rejection(CuTest *tc)
         CuAssertTrue(tc, fec_req_page_is_supported(supported[i]));
         CuAssertTrue(tc, fec_req_queue_enqueue(&q, supported[i], 1u));
     }
-    CuAssertIntEquals(tc, 9, q.count);
+    CuAssertIntEquals(tc, 10, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
 
     for (size_t i = 0; i < sizeof(unsupported); i++) {
         CuAssertTrue(tc, !fec_req_page_is_supported(unsupported[i]));
         CuAssertTrue(tc, !fec_req_queue_enqueue(&q, unsupported[i], 1u));
     }
-    CuAssertIntEquals(tc, 9, q.count);
+    CuAssertIntEquals(tc, 10, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
+
+    /* Confirm Page 0x46 (Page 70) request for 0xF4 enqueues cleanly. */
+    fec_req_queue_init(&q);
+    make_page70(payload, 0x82u, 0xF4u, FEC_REQ_CMD_DATA_PAGE);
+    CuAssertTrue(tc, fec_req_queue_enqueue_page70(&q, payload));
+    CuAssertIntEquals(tc, 1, q.count);
+    CuAssertIntEquals(tc, 0xF4, q.entries[q.head].page_number);
+    CuAssertIntEquals(tc, 2, q.entries[q.head].tx_remaining);
 }
 
 static void test_page70_command_type_and_tx_decode(CuTest *tc)
@@ -127,18 +136,18 @@ static void test_dedup_max_preserves_tx_errors(CuTest *tc)
 
 static void test_burst_overflow_no_crash(CuTest *tc)
 {
-    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u };
+    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u, 0xF4u };
     fec_req_queue_t q;
     uint8_t payload[8];
 
     fec_req_queue_init(&q);
 
-    /* Burst of 36 Page 70 requests (>16) across all 9 supported pages coalesces cleanly */
-    for (uint8_t i = 0u; i < 36u; i++) {
-        make_page70(payload, 0x82u, supported[i % 9u], FEC_REQ_CMD_DATA_PAGE);
+    /* Burst of 40 Page 70 requests (>16) across all 10 supported pages coalesces cleanly */
+    for (uint8_t i = 0u; i < 40u; i++) {
+        make_page70(payload, 0x82u, supported[i % 10u], FEC_REQ_CMD_DATA_PAGE);
         CuAssertTrue(tc, fec_req_queue_enqueue_page70(&q, payload));
     }
-    CuAssertIntEquals(tc, 9, q.count);
+    CuAssertIntEquals(tc, 10, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
 
     /* Seed full queue (count == 16) with non-matching entries to test defensive overflow */

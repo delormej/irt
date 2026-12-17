@@ -15,6 +15,10 @@ SECTIONS
    /* Place noinit section in RAM2 region*/
   .NoInit 0x20003F80 (NOLOAD):
   {
+    . = ALIGN(4);
+    *(.NoInit)
+    *(.NoInit.*)
+    . = ALIGN(4);
   } >RAM2
   /* other placements follow here... */
 }

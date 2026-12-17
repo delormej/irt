@@ -38,6 +38,7 @@ SOURCES += ../emotion/libraries/simulation.c
 SOURCES += ../emotion/libraries/fec_req_queue.c
 SOURCES += ../emotion/libraries/power.c
 SOURCES += ../emotion/libraries/resistance.c
+SOURCES += ../emotion/libraries/boot_diag.c
 
 POWER_SPEED_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/
 POWER_SPEED_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
