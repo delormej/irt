@@ -326,6 +326,18 @@ float speed_last_dt_s(void)
 	return m_last_dt_s;
 }
 
+bool speed_last_event_get(speed_event_t* p_event)
+{
+	if (p_event == NULL || m_speed_fifo.count == 0u)
+	{
+		return false;
+	}
+
+	speed_event_t* p_current = (speed_event_t*)speed_event_fifo_get(&m_speed_fifo);
+	*p_event = *p_current;
+	return true;
+}
+
 uint32_t speed_calc(irt_context_t * p_meas)
 {
 	float fractional_wheel_revs;

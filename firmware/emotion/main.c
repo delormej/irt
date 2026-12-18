@@ -66,6 +66,7 @@
 #include "irt_led.h"
 #include "bp_response_queue.h"
 #include "calibration.h"
+#include "nrf_pwm.h"
 #include "ant_bg_scanner.h"
 #include "boot_diag.h"
 
@@ -85,7 +86,6 @@
 //
 // Default simulation values.
 //
-#define CRR_ADJUST_VALUE				1											// Amount to adjust (up/down) CRR on button command.
 #define SHUTDOWN_VOLTS					6											// Shut the device down when battery drops below 6.0v
 
 //
@@ -123,7 +123,7 @@ static void on_get_parameter(ant_request_data_page_t* p_request);
 static void send_temperature();
 static void on_enable_dfu_mode();
 static void on_resistance_off();
-static void on_request_calibration();
+static void on_request_calibration(uint8_t action, bool skip_warmup);
 static void on_bp_power_data(ant_bp_message_type_e state, uint16_t data);
 
 /**@brief Debug logging for main module.
@@ -545,6 +545,9 @@ static void ant_4hz_timeout_handler(void * p_context)
 	err_code = speed_calc(&m_current_state);
 	APP_ERROR_CHECK(err_code);
 
+	// Track continuous tire warmup / idle cool-down from flywheel ticks.
+	calibration_warmup_tick(m_current_state.accum_flywheel_ticks);
+
 	// If we're moving.
 	if (m_current_state.instant_speed_mps > 0.0f)
 	{
@@ -579,10 +582,12 @@ static void ant_4hz_timeout_handler(void * p_context)
 		power_thermal_step(0.0f, m_current_state.servo_position, speed_last_dt_s());
 	}
 
-    if (calibration_in_progress)
+    if (calibration_is_active())
     {
-        calibration_status_t* p_state = calibration_progress(&m_current_state);
-        ant_fec_calibration_send(&m_current_state, p_state);
+        // Keep WDT fed across bounded calibration stage timeouts even while paused/slow.
+        WDT_RELOAD();
+        calibration_progress(&m_current_state);
+        ant_fec_calibration_send(&m_current_state);
     }
     else 
     {
@@ -913,26 +918,6 @@ static void settings_update(uint8_t* buffer)
 	}
 }
 
-/**@brief	Adjusts the crr intercept by the value.
- *			TODO: I don't think this is used, validate.
- */
-static void crr_adjust(int8_t value)
-{
-	ant_request_data_page_t request = {
-			.data_page = 0x46, // RequestDataPage -- TODO: this is defined somewhere
-			.descriptor[0] = IRT_MSG_SUBPAGE_CRR,
-			.tx_page = 0x02, // Get / set parameter page.
-			.tx_response = DATA_PAGE_RESPONSE_TYPE
-	};
-
-	if (mp_user_profile->ca_intercept != 0xFFFF)
-	{
-		// Wire value of intercept is sent in 1/1000, i.e. 57236 == 57.236
-		mp_user_profile->ca_intercept += (value * 1000);
-		bp_queue_data_response(request);
-	}
-}
-
 /*----------------------------------------------------------------------------
  * Event handlers
  * ----------------------------------------------------------------------------*/
@@ -990,12 +975,7 @@ static void on_resistance_step(bool increment, bool minor)
 
 static void on_button_up(void)
 {
-	if (calibration_in_progress)
-	{
-		crr_adjust(CRR_ADJUST_VALUE);
-		led_set(LED_BUTTON_UP);
-	}
-	else
+	if (!calibration_is_active())
 	{
 		// Increment resistance.
 		on_resistance_step(true, true);
@@ -1004,12 +984,7 @@ static void on_button_up(void)
 
 static void on_button_down(void)
 {
-	if (calibration_in_progress)
-	{
-		crr_adjust(CRR_ADJUST_VALUE*-1);
-		led_set(LED_BUTTON_DOWN);
-	}
-	else
+	if (!calibration_is_active())
 	{
 		// Decrement resistance.
 		on_resistance_step(false, true);
@@ -1018,17 +993,23 @@ static void on_button_down(void)
 
 static void on_button_long_down(void)
 {
-	resistance_step(false, false);
+	if (!calibration_is_active())
+	{
+		resistance_step(false, false);
+	}
 }
 
 static void on_button_long_up(void)
 {
-	resistance_step(true, false);
+	if (!calibration_is_active())
+	{
+		resistance_step(true, false);
+	}
 }
 
 static void on_button_menu(void)
 {
-	if (!calibration_in_progress)
+	if (!calibration_is_active())
 	{
 		// Start / stop TR whenever the middle button is pushed.
 		if ( SETTING_IS_SET(mp_user_profile->settings, SETTING_ANT_TR_PAUSE_ENABLED) )
@@ -1043,10 +1024,10 @@ static void on_button_menu(void)
 
 static void on_button_long_menu(void)
 {
-	if (!calibration_in_progress)
+	if (!calibration_is_active())
 	{
-		// Change into crr mode.
-		on_request_calibration();
+		// Start standard Mag-OFF spin-down calibration.
+		on_request_calibration((uint8_t)CAL_RX_START_MAG_OFF, false);
 	}
 }
 
@@ -1177,6 +1158,11 @@ static void on_ble_uart(uint8_t * data, uint16_t length)
 static void on_set_resistance(rc_evt_t rc_evt)
 {
 	uint16_t value = 0;
+
+	if (calibration_is_active())
+	{
+		return;
+	}
 
     // Only applies to the older WAHOO messages and not FE-C
     if (rc_evt.operation >= RESISTANCE_SET_PERCENT &&
@@ -1629,15 +1615,54 @@ static void on_battery_result(uint16_t battery_level)
 	}
 }
 
-/**@brief	When the display requests calibration to begin.
+static void cal_led_cb(bool active)
+{
+	led_set(active ? LED_CALIBRATION_ENTER : LED_CALIBRATION_EXIT);
+}
+
+static void cal_magnet_updated_cb(void)
+{
+	magnet_init(&mp_user_profile->ca_mag_factors);
+}
+
+static const calibration_ops_t m_cal_ops = {
+	.hold_servo           = resistance_calibration_hold,
+	.is_servo_moving      = pwm_is_moving,
+	.get_last_speed_event = speed_last_event_get,
+	.get_drum_delta_t     = power_drum_delta_t_get,
+	.store_profile        = user_profile_store,
+	.on_led               = cal_led_cb,
+	.on_magnet_updated    = cal_magnet_updated_cb
+};
+
+/**@brief	When the display requests calibration start, abort, or unsupported zero-offset reject.
  *
  */
-static void on_request_calibration()
+static void on_request_calibration(uint8_t action, bool skip_warmup)
 {
-    // Force standard level 0 resistance.
-	// TODO: This should send a standard ack indicating changed state (if it has).
-	resistance_level_set(0);
-	calibration_start();
+	switch ((calibration_rx_action_e)action)
+	{
+		case CAL_RX_START_MAG_OFF:
+			WDT_RELOAD();
+			calibration_request_start(CAL_MODE_MAG_OFF, skip_warmup);
+			break;
+
+		case CAL_RX_START_MAG_ON:
+			WDT_RELOAD();
+			calibration_request_start(CAL_MODE_MAG_ON, skip_warmup);
+			break;
+
+		case CAL_RX_REJECT_ZERO_OFFSET:
+			calibration_request_reject_zero_offset(m_current_state.temp);
+			break;
+
+		case CAL_RX_ABORT:
+			calibration_request_abort();
+			break;
+
+		default:
+			break;
+	}
 }
 
 /**@brief	Called when the magnet calibration is received.
@@ -1910,6 +1935,9 @@ int main(void)
 
 	// Initialize power module with user profile.
 	power_init(mp_user_profile);
+
+	// Initialize spin-down calibration engine.
+	calibration_init(mp_user_profile, &m_cal_ops);
 
 	// Wait for the initial NCT75 one-shot conversion (armed in temperature_init(), <=60 ms)
 	// before starting timers so t=0 telemetry has a valid PCB temperature without starving timers.

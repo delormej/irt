@@ -280,6 +280,10 @@ static void profile_update_pstorage_cb_handler(pstorage_handle_t * handle,
     		UP_LOG("MAIN:up_pstorage_cb_handler aborting save attempt after %i retries.\r\n", retry);
     	}
     }
+    else
+    {
+    	retry = 0;
+    }
 }
 
 /**@brief Function for handling profile update.

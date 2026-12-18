@@ -41,6 +41,17 @@ typedef enum {
 
 typedef struct {
 	uint8_t 	DataPageNumber;
+	uint8_t 	CalibrationRequestResponse;
+	uint8_t 	Reserved;
+	uint8_t 	CurrentTemp;
+	uint8_t 	ZeroOffsetLSB;
+	uint8_t 	ZeroOffsetMSB;
+	uint8_t 	SpinDownTimeLSB;
+	uint8_t 	SpinDownTimeMSB;
+} FEC_Page1;
+
+typedef struct {
+	uint8_t 	DataPageNumber;
 	uint8_t 	CalibrationStatus;
     uint8_t     CalibrationConditions;
     uint8_t     CurrentTemp;
@@ -177,8 +188,7 @@ void ant_fec_tx_send(irt_context_t* p_power_meas);
 
 void ant_fec_rx_handle(ant_evt_t* p_ant_evt);
 
-void ant_fec_calibration_send(irt_context_t * p_power_meas,
-    calibration_status_t * p_calibration_status);
+void ant_fec_calibration_send(irt_context_t * p_power_meas);
 
 void ant_fec_power_adjust_send(void);
 

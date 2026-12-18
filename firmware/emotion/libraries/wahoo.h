@@ -20,6 +20,7 @@
 #define TOGGLE_BG_SCANNING_COMMAND		0x65
 #define BLINK_LED_COMMAND          		0x66
 #define SET_PARAMETER_COMMAND           0x67
+#define IRT_CALIBRATION_COMMAND         0x68
 
 /**@brief	Helper for decoding a float from a 2 byte buffer.*/
 #define DECODE_FLOAT(P_BUF, SCALE)	uint16_decode((const uint8_t*)P_BUF) / SCALE

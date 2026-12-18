@@ -54,6 +54,11 @@ void speed_filtered_mps(float* p_v_curr, float* p_v_prev, float* p_dt_s);
  */
 float speed_last_dt_s(void);
 
+/**@brief	Returns the latest lock-free 4Hz FIFO speed_event_t snapshot
+ *			(full 20-bit event_time_2048 and accum_flywheel_ticks).
+ */
+bool speed_last_event_get(speed_event_t* p_event);
+
 /**@brief	Calculates and records current speed measurement.
  *
  */

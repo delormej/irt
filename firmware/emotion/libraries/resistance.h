@@ -226,5 +226,10 @@ uint32_t resistance_step(bool increment, bool minor_step);
  */
 void resistance_poll(void);
 
+/**@brief		Stops ERG/SIM adjust timers, switches to standard level 0, clears servo ramping,
+ *				and commands the servo directly to servo_pos for spin-down calibration.
+ */
+void resistance_calibration_hold(uint16_t servo_pos);
+
 
 #endif //__RESISTANCE_H__

@@ -835,6 +835,44 @@ static void test_pm_matched_window_speed_and_accel(CuTest* tc)
     CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
 }
 
+// 17. INV-09: resistance_calibration_hold() stops ERG/SIM timer, sets STANDARD level 0,
+//     clears m_servo_ramping, and directly moves servo to 2000 or 1100 without smoothing.
+static void test_resistance_calibration_hold(CuTest* tc)
+{
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+
+    // Enter ERG mode so m_adjust_timer_id is running and servo is engaged.
+    resistance_erg_set(220);
+    CuAssertIntEquals(tc, RESISTANCE_SET_ERG, resistance_state_get()->mode);
+    CuAssertTrue(tc, s_timer_start_count > 0);
+
+    uint32_t stops_before = s_timer_stop_count;
+
+    // Hold at Mag-ON calibration position (1100): stops timer, switches to STANDARD level 0, moves directly.
+    resistance_calibration_hold(1100u);
+    CuAssertTrue(tc, s_timer_stop_count > stops_before);
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, 0, resistance_state_get()->level);
+    CuAssertIntEquals(tc, 1100, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+
+    // Hold at Mag-OFF calibration position (2000): stops timer and parks directly at 2000.
+    stops_before = s_timer_stop_count;
+    resistance_calibration_hold(MAGNET_POSITION_OFF);
+    CuAssertTrue(tc, s_timer_stop_count > stops_before);
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, 0, resistance_state_get()->level);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+
+    // Confirm m_servo_ramping was cleared: resistance_poll() does not trigger a PM reset.
+    s_pwm_moving = false;
+    uint32_t resets_before = s_pm_reset_count;
+    resistance_poll();
+    CuAssertIntEquals(tc, (int)resets_before, (int)s_pm_reset_count);
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -854,5 +892,6 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_pm_rejects_span_below_1_0s);
     SUITE_ADD_TEST(suite, test_pm_rejects_stale_window);
     SUITE_ADD_TEST(suite, test_pm_matched_window_speed_and_accel);
+    SUITE_ADD_TEST(suite, test_resistance_calibration_hold);
     return suite;
 }

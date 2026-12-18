@@ -570,6 +570,15 @@ void resistance_poll(void)
 	}
 }
 
+void resistance_calibration_hold(uint16_t servo_pos)
+{
+	app_timer_stop(m_adjust_timer_id);
+	m_resistance_state.mode = RESISTANCE_SET_STANDARD;
+	m_resistance_state.level = 0u;
+	resistance_position_set(servo_pos, 0u);
+	m_servo_ramping = false;
+}
+
 /**@brief		Sets erg mode with a watt target.  If 0, resumes last setting.
  * 				If no last setting, uses configured default.
  *

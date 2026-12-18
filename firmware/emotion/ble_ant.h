@@ -112,7 +112,7 @@ typedef struct ant_ble_evt_handlers_s {
 	void (*on_request_data)(uint8_t* buffer);		// Device receives page (0x46) requesting data page.
 	void (*on_set_parameter)(uint8_t* buffer);		// Device receives page (0x02) with values to set.
 	void (*on_set_servo_positions)(servo_positions_t* positions); // Received command to set servo positions.
-	void (*on_request_calibration)(void);			// Display requests calibration to begin.
+	void (*on_request_calibration)(uint8_t action, bool skip_warmup);	// Display requests calibration start/abort/reject.
 	void (*on_set_mag_calibration)(mag_calibration_factors_t* factors); // Received command to set magnet calibration.
 	bp_evt_handler_t bp_evt_handler;				// Device receives relevant ant power meter message.
 	void (*on_toggle_bg_scanning)(void);			// Toggles background scanning channel on/off for discovering power meter.

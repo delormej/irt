@@ -20,6 +20,7 @@
 #include "ant_bike_power.h"
 #include "fec_req_queue.h"
 #include "boot_diag.h"
+#include "calibration.h"
 #include "wahoo.h" // need a couple of defines from here.
 #include "debug.h"
 
@@ -398,17 +399,6 @@ static uint32_t UserConfigurationPage_Send()
 		(uint8_t*)&page55);    
 } 
 
-static void CalibrationInProgress_Send(calibration_status_t * p_calibration_status)
-{
-    //
-    static  FEC_Page2 page =  {
-        .DataPageNumber = CALIBRATION_PROGRESS_PAGE
-    };
-    
-	sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, 
-		(uint8_t*)&page);       
-}
-
 /**@brief	Sends manufacturer specific page containing settings.
  */
 static uint32_t IRTSettingsPage_Send() {
@@ -581,14 +571,29 @@ static void HandleResistancePages(uint8_t* buffer)
     // queue_request(COMMAND_STATUS_PAGE);
 }
 
-/**@brief   Parses the request calibration page.
+/**@brief   Parses standard ANT+ FE-C Calibration Request page (0x01).
  *
  */
 static void HandleCalibrationRequestPage(uint8_t* buffer)
 {
-    // TODO: Indicate which TYPE of calibration requested from buffer[1] 
-    // Raise event that calibratoin has been requested.
-    mp_evt_handlers->on_request_calibration();
+    calibration_rx_action_e action = calibration_decode_page1_request(buffer);
+    if (action != CAL_RX_NONE && mp_evt_handlers != NULL && mp_evt_handlers->on_request_calibration != NULL)
+    {
+        mp_evt_handlers->on_request_calibration((uint8_t)action, false);
+    }
+}
+
+/**@brief   Parses IRT vendor calibration command on Page 0xF0 (0x68).
+ *
+ */
+static void HandleIRTCalibrationCommand(uint8_t* buffer)
+{
+    bool skip_warmup = false;
+    calibration_rx_action_e action = calibration_decode_irt_command(buffer, &skip_warmup);
+    if (action != CAL_RX_NONE && mp_evt_handlers != NULL && mp_evt_handlers->on_request_calibration != NULL)
+    {
+        mp_evt_handlers->on_request_calibration((uint8_t)action, skip_warmup);
+    }
 }
 
 /**@brief   Parses user configuration and applies to the user profile.
@@ -937,22 +942,38 @@ void ant_fec_tx_start(void)
 
 /**@brief	Send appropriate message during calibration.
  */
-void ant_fec_calibration_send(irt_context_t * p_power_meas,
-    calibration_status_t * p_calibration_status)
+void ant_fec_calibration_send(irt_context_t * p_power_meas)
 {
-    static uint8_t count = 0;
-    // If ending calibration, send page 0x01 3 times.
-    
-    // If in calibration mode, alternate page 0x02 and 0x10, until complete.
-    if (count % 2 == 0)
+    calibration_tx_state_t tx_state;
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+
+    calibration_tx_state_get(&tx_state);
+
+    if (tx_state.state == CAL_STATE_RESPONDING)
     {
-        // send page 0x02
-        CalibrationInProgress_Send(p_calibration_status);
+        calibration_encode_page1_response(&tx_state, tx_buffer);
+        uint32_t err_code = sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+        if (err_code != NRF_SUCCESS && !ANT_ERROR_AS_WARN(err_code))
+        {
+            FE_LOG("[FE] cal page 1 tx err: 0x%lx\r\n", (unsigned long)err_code);
+        }
+        calibration_on_response_sent();
     }
-    else
+    else if (tx_state.state != CAL_STATE_IDLE)
     {
-        // send page 0x10.
-        GeneralFEDataPage_Send(p_power_meas);   
+        if (calibration_should_send_page2())
+        {
+            calibration_encode_page2(&tx_state, tx_buffer);
+            uint32_t err_code = sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+            if (err_code != NRF_SUCCESS && !ANT_ERROR_AS_WARN(err_code))
+            {
+                FE_LOG("[FE] cal page 2 tx err: 0x%lx\r\n", (unsigned long)err_code);
+            }
+        }
+        else
+        {
+            GeneralFEDataPage_Send(p_power_meas);
+        }
     }
 }
 
@@ -1048,14 +1069,17 @@ void ant_fec_rx_handle(ant_evt_t * p_ant_evt)
 		switch (p_mesg->ANT_MESSAGE_aucPayload[0])  // Switch on the page number.
 		{
             case CALIBRATION_REQUEST_PAGE:
-                //
+                HandleCalibrationRequestPage(p_mesg->ANT_MESSAGE_aucPayload);
                 break;
                 
             case BASIC_RESISTANCE_PAGE:
             case TARGET_POWER_PAGE:
             case WIND_RESISTANCE_PAGE:
             case TRACK_RESISTANCE_PAGE:           
-                HandleResistancePages(p_mesg->ANT_MESSAGE_aucPayload);
+                if (!calibration_is_active())
+                {
+                    HandleResistancePages(p_mesg->ANT_MESSAGE_aucPayload);
+                }
                 break;
 
             case USER_CONFIGURATION_PAGE:
@@ -1096,7 +1120,10 @@ void ant_fec_rx_handle(ant_evt_t * p_ant_evt)
                         break;
 
                     case ANT_BP_MOVE_SERVO_COMMAND: // Move the servo to a specific position.
-                         HandleSetServo(p_ant_evt);
+                        if (!calibration_is_active())
+                        {
+                            HandleSetServo(p_ant_evt);
+                        }
                         break;
 
                     case BLINK_LED_COMMAND:
@@ -1105,6 +1132,10 @@ void ant_fec_rx_handle(ant_evt_t * p_ant_evt)
 
                     case SET_PARAMETER_COMMAND:
                         mp_evt_handlers->on_set_parameter(p_mesg->ANT_MESSAGE_aucPayload);
+                        break;
+
+                    case IRT_CALIBRATION_COMMAND:
+                        HandleIRTCalibrationCommand(p_mesg->ANT_MESSAGE_aucPayload);
                         break;
 
                     default:

@@ -3,6 +3,7 @@ CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51
 TARGET = test.exe
 POWER_SPEED_TARGET = test_power_speed.exe
 ANT_BP_TARGET = test_ant_bp.exe
+CALIBRATION_TARGET = test_calibration.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -63,9 +64,19 @@ ANT_BP_SOURCES += ../emotion/libraries/math/std_dev.c
 ANT_BP_SOURCES += ../emotion/libraries/math/fabsf.c
 ANT_BP_SOURCES += ../emotion/libraries/math/sqrtf.c
 
+CALIBRATION_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/
+CALIBRATION_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
+CALIBRATION_SOURCES = ./cutest/CuTest.c
+CALIBRATION_SOURCES += ./calibration/test_calibration.c
+CALIBRATION_SOURCES += ../emotion/libraries/calibration.c
+CALIBRATION_SOURCES += ../emotion/libraries/speed.c
+CALIBRATION_SOURCES += ../emotion/libraries/speed_event_fifo.c
+CALIBRATION_SOURCES += ../emotion/libraries/power.c
+CALIBRATION_SOURCES += ../emotion/libraries/magnet.c
+
 .PHONY: all clean
 
-all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET)
+all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET)
 
 $(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
@@ -76,5 +87,8 @@ $(POWER_SPEED_TARGET): $(POWER_SPEED_SOURCES) $(HEADERS) makefile
 $(ANT_BP_TARGET): $(ANT_BP_SOURCES) $(HEADERS) makefile
 	$(CC) $(ANT_BP_CFLAGS) -o $(ANT_BP_TARGET) $(INCLUDES) $(ANT_BP_SOURCES) $(LIB)
 
+$(CALIBRATION_TARGET): $(CALIBRATION_SOURCES) $(HEADERS) makefile
+	$(CC) $(CALIBRATION_CFLAGS) -o $(CALIBRATION_TARGET) $(CALIBRATION_INCLUDES) $(CALIBRATION_SOURCES) $(LIB)
+
 clean:
-	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET)
