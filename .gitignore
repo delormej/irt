@@ -117,6 +117,7 @@ ClientBin/
 *.publishsettings
 test.exe
 test_power_speed.exe
+test_ant_bp.exe
 
 # RIA/Silverlight projects
 Generated_Code/

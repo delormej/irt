@@ -42,9 +42,8 @@ static void test_ctf_get_average_power(CuTest* tc)
 
 static void test_ctf_get_average_power_rollover(CuTest* tc)
 {
-    const uint16_t EXPECTED_WATTS = 98;
     const uint8_t AVERAGE_SECONDS = 3;
-    int16_t average_watts, instant_watts = 0; 
+    int16_t average_watts = 0, instant_watts = 0; 
     uint16_t rows = sizeof(power_283_pages) / sizeof(power_283_pages[0]);
     
     // Re-initialize offset, which has the side-effect of also starting a new sequence
@@ -61,23 +60,14 @@ static void test_ctf_get_average_power_rollover(CuTest* tc)
             if (ctf_get_power(&instant_watts) == CTF_SUCCESS)
             {
                 average_watts = ctf_get_average_power(AVERAGE_SECONDS);                      
-                // printf("%d, %d\n", instant_watts, average_watts);
-                // if (average_watts > instant_watts + 20 ||
-                //         average_watts < instant_watts - 20)
-                // {
-                //     printf("difference\r\n");
-                // }
+                (void)average_watts;
             }
         }
         else if (power_283_pages[i][0] == 0x01)
         {
             ctf_set_calibration_page((ant_bp_ctf_calibration_t*)power_283_pages[i]);
         }
-
-        // if (watts != 0 && (watts > EXPECTED_WATTS + 50 || watts < EXPECTED_WATTS - 50))
-        //     CuFail(tc, "Watts outside of expected 98." );
     }
-    //CuAssertTrue(tc, watts == 98);
 }
 
 static void test_ctf_get_power(CuTest* tc)
@@ -147,6 +137,110 @@ static void test_ctf_uint8_and_uint16_rollover_exact(CuTest* tc)
     CuAssertIntEquals(tc, 89, ctf_get_average_power(3));
 }
 
+static void make_ctf_page(uint8_t out[8], uint8_t event_count, uint16_t slope,
+                          uint16_t timestamp, uint16_t ticks)
+{
+    out[0] = 0x20u;
+    out[1] = event_count;
+    out[2] = (uint8_t)((slope >> 8) & 0xFFu);
+    out[3] = (uint8_t)(slope & 0xFFu);
+    out[4] = (uint8_t)((timestamp >> 8) & 0xFFu);
+    out[5] = (uint8_t)(timestamp & 0xFFu);
+    out[6] = (uint8_t)((ticks >> 8) & 0xFFu);
+    out[7] = (uint8_t)(ticks & 0xFFu);
+}
+
+static void test_ctf_get_average_power_window_time_based(CuTest* tc)
+{
+    init_ctf_offset();
+    ctf_avg_power_reset();
+
+    float avg_w = -1.0f;
+    float span_s = -1.0f;
+
+    // Empty / 1-sample / seconds == 0 rejected.
+    CuAssertTrue(tc, !ctf_get_average_power_window(3u, &avg_w, &span_s));
+    CuAssertTrue(tc, !ctf_get_average_power_window(0u, &avg_w, &span_s));
+
+    // Push 10 packets at 0.80 s intervals (1600 ticks @ 1/2000 s each, 1.25 Hz):
+    // First 6 intervals at ~89 W (dt=1600, ticks=659), last 3 intervals at ~220 W.
+    // Known slope = 213 (21.3 Hz/Nm), offset = 590 Hz.
+    // For cadence = 75 RPM (dt = 1600 = 0.80 s/rev), torque_freq = ticks / 0.80 - 590:
+    //   ticks = 660 -> tf = 825 - 590 = 235 -> torque = 235 / 21 = 11.19 Nm -> P = 11.19 * 75 * pi/30 = 87.9 -> 88 W
+    //   ticks = 950 -> tf = 1187.5 - 590 = 597.5 -> torque = 597.5 / 21 = 28.45 Nm -> P = 28.45 * 75 * pi/30 = 223.5 -> 223 W
+    uint8_t ev = 0xFAu; // crosses 0xFF -> 0x00 rollover too
+    uint16_t ts = 0xE000u; // crosses 0xFFFF -> 0x0000 rollover too
+    uint16_t ticks = 0xF000u;
+    uint8_t page[8];
+
+    for (int k = 0; k < 10; k++)
+    {
+        if (k > 0)
+        {
+            ev = (uint8_t)(ev + 1u);
+            ts = (uint16_t)(ts + 1600u);
+            ticks = (uint16_t)(ticks + ((k <= 6) ? 660u : 950u));
+        }
+        make_ctf_page(page, ev, 213u, ts, ticks);
+        ctf_set_main_page((ant_bp_ctf_t*)page);
+    }
+
+    // Request 3 s window -> selects last 3 intervals (3 * 0.80 s = 2.40 s = 4800 ticks <= 6125),
+    // NOT 4 intervals (3.20 s = 6400 > 6125). All 3 intervals are ~223 W!
+    CuAssertTrue(tc, ctf_get_average_power_window(3u, &avg_w, &span_s));
+    CuAssertDblEquals(tc, 2.40, span_s, 1e-4);
+    CuAssertDblEquals(tc, 223.0, avg_w, 2.0);
+    CuAssertIntEquals(tc, (int)avg_w, ctf_get_average_power(3u));
+
+    // Single-interval fallback: 2 samples 3.142 s apart (6284 ticks: > 6125, <= 8000) still succeeds.
+    ctf_avg_power_reset();
+    static const uint8_t prev_multi[] = { 0x20, 0xFE, 0x00, 0xD5, 0xF8, 0x00, 0xFC, 0x00 };
+    static const uint8_t curr_multi[] = { 0x20, 0x02, 0x00, 0xD5, 0x10, 0x8C, 0x06, 0x20 };
+    ctf_set_main_page((ant_bp_ctf_t*)prev_multi);
+    ctf_set_main_page((ant_bp_ctf_t*)curr_multi);
+    CuAssertTrue(tc, ctf_get_average_power_window(3u, &avg_w, &span_s));
+    CuAssertDblEquals(tc, 89.0, avg_w, 0.5);
+    CuAssertDblEquals(tc, 6284.0 / 2000.0, span_s, 1e-4);
+
+    // 2 samples 4.5 s apart (9000 ticks > 8000) rejected for seconds == 3.
+    ctf_avg_power_reset();
+    make_ctf_page(page, 1u, 213u, 1000u, 1000u);
+    ctf_set_main_page((ant_bp_ctf_t*)page);
+    make_ctf_page(page, 2u, 213u, 10000u, 2000u);
+    ctf_set_main_page((ant_bp_ctf_t*)page);
+    CuAssertTrue(tc, !ctf_get_average_power_window(3u, &avg_w, &span_s));
+}
+
+static void test_ctf_duplicates_ignored_and_clear_resets_in_use(CuTest* tc)
+{
+    init_ctf_offset();
+    ctf_avg_power_reset();
+
+    uint8_t p1[8];
+    uint8_t p2[8];
+    make_ctf_page(p1, 0x10u, 213u, 1000u, 2000u);
+    make_ctf_page(p2, 0x11u, 213u, 2600u, 2660u);
+
+    CuAssertTrue(tc, ctf_set_main_page((ant_bp_ctf_t*)p1));
+    CuAssertIntEquals(tc, 1, ctf_avg_power_samples());
+
+    // Exact duplicate of p1 must be ignored.
+    CuAssertTrue(tc, !ctf_set_main_page((ant_bp_ctf_t*)p1));
+    CuAssertIntEquals(tc, 1, ctf_avg_power_samples());
+
+    // Advancing event/timestamp accepted; duplicate of p2 ignored.
+    CuAssertTrue(tc, ctf_set_main_page((ant_bp_ctf_t*)p2));
+    CuAssertIntEquals(tc, 2, ctf_avg_power_samples());
+    CuAssertTrue(tc, !ctf_set_main_page((ant_bp_ctf_t*)p2));
+    CuAssertIntEquals(tc, 2, ctf_avg_power_samples());
+
+    // ctf_clear() clears ctf_in_use and empties the FIFO.
+    CuAssertTrue(tc, ctf_power_in_use());
+    ctf_clear();
+    CuAssertTrue(tc, !ctf_power_in_use());
+    CuAssertIntEquals(tc, 0, ctf_avg_power_samples());
+}
+
 CuSuite* cu_getsuite_ctf_power()
 {
     init();
@@ -159,6 +253,8 @@ CuSuite* cu_getsuite_ctf_power()
     SUITE_ADD_TEST(suite, test_ctf_get_average_power_rollover);
     SUITE_ADD_TEST(suite, test_ctf_empty_fifo_and_reset);
     SUITE_ADD_TEST(suite, test_ctf_uint8_and_uint16_rollover_exact);
+    SUITE_ADD_TEST(suite, test_ctf_get_average_power_window_time_based);
+    SUITE_ADD_TEST(suite, test_ctf_duplicates_ignored_and_clear_resets_in_use);
 
     return suite;
 }

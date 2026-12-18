@@ -230,6 +230,81 @@ float speed_accel_mps2(uint8_t seconds)
 	return (v_late - v_early) / ((float)dt_2048 / 4096.0f);
 }
 
+bool speed_window_stats(float span_s, float age_s, float* p_avg_mps, float* p_accel_mps2)
+{
+	if (p_avg_mps != NULL)
+	{
+		*p_avg_mps = 0.0f;
+	}
+	if (p_accel_mps2 != NULL)
+	{
+		*p_accel_mps2 = 0.0f;
+	}
+
+	if (m_speed_fifo.count < 3u || !(span_s > 0.0f) || !(age_s >= 0.0f))
+	{
+		return false;
+	}
+
+	uint8_t max_ago = (uint8_t)(m_speed_fifo.count - 1u);
+	uint8_t max_end_ago = (uint8_t)(max_ago - 2u);
+	float end_f = age_s * (float)SPEED_SAMPLE_HZ + 0.5f;
+	uint8_t end_ago;
+	if (end_f >= (float)max_end_ago)
+	{
+		end_ago = max_end_ago;
+	}
+	else
+	{
+		end_ago = (uint8_t)end_f;
+	}
+
+	uint8_t max_span = (uint8_t)(max_ago - end_ago);
+	float span_f = span_s * (float)SPEED_SAMPLE_HZ + 0.5f;
+	uint8_t span_events;
+	if (span_f <= 2.0f)
+	{
+		span_events = 2u;
+	}
+	else if (span_f >= (float)max_span)
+	{
+		span_events = max_span;
+	}
+	else
+	{
+		span_events = (uint8_t)span_f;
+	}
+
+	speed_event_t* p_end     = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, end_ago);
+	speed_event_t* p_start_v = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, (uint8_t)(end_ago + span_events));
+
+	if (p_avg_mps != NULL)
+	{
+		*p_avg_mps = speed_calc_mps(*p_start_v, *p_end);
+	}
+
+	if (p_accel_mps2 != NULL)
+	{
+		uint8_t half = (uint8_t)(span_events / 2u);
+		speed_event_t* p_mid     = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, (uint8_t)(end_ago + half));
+		speed_event_t* p_start_a = (speed_event_t*)speed_event_fifo_oldest(&m_speed_fifo, (uint8_t)(end_ago + (2u * half)));
+
+		uint32_t dt_2048 = (p_end->event_time_2048 - p_start_a->event_time_2048) & SPEED_TS_MASK_20BIT;
+		if (dt_2048 == 0u)
+		{
+			*p_accel_mps2 = 0.0f;
+		}
+		else
+		{
+			float v_early = speed_calc_mps(*p_start_a, *p_mid);
+			float v_late  = speed_calc_mps(*p_mid, *p_end);
+			*p_accel_mps2 = (v_late - v_early) / ((float)dt_2048 / 4096.0f);
+		}
+	}
+
+	return true;
+}
+
 void speed_filtered_mps(float* p_v_curr, float* p_v_prev, float* p_dt_s)
 {
 	if (p_v_curr != NULL)

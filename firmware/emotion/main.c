@@ -1911,6 +1911,11 @@ int main(void)
 	// Initialize power module with user profile.
 	power_init(mp_user_profile);
 
+	// Wait for the initial NCT75 one-shot conversion (armed in temperature_init(), <=60 ms)
+	// before starting timers so t=0 telemetry has a valid PCB temperature without starving timers.
+	nrf_delay_ms(60);
+	m_current_state.temp = temperature_read();
+
 	// Begin advertising and receiving ANT messages.
 	ble_ant_start();
 

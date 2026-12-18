@@ -320,10 +320,23 @@ static uint32_t ManufacturerSpecificPage_Send(irt_context_t* context)
 	tx_buffer[EXTRA_INFO_TARGET_MSB]		= encode_resistance_level(context);
 	tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_LSB]	= LOW_BYTE(flywheel);
 	tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_MSB]	= HIGH_BYTE(flywheel);
-    tx_buffer[EXTRA_INFO_TEMP]				= (uint8_t)(context->temp);
+    float temp_c = context->temp;
+    uint8_t temp_byte;
+    if (!(temp_c > 0.0f))
+    {
+        temp_byte = 0u;
+    }
+    else if (temp_c >= 127.0f)
+    {
+        temp_byte = 127u;
+    }
+    else
+    {
+        temp_byte = (uint8_t)(temp_c + 0.5f);
+    }
     // Use MSB to indicate if power meter is paired.
-    tx_buffer[EXTRA_INFO_TEMP]              = tx_buffer[EXTRA_INFO_TEMP] | 
-                                           ((uint8_t)context->power_meter_paired << 7);
+    tx_buffer[EXTRA_INFO_TEMP]              = temp_byte |
+                                              (context->power_meter_paired ? 0x80u : 0x00u);
 
 	return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }

@@ -1,6 +1,7 @@
 /* Copyright (c) 2017 Inside Ride Technologies, LLC. All Rights Reserved.
 */
 #include <stdbool.h>
+#include <stddef.h>
 #include "math_private.h"
 #include "string.h"
 #include "app_util.h"
@@ -10,6 +11,8 @@
 #define CTF_DEFINED_MESSAGE         0x10
 #define CTF_ZERO_OFFSET             0x01
 #define EVENTS_PER_SECOND           4
+#define CTF_TS_HZ                   2000u
+#define CTF_WINDOW_TOL_2000         125u                // +62.5 ms tolerance in 1/2000 s
 #define CTF_CADENCE_TIMEOUT_UNITS	6000				// 3 seconds * 1/2000 of a second.
 #define GET_TIMESTAMP(p_ctf)        ((uint16_t)((p_ctf)->timestamp_msb << 8 | (p_ctf)->timestamp_lsb))
 #define GET_TICKS(p_ctf)            ((uint16_t)((p_ctf)->torque_ticks_msb << 8 | (p_ctf)->torque_ticks_lsb))
@@ -115,23 +118,90 @@ static void add_ctf_page(ant_bp_ctf_t* p_page)
     speed_event_fifo_put(&ctf_main_page_fifo, (uint8_t*)p_page);   
 }
 
+bool ctf_get_average_power_window(uint8_t seconds, float* p_avg_watts, float* p_span_s)
+{
+    if (p_avg_watts != NULL)
+    {
+        *p_avg_watts = 0.0f;
+    }
+    if (p_span_s != NULL)
+    {
+        *p_span_s = 0.0f;
+    }
+
+    if (seconds == 0u || ctf_main_page_fifo.count < 2u)
+    {
+        return false;
+    }
+
+    ant_bp_ctf_t* p_current = get_current_ctf_main();
+    uint16_t curr_ts = GET_TIMESTAMP(p_current);
+
+    uint8_t clamped_sec = (seconds > 15u) ? 15u : seconds;
+    uint16_t target_2000 = (uint16_t)clamped_sec * CTF_TS_HZ;
+    uint16_t max_2000 = (uint16_t)(target_2000 + CTF_WINDOW_TOL_2000);
+    uint16_t fallback_max_2000 = (uint16_t)(target_2000 + CTF_TS_HZ);
+
+    ant_bp_ctf_t* p_best = NULL;
+    uint16_t best_dt = 0u;
+
+    for (uint8_t i = 1u; i < ctf_main_page_fifo.count; i++)
+    {
+        ant_bp_ctf_t* p_cand = (ant_bp_ctf_t*)speed_event_fifo_oldest(&ctf_main_page_fifo, i);
+        uint16_t dt = DELTA_ROLLOVER_16(GET_TIMESTAMP(p_cand), curr_ts);
+
+        if (dt <= max_2000)
+        {
+            if (dt >= best_dt)
+            {
+                best_dt = dt;
+                p_best = p_cand;
+            }
+        }
+        else if (i == 1u && dt <= fallback_max_2000)
+        {
+            best_dt = dt;
+            p_best = p_cand;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    if (p_best == NULL || best_dt == 0u)
+    {
+        return false;
+    }
+
+    ctf_power_delta_t delta = {
+        .events = DELTA_ROLLOVER_8(p_best->event_count, p_current->event_count),
+        .time   = best_dt,
+        .ticks  = DELTA_ROLLOVER_16(GET_TICKS(p_best), GET_TICKS(p_current))
+    };
+
+    float watts = (delta.events == 0u) ? 0.0f : (float)get_watts(p_current, delta);
+
+    if (p_avg_watts != NULL)
+    {
+        *p_avg_watts = watts;
+    }
+    if (p_span_s != NULL)
+    {
+        *p_span_s = (float)best_dt / (float)CTF_TS_HZ;
+    }
+
+    return true;
+}
+
 int16_t ctf_get_average_power(uint8_t seconds)
 {
-    ant_bp_ctf_t* p_current;
-    ctf_power_delta_t delta;
-    int16_t watts = 0;
-
-    if (ctf_main_page_fifo.count < 2)
+    float avg_watts = 0.0f;
+    if (!ctf_get_average_power_window(seconds, &avg_watts, NULL))
+    {
         return 0;
-
-    p_current = get_current_ctf_main();
-    delta = get_ctf_delta_from_current(p_current, (EVENTS_PER_SECOND * seconds));
-    if (delta.events == 0)
-        watts = 0;
-    else
-        watts = get_watts(p_current, delta);
-
-    return watts;
+    }
+    return (int16_t)avg_watts;
 }
 
 // returns NO_EVENTS, CADENCE_TIMEOUT, CTF_SUCCESS
@@ -177,14 +247,32 @@ void ctf_set_calibration_page(ant_bp_ctf_calibration_t* p_page)
     } 
 }
 
-void ctf_set_main_page(ant_bp_ctf_t* p_page)
+bool ctf_is_new_main_page(const ant_bp_ctf_t* p_page)
 {
-    if (p_page->page_number != ANT_BP_PAGE_CTF_MAIN)
-        return;
+    if (p_page == NULL || p_page->page_number != ANT_BP_PAGE_CTF_MAIN)
+        return false;
+
+    if (!ctf_in_use || in_calibration || ctf_main_page_fifo.count == 0u)
+        return true;
+
+    const ant_bp_ctf_t* p_newest = get_current_ctf_main();
+    return (p_page->event_count != p_newest->event_count) ||
+           (GET_TIMESTAMP(p_page) != GET_TIMESTAMP(p_newest));
+}
+
+bool ctf_set_main_page(ant_bp_ctf_t* p_page)
+{
+    if (p_page == NULL || p_page->page_number != ANT_BP_PAGE_CTF_MAIN)
+        return false;
 
     if (!ctf_in_use || in_calibration)
         ctf_reset();
-    add_ctf_page(p_page);   
+
+    if (!ctf_is_new_main_page(p_page))
+        return false;
+
+    add_ctf_page(p_page);
+    return true;
 }
 
 void ctf_avg_power_reset(void)
@@ -192,6 +280,13 @@ void ctf_avg_power_reset(void)
     page_count = 0;
     ctf_main_page_fifo = speed_event_fifo_init((uint8_t*)ctf_main_page,
         sizeof(ant_bp_ctf_t));
+}
+
+void ctf_clear(void)
+{
+    ctf_in_use = false;
+    in_calibration = false;
+    ctf_avg_power_reset();
 }
 
 uint8_t ctf_avg_power_samples(void)

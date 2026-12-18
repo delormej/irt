@@ -28,10 +28,21 @@ enum {
 };
 
 
+static float m_last_temp = 0.0f;
+
+static bool temperature_trigger_oneshot(void)
+{
+	uint8_t buffer[2] = { REGNCT75_ONE_SHOT, 0x00u };
+	return twi_master_transfer(NCT75_WRITE,
+							   buffer,
+							   sizeof(buffer),
+							   true);
+}
+
 /* Configures single shot mode for power savings.
  * In single-shot device is powered down and wakes only when asked for temp.
  * */
-void temperature_init()
+void temperature_init(void)
 {
 	uint8_t buffer[2];
 	buffer[0] = REGNCT75_CONFIG;
@@ -42,11 +53,11 @@ void temperature_init()
 						sizeof(buffer),
 						true);
 
-	// Test it out:
-	temperature_read();
+	// Arm initial one-shot conversion; read later after startup so we don't block.
+	(void)temperature_trigger_oneshot();
 }
 
-void temperature_shutdown()
+void temperature_shutdown(void)
 {
 	uint8_t buffer[2];
 	buffer[0] = REGNCT75_CONFIG;
@@ -58,43 +69,35 @@ void temperature_shutdown()
 						true);
 }
 
-// Reads the current temperature 12 bit value as a one-shot operation.
-float temperature_read()
+// Reads the completed 12-bit temperature value and arms the next one-shot conversion (0 ms blocking).
+float temperature_read(void)
 {
-	float temp;
+	uint8_t reg = REGNCT75_STORED_TEMP;
+	uint8_t buffer[2] = { 0u, 0u };
 
-	uint8_t reg = REGNCT75_ONE_SHOT;
-	twi_master_transfer(NCT75_WRITE,
-						&reg,
-						sizeof(uint8_t),
-						true);
-
-	reg = REGNCT75_STORED_TEMP;
-	twi_master_transfer(NCT75_WRITE,
-						&reg,
-						sizeof(uint8_t),
-						false);
-
-	uint8_t buffer[] = { 0, 0 };
-	twi_master_transfer(NCT75_READ,
-						buffer,
-						sizeof(uint16_t),	// read two-bytes.
-						true);
-
-	// Combine two bytes and align to 12 bits.
-	uint16_t value = (buffer[0] << 4) | (buffer[1] >> 4);
-
-	// Determine if this is a negative temp.
-	if (buffer[0] & 128u)
+	bool ok = twi_master_transfer(NCT75_WRITE,
+								  &reg,
+								  sizeof(reg),
+								  false);
+	if (ok)
 	{
-		// Remove the negative sign bit.
-		value &= 0x7FFF;
-		temp = (float)((value - 4096.0f) / 16.0f);
-	}
-	else
-	{
-		temp = (float)(value / 16.0f);
+		ok = twi_master_transfer(NCT75_READ,
+								 buffer,
+								 sizeof(buffer),
+								 true);
 	}
 
-	return temp;
+	if (ok)
+	{
+		// Combine two bytes and align to 12-bit two's complement (0.0625 C/LSB).
+		uint16_t value = (uint16_t)(((uint16_t)buffer[0] << 4) | (buffer[1] >> 4));
+		int16_t signed_value = (value & 0x0800u)
+			? (int16_t)(value | 0xF000u)
+			: (int16_t)value;
+		m_last_temp = (float)signed_value / 16.0f;
+	}
+
+	(void)temperature_trigger_oneshot();
+
+	return m_last_temp;
 }

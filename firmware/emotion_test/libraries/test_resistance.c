@@ -5,6 +5,7 @@
 #include "app_timer.h"
 #include "nrf_pwm.h"
 #include "speed.h"
+#include "ant_bike_power.h"
 #include "power.h"
 #include "simulation.h"
 #include "magnet.h"
@@ -29,6 +30,17 @@ static float    s_accel_mps2 = 0.0f;
 static float    s_pm_avg_watts = 0.0f;
 static uint8_t  s_pm_samples = 0;
 static uint32_t s_pm_reset_count = 0;
+
+static bool                 s_pm_window_override = false;
+static ant_bp_avg_result_t  s_pm_window_result;
+static uint8_t              s_last_bp_req_sec = 0u;
+
+static bool     s_speed_window_override = false;
+static bool     s_speed_window_valid = true;
+static float    s_speed_window_mps = 9.0f;
+static float    s_speed_window_accel = 0.0f;
+static float    s_last_speed_req_span_s = 0.0f;
+static float    s_last_speed_req_age_s = 0.0f;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
@@ -120,6 +132,52 @@ float speed_last_dt_s(void)
     return 0.25f;
 }
 
+bool speed_window_stats(float span_s, float age_s, float* p_avg_mps, float* p_accel_mps2)
+{
+    s_last_speed_req_span_s = span_s;
+    s_last_speed_req_age_s  = age_s;
+    if (s_speed_window_override)
+    {
+        if (!s_speed_window_valid)
+        {
+            if (p_avg_mps != NULL)    *p_avg_mps    = 0.0f;
+            if (p_accel_mps2 != NULL) *p_accel_mps2 = 0.0f;
+            return false;
+        }
+        if (p_avg_mps != NULL)    *p_avg_mps    = s_speed_window_mps;
+        if (p_accel_mps2 != NULL) *p_accel_mps2 = s_speed_window_accel;
+        return true;
+    }
+    if (p_avg_mps != NULL)    *p_avg_mps    = s_speed_mps;
+    if (p_accel_mps2 != NULL) *p_accel_mps2 = s_accel_mps2;
+    return true;
+}
+
+bool ant_bp_avg_power_window(uint8_t seconds, ant_bp_avg_result_t* p_result)
+{
+    s_last_bp_req_sec = seconds;
+    if (p_result == NULL)
+    {
+        return false;
+    }
+    memset(p_result, 0, sizeof(*p_result));
+    if (s_pm_window_override)
+    {
+        *p_result = s_pm_window_result;
+        return p_result->valid;
+    }
+    if (seconds == 0u || s_pm_samples < 2u)
+    {
+        return false;
+    }
+    p_result->avg_watts    = s_pm_avg_watts;
+    p_result->span_s       = (float)(s_pm_samples - 1u) * 0.25f;
+    p_result->age_s        = 0.0f;
+    p_result->sample_count = s_pm_samples;
+    p_result->valid        = true;
+    return true;
+}
+
 float ant_bp_avg_power(uint8_t seconds)
 {
     (void)seconds;
@@ -172,6 +230,15 @@ static void setup_fixture(int16_t servo_offset, bool pm_paired)
     s_pm_avg_watts  = 0.0f;
     s_pm_samples    = 0;
     s_pm_reset_count = 0;
+    s_pm_window_override = false;
+    memset(&s_pm_window_result, 0, sizeof(s_pm_window_result));
+    s_last_bp_req_sec = 0u;
+    s_speed_window_override = false;
+    s_speed_window_valid = true;
+    s_speed_window_mps = 9.0f;
+    s_speed_window_accel = 0.0f;
+    s_last_speed_req_span_s = 0.0f;
+    s_last_speed_req_age_s = 0.0f;
     s_timer_start_count = 0;
     s_timer_stop_count  = 0;
     s_pwm_moving    = false;
@@ -644,6 +711,130 @@ static void test_erg_adjust_pct_with_pm_active(CuTest* tc)
     CuAssertDblEquals(tc, 220.0, actual_w, 3.0);
 }
 
+// 13. 1.25 Hz PM readiness at 1.6 s span (only 3 samples, previously blocked by MIN_PM_AVG_SAMPLES=5).
+static void test_pm_1_25hz_readiness_at_1_6s(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+    uint16_t pos_openloop = resistance_servo_position();
+
+    // Provide a 1.25 Hz window with only 3 samples spanning 1.60 s and age 0.25 s, +45 W biased PM.
+    s_pm_window_override = true;
+    s_pm_window_result.avg_watts    = (power_magoff(s_speed_mps) + 45.0f) +
+                                      magnet_watts(s_speed_mps, pos_openloop);
+    s_pm_window_result.span_s       = 1.60f;
+    s_pm_window_result.age_s        = 0.25f;
+    s_pm_window_result.sample_count = 3u;
+    s_pm_window_result.valid        = true;
+
+    fire_adjust_timer();
+
+    // Must accept the 3-sample 1.6 s window and reduce magnet resistance (higher servo position).
+    CuAssertTrue(tc, resistance_servo_position() > pos_openloop + 5);
+    CuAssertDblEquals(tc, 1.60, s_last_speed_req_span_s, 1e-4);
+    CuAssertDblEquals(tc, 0.25, s_last_speed_req_age_s, 1e-4);
+}
+
+// 14. PM window with span_s < MIN_PM_AVG_SPAN_S (1.0 s) is rejected even with >= 5 samples.
+static void test_pm_rejects_span_below_1_0s(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+    uint16_t pos_openloop = resistance_servo_position();
+
+    s_pm_window_override = true;
+    s_pm_window_result.avg_watts    = 600.0f; // huge bogus power
+    s_pm_window_result.span_s       = 0.80f;  // < 1.0 s
+    s_pm_window_result.age_s        = 0.0f;
+    s_pm_window_result.sample_count = 5u;
+    s_pm_window_result.valid        = true;
+
+    fire_adjust_timer();
+
+    // Must ignore the <1.0 s window completely.
+    CuAssertIntEquals(tc, pos_openloop, resistance_servo_position());
+}
+
+// 15. Stale PM window (ant_bp_avg_power_window returns false) is rejected.
+static void test_pm_rejects_stale_window(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+    uint16_t pos_openloop = resistance_servo_position();
+
+    s_pm_window_override = true;
+    s_pm_window_result.avg_watts    = 700.0f;
+    s_pm_window_result.span_s       = 2.40f;
+    s_pm_window_result.age_s        = 2.50f;
+    s_pm_window_result.sample_count = 8u;
+    s_pm_window_result.valid        = false; // stale -> ant_bp_avg_power_window returns false
+
+    fire_adjust_timer();
+
+    CuAssertIntEquals(tc, pos_openloop, resistance_servo_position());
+}
+
+// 16. Matched-window speed & acceleration used for inertia compensation and accel gate.
+static void test_pm_matched_window_speed_and_accel(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+    uint16_t pos_steady = resistance_servo_position();
+
+    // Matched window reports v = 8.5 m/s, a = +0.5 m/s^2 (within 0.6 gate),
+    // and PM reports exact steady + inertial power at v = 8.5 m/s -> servo stays steady!
+    float matched_v = 8.5f;
+    float matched_a = 0.5f;
+    float p_matched_steady = power_magoff(matched_v) + magnet_watts(matched_v, pos_steady);
+
+    s_pm_window_override = true;
+    s_pm_window_result.avg_watts    = p_matched_steady + (ROLLER_INERTIA_KG * matched_v * matched_a);
+    s_pm_window_result.span_s       = 2.40f;
+    s_pm_window_result.age_s        = 0.50f;
+    s_pm_window_result.sample_count = 4u;
+    s_pm_window_result.valid        = true;
+
+    s_speed_window_override = true;
+    s_speed_window_valid    = true;
+    s_speed_window_mps      = matched_v;
+    s_speed_window_accel    = matched_a;
+
+    // Set erg target to p_matched_steady so zero steady error -> servo stays put.
+    resistance_state_get()->erg_watts = (int16_t)(p_matched_steady + 0.5f);
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+    CuAssertDblEquals(tc, 2.40, s_last_speed_req_span_s, 1e-4);
+    CuAssertDblEquals(tc, 0.50, s_last_speed_req_age_s, 1e-4);
+
+    // Matched window accel exceeds 0.6 m/s^2 -> update gated off even though instant s_accel_mps2 == 0.
+    // Set s_speed_mps == matched_v so open-loop fallback holds pos_steady; bogus 600 W PM must be ignored.
+    s_speed_mps = matched_v;
+    s_speed_window_accel = 0.85f;
+    s_pm_window_result.avg_watts = 600.0f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, pos_steady, resistance_servo_position());
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -659,5 +850,9 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_pm_offset_clamping_and_non_negative_magoff);
     SUITE_ADD_TEST(suite, test_sim_speed_drop_parks_at_min_resistance);
     SUITE_ADD_TEST(suite, test_erg_adjust_pct_with_pm_active);
+    SUITE_ADD_TEST(suite, test_pm_1_25hz_readiness_at_1_6s);
+    SUITE_ADD_TEST(suite, test_pm_rejects_span_below_1_0s);
+    SUITE_ADD_TEST(suite, test_pm_rejects_stale_window);
+    SUITE_ADD_TEST(suite, test_pm_matched_window_speed_and_accel);
     return suite;
 }

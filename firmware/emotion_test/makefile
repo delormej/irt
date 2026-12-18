@@ -1,7 +1,8 @@
 CC = gcc
-CFLAGS = -g -Wall -DANT_STACK_SUPPORT_REQD -DNRF51
+CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51
 TARGET = test.exe
 POWER_SPEED_TARGET = test_power_speed.exe
+ANT_BP_TARGET = test_ant_bp.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -14,6 +15,7 @@ INCLUDES += -I../nrf51sdk_7.2/libraries/util/
 INCLUDES += -I../nrf51sdk_7.2/libraries/timer/
 INCLUDES += -I../nrf51sdk_7.2/libraries/scheduler/
 INCLUDES += -I../nrf51sdk_7.2/drivers_nrf/hal/
+INCLUDES += -I../nrf51sdk_7.2/drivers_nrf/twi_master/
 INCLUDES += -I../nrf51sdk_7.2/ble/common/
 INCLUDES += -I../nrf51sdk_7.2/ble/ble_services/ble_cscs/
 INCLUDES += -I../nrf51sdk_7.2/softdevice/s310/headers/
@@ -39,6 +41,7 @@ SOURCES += ../emotion/libraries/fec_req_queue.c
 SOURCES += ../emotion/libraries/power.c
 SOURCES += ../emotion/libraries/resistance.c
 SOURCES += ../emotion/libraries/boot_diag.c
+SOURCES += ../emotion/libraries/temperature.c
 
 POWER_SPEED_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/
 POWER_SPEED_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
@@ -49,9 +52,20 @@ POWER_SPEED_SOURCES += ../emotion/libraries/speed_event_fifo.c
 POWER_SPEED_SOURCES += ../emotion/libraries/power.c
 POWER_SPEED_SOURCES += ../emotion/libraries/magnet.c
 
+ANT_BP_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
+ANT_BP_SOURCES = ./cutest/CuTest.c
+ANT_BP_SOURCES += ./ant_bp/test_ant_bp.c
+ANT_BP_SOURCES += ../emotion/services/ant_bike_power.c
+ANT_BP_SOURCES += ../emotion/libraries/speed_event_fifo.c
+ANT_BP_SOURCES += ../emotion/libraries/ctf_power.c
+ANT_BP_SOURCES += ../emotion/libraries/ctf_offset.c
+ANT_BP_SOURCES += ../emotion/libraries/math/std_dev.c
+ANT_BP_SOURCES += ../emotion/libraries/math/fabsf.c
+ANT_BP_SOURCES += ../emotion/libraries/math/sqrtf.c
+
 .PHONY: all clean
 
-all: $(TARGET) $(POWER_SPEED_TARGET)
+all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET)
 
 $(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
@@ -59,5 +73,8 @@ $(TARGET): $(SOURCES) $(HEADERS) makefile
 $(POWER_SPEED_TARGET): $(POWER_SPEED_SOURCES) $(HEADERS) makefile
 	$(CC) $(POWER_SPEED_CFLAGS) -o $(POWER_SPEED_TARGET) $(POWER_SPEED_INCLUDES) $(POWER_SPEED_SOURCES) $(LIB)
 
+$(ANT_BP_TARGET): $(ANT_BP_SOURCES) $(HEADERS) makefile
+	$(CC) $(ANT_BP_CFLAGS) -o $(ANT_BP_TARGET) $(INCLUDES) $(ANT_BP_SOURCES) $(LIB)
+
 clean:
-	$(RM) $(TARGET) $(POWER_SPEED_TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET)

@@ -343,6 +343,119 @@ static void test_thermal_ode_heating_and_cooling(CuTest* tc)
     CuAssertTrue(tc, power_drum_delta_t_get() >= 0.0f && power_drum_delta_t_get() <= before_bad);
 }
 
+static void test_speed_window_stats_spans_and_age(CuTest* tc)
+{
+    setup_power_speed(1000u);
+    s_gpiote_handler(1u << 1u, 0u);
+
+    float avg = -1.0f;
+    float acc = -1.0f;
+
+    // Fewer than 3 samples in FIFO (init has 1, after 1 step count == 2): must reject.
+    step_4hz_at_speed(8.0f, 512u);
+    CuAssertTrue(tc, !speed_window_stats(1.6f, 0.0f, &avg, &acc));
+
+    // Invalid span_s or negative age_s / NaN rejected even with full FIFO.
+    for (int i = 0; i < 16; i++)
+    {
+        step_4hz_at_speed(8.0f, 512u);
+    }
+    CuAssertTrue(tc, !speed_window_stats(0.0f, 0.0f, &avg, &acc));
+    CuAssertTrue(tc, !speed_window_stats(-1.0f, 0.0f, &avg, &acc));
+    CuAssertTrue(tc, !speed_window_stats(NAN, 0.0f, &avg, &acc));
+    CuAssertTrue(tc, !speed_window_stats(2.4f, -0.1f, &avg, &acc));
+    CuAssertTrue(tc, !speed_window_stats(2.4f, NAN, &avg, &acc));
+
+    // Steady 8.0 m/s across 1.6 s, 2.4 s, and 3.0 s windows.
+    const float spans[] = { 1.6f, 2.4f, 3.0f };
+    for (unsigned k = 0u; k < sizeof(spans) / sizeof(spans[0]); k++)
+    {
+        CuAssertTrue(tc, speed_window_stats(spans[k], 0.0f, &avg, &acc));
+        CuAssertDblEquals(tc, 8.0, avg, 0.25);
+        CuAssertDblEquals(tc, 0.0, acc, 0.25);
+    }
+
+    // Inject 2 steps (0.50 s) at 14.0 m/s so the newest 0.50 s jumped to 14 m/s,
+    // while everything older than age_s = 0.50 s is still pure 8.0 m/s!
+    step_4hz_at_speed(14.0f, 512u);
+    step_4hz_at_speed(14.0f, 512u);
+
+    // With age_s = 0.50 s (end_ago = 2) and span_s = 2.4 s (10 events = 2.5 s),
+    // the window ends BEFORE the 14 m/s jump -> avg must stay ~8.0 m/s, accel ~0!
+    CuAssertTrue(tc, speed_window_stats(2.4f, 0.50f, &avg, &acc));
+    CuAssertDblEquals(tc, 8.0, avg, 0.25);
+    CuAssertDblEquals(tc, 0.0, acc, 0.25);
+
+    // Contrast with age_s = 0.0 s: the 14 m/s jump IS inside the window -> avg > 8.8 m/s & acc > 0.5.
+    CuAssertTrue(tc, speed_window_stats(2.4f, 0.0f, &avg, &acc));
+    CuAssertTrue(tc, avg > 8.8f);
+    CuAssertTrue(tc, acc > 0.5f);
+}
+
+static void test_speed_window_stats_accel_ramps(CuTest* tc)
+{
+    // Constant +0.40 m/s^2 acceleration ramp from 6.0 m/s over 4.0 s (16 steps @ 0.25 s).
+    setup_power_speed(2000u);
+    s_gpiote_handler(1u << 1u, 0u);
+    for (int i = 0; i < 4; i++)
+    {
+        step_4hz_at_speed(6.0f, 512u);
+    }
+    for (int i = 1; i <= 16; i++)
+    {
+        // Midpoint speed for interval [(i-1)*0.25, i*0.25]: 6.0 + 0.40 * (i - 0.5) * 0.25
+        float v_mid = 6.0f + 0.40f * ((float)i - 0.5f) * 0.25f;
+        step_4hz_at_speed(v_mid, 512u);
+    }
+
+    float avg = 0.0f, acc = 0.0f;
+    // Across 1.6 s (6 events = 1.5 s), 2.4 s (10 events = 2.5 s), and 3.0 s (12 events = 3.0 s):
+    CuAssertTrue(tc, speed_window_stats(1.6f, 0.0f, &avg, &acc));
+    CuAssertDblEquals(tc, 0.40, acc, 0.12);
+
+    CuAssertTrue(tc, speed_window_stats(2.4f, 0.0f, &avg, &acc));
+    CuAssertDblEquals(tc, 0.40, acc, 0.10);
+
+    CuAssertTrue(tc, speed_window_stats(3.0f, 0.0f, &avg, &acc));
+    CuAssertDblEquals(tc, 0.40, acc, 0.10);
+    // Final speed is 7.6 m/s; over last 3.0 s (6.4 -> 7.6 m/s), average speed is ~7.0 m/s.
+    CuAssertDblEquals(tc, 7.0, avg, 0.25);
+
+    // Constant -0.50 m/s^2 deceleration ramp from 12.0 m/s over 4.0 s.
+    setup_power_speed(3000u);
+    s_gpiote_handler(1u << 1u, 0u);
+    for (int i = 1; i <= 16; i++)
+    {
+        float v_mid = 12.0f - 0.50f * ((float)i - 0.5f) * 0.25f;
+        step_4hz_at_speed(v_mid, 512u);
+    }
+
+    CuAssertTrue(tc, speed_window_stats(2.4f, 0.0f, &avg, &acc));
+    CuAssertDblEquals(tc, -0.50, acc, 0.10);
+}
+
+static void test_speed_window_stats_20bit_rollover(CuTest* tc)
+{
+    // Start 1.5 s before 20-bit 512 s RTC1 wrap (0x100000).
+    setup_power_speed(0xFF400u);
+    s_gpiote_handler(1u << 1u, 0u);
+
+    for (int i = 0; i < 16; i++)
+    {
+        step_4hz_at_speed(9.5f, 512u);
+    }
+
+    float avg = 0.0f, acc = 0.0f;
+    CuAssertTrue(tc, speed_window_stats(2.4f, 0.50f, &avg, &acc));
+    CuAssertDblEquals(tc, 9.5, avg, 0.25);
+    CuAssertDblEquals(tc, 0.0, acc, 0.25);
+    CuAssertTrue(tc, !isnan(avg) && !isnan(acc));
+
+    CuAssertTrue(tc, speed_window_stats(3.0f, 0.0f, &avg, &acc));
+    CuAssertDblEquals(tc, 9.5, avg, 0.25);
+    CuAssertDblEquals(tc, 0.0, acc, 0.25);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -353,6 +466,9 @@ int main(void)
     SUITE_ADD_TEST(suite, test_power_base_and_inertial_energy_conservation);
     SUITE_ADD_TEST(suite, test_power_freewheel_zero_clamp_and_fec_max);
     SUITE_ADD_TEST(suite, test_thermal_ode_heating_and_cooling);
+    SUITE_ADD_TEST(suite, test_speed_window_stats_spans_and_age);
+    SUITE_ADD_TEST(suite, test_speed_window_stats_accel_ramps);
+    SUITE_ADD_TEST(suite, test_speed_window_stats_20bit_rollover);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

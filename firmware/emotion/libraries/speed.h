@@ -40,6 +40,11 @@ float speed_average_mps(uint8_t seconds);
  */
 float speed_accel_mps2(uint8_t seconds);
 
+/**@brief	Calculates average speed (m/s) and acceleration (m/s^2) over a sub-second
+ *			window of width span_s ending age_s seconds ago (matched to PM window).
+ */
+bool speed_window_stats(float span_s, float age_s, float* p_avg_mps, float* p_accel_mps2);
+
 /**@brief	Exposes current and previous 1.5s (6-sample @ 4Hz) causal boxcar speed (m/s)
  *			and the 4Hz sample dt (seconds, 20-bit masked 1/2048s, clamped to [0.10, 1.00]).
  */

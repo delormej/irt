@@ -32,7 +32,7 @@
 
 #define PM_OFFSET_GAIN				0.5f
 #define MAX_PM_UPDATE_ACCEL_MPS2	0.6f
-#define MIN_PM_AVG_SAMPLES			5u
+#define MIN_PM_AVG_SPAN_S			1.0f
 #define MIN_PM_UPDATE_WATTS			20.0f
 #define PM_OFFSET_CLAMP_WATTS		200.0f
 
@@ -394,50 +394,50 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 
 	if (allow_pm_update && !m_servo_ramping && !pwm_is_moving())
 	{
-		uint8_t n = ant_bp_avg_power_samples();
-		if (n >= MIN_PM_AVG_SAMPLES)
+		uint8_t avg_sec = (seconds > 0u) ? seconds : DEFAULT_POWER_AVERAGE_SECONDS;
+		ant_bp_avg_result_t pm_avg;
+		if (ant_bp_avg_power_window(avg_sec, &pm_avg) && pm_avg.span_s >= MIN_PM_AVG_SPAN_S)
 		{
-			uint8_t eff_sec = n / 4u;
-			if (eff_sec < 1u) eff_sec = 1u;
-			if (eff_sec > seconds) eff_sec = seconds;
-
-			float pm_speed = speed_average_mps(eff_sec);
-			float min_speed = (float)mp_user_profile->min_adjust_speed_mps / 10.0f;
-			float accel = speed_accel_mps2(eff_sec);
-			float abs_accel = fabsf(accel);
-			float avg_pm = ant_bp_avg_power(eff_sec);
-
-			if (pm_speed >= min_speed && avg_pm >= MIN_PM_UPDATE_WATTS && abs_accel <= MAX_PM_UPDATE_ACCEL_MPS2)
+			float pm_speed = 0.0f;
+			float accel = 0.0f;
+			if (speed_window_stats(pm_avg.span_s, pm_avg.age_s, &pm_speed, &accel))
 			{
-				float base = power_magoff(pm_speed);
-				float steady_pm = avg_pm - (ROLLER_INERTIA_KG * pm_speed * accel);
-				float model_watts = base + m_pm_offset_watts + magnet_watts(pm_speed, resistance_servo_position());
-				float pm_err = steady_pm - model_watts;
+				float min_speed = (float)mp_user_profile->min_adjust_speed_mps / 10.0f;
+				float abs_accel = fabsf(accel);
+				float avg_pm = pm_avg.avg_watts;
 
-				if (fabsf(pm_err) > MAG_ADJUST_DEADBAND_WATTS)
+				if (pm_speed >= min_speed && avg_pm >= MIN_PM_UPDATE_WATTS && abs_accel <= MAX_PM_UPDATE_ACCEL_MPS2)
 				{
-					m_pm_offset_watts += PM_OFFSET_GAIN * pm_err;
-				}
+					float base = power_magoff(pm_speed);
+					float steady_pm = avg_pm - (ROLLER_INERTIA_KG * pm_speed * accel);
+					float model_watts = base + m_pm_offset_watts + magnet_watts(pm_speed, resistance_servo_position());
+					float pm_err = steady_pm - model_watts;
 
-				if (m_pm_offset_watts > PM_OFFSET_CLAMP_WATTS)
-				{
-					m_pm_offset_watts = PM_OFFSET_CLAMP_WATTS;
-				}
-				else if (m_pm_offset_watts < -PM_OFFSET_CLAMP_WATTS)
-				{
-					m_pm_offset_watts = -PM_OFFSET_CLAMP_WATTS;
-				}
+					if (fabsf(pm_err) > MAG_ADJUST_DEADBAND_WATTS)
+					{
+						m_pm_offset_watts += PM_OFFSET_GAIN * pm_err;
+					}
 
-				if (base + m_pm_offset_watts < 0.0f)
-				{
-					m_pm_offset_watts = -base;
-				}
+					if (m_pm_offset_watts > PM_OFFSET_CLAMP_WATTS)
+					{
+						m_pm_offset_watts = PM_OFFSET_CLAMP_WATTS;
+					}
+					else if (m_pm_offset_watts < -PM_OFFSET_CLAMP_WATTS)
+					{
+						m_pm_offset_watts = -PM_OFFSET_CLAMP_WATTS;
+					}
 
-				fb.pm_valid = true;
-				fb.avg_pm   = avg_pm;
-				fb.pm_speed = pm_speed;
-				fb.accel    = accel;
-				fb.base     = base;
+					if (base + m_pm_offset_watts < 0.0f)
+					{
+						m_pm_offset_watts = -base;
+					}
+
+					fb.pm_valid = true;
+					fb.avg_pm   = avg_pm;
+					fb.pm_speed = pm_speed;
+					fb.accel    = accel;
+					fb.base     = base;
+				}
 			}
 		}
 	}

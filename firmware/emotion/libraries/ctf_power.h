@@ -41,11 +41,14 @@ typedef struct
 } ant_bp_ctf_calibration_t;
 
 uint32_t ctf_get_power(int16_t* p_watts);
+bool ctf_get_average_power_window(uint8_t seconds, float* p_avg_watts, float* p_span_s);
 int16_t ctf_get_average_power(uint8_t seconds);
 void ctf_avg_power_reset(void);
+void ctf_clear(void);
 uint8_t ctf_avg_power_samples(void);
 bool ctf_power_in_use();
-void ctf_set_main_page(ant_bp_ctf_t* p_page);
+bool ctf_is_new_main_page(const ant_bp_ctf_t* p_page);
+bool ctf_set_main_page(ant_bp_ctf_t* p_page);
 void ctf_set_calibration_page(ant_bp_ctf_calibration_t* p_page);
 
 #endif // CTF_POWER_H__

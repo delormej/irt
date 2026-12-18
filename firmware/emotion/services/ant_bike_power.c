@@ -15,6 +15,7 @@
 #include "app_error.h"
 #include "nordic_common.h"
 #include "irt_common.h"
+#include "irt_peripheral.h"
 #include "speed_event_fifo.h"
 #include "ctf_power.h"
 #include "debug.h"
@@ -58,6 +59,17 @@
 #define ANT_BURST_MSG_ID_SET_POSITIONS	0x59									/** Message ID used when setting servo button stop positions via an ANT BURST. */
 #define ANT_BURST_MSG_ID_SET_MAGNET_CA	0x60									/** Message ID used when setting magnet calibration via an ANT BURST. */
 
+#define BP_TS_SHIFT						4u										// Shift 20-bit 1/2048 s -> 16-bit 1/128 s (exact 512 s wrap)
+#define BP_TS_HZ						128u
+#define BP_WINDOW_TOL_TICKS				8u										// +62.5 ms tolerance for ANT jitter
+#define BP_MAX_STALE_TICKS				(2u * BP_TS_HZ)							// 2.0 s max age since newest PM packet
+#define BP_MAX_GAP_TICKS				(8u * BP_TS_HZ)							// 8.0 s gap triggers FIFO auto-reset
+
+static inline uint16_t bp_now_128(void)
+{
+	return (uint16_t)((timestamp_get() & 0xFFFFFu) >> BP_TS_SHIFT);
+}
+
 /**@brief Debug logging for module.
  *
  */
@@ -91,6 +103,7 @@ typedef struct
 {
 	uint8_t 		event_count;
 	uint16_t 		accum_power;
+	uint16_t		timestamp_128;
 } power_event_t;
 
 /**@brief Maintain a buffer of events.
@@ -98,6 +111,7 @@ typedef struct
  */
 static power_event_t m_power_only_buffer[SPEED_EVENT_CACHE_SIZE];
 static event_fifo_t m_power_only_fifo;
+static uint16_t m_ctf_last_rx_128 = 0u;
 static uint16_t m_ant_power_meter_id = 0; // tracks when a power meter is connected.
 static uint8_t m_last_power_page[8] = { 0xFF }; // buffer for holding last power message received.
 
@@ -179,11 +193,32 @@ static float CalcAveragePower(power_event_t first, power_event_t last)
 static void HandleStandardPowerOnlyPage(uint8_t* p_payload)
 {
 	power_event_t event;
+	uint16_t now_128 = bp_now_128();
+
+	// If switching from a CTF PM to a standard Page 0x10 PM without disconnect, clear CTF latch.
+	if (ctf_power_in_use())
+	{
+		ctf_clear();
+		m_ctf_last_rx_128 = 0u;
+	}
+
+	// Auto-reset FIFO if a long RF dropout / pause exceeded BP_MAX_GAP_TICKS.
+	if (m_power_only_fifo.count > 0u)
+	{
+		power_event_t* p_newest = (power_event_t*)speed_event_fifo_get(&m_power_only_fifo);
+		uint16_t gap_ticks = (uint16_t)(now_128 - p_newest->timestamp_128);
+		if (gap_ticks > BP_MAX_GAP_TICKS)
+		{
+			ant_bp_avg_power_reset();
+		}
+	}
 
 	// Parse page.
 	ant_bp_standard_power_only_t* p_page = (ant_bp_standard_power_only_t*)p_payload;
-	event.event_count = p_page->event_count;
-	event.accum_power = GetWatts(p_page->accum_power_msb, p_page->accum_power_lsb);
+	memset(&event, 0, sizeof(event));
+	event.event_count   = p_page->event_count;
+	event.accum_power   = (uint16_t)GetWatts(p_page->accum_power_msb, p_page->accum_power_lsb);
+	event.timestamp_128 = now_128;
 
 	// Add to the queue for later averaging.
 	speed_event_fifo_put(&m_power_only_fifo, (uint8_t*)&event);
@@ -200,9 +235,29 @@ static void HandleCTFPage(uint8_t* p_payload)
 {
 	int16_t watts;
 	ant_bp_ctf_t* p_page = (ant_bp_ctf_t*)p_payload;
-	ctf_set_main_page(p_page);
-	if (ctf_get_power(&watts) == CTF_SUCCESS)
+	uint16_t now_128 = bp_now_128();
+
+	// Ignore repeated coasting pages where neither event_count nor timestamp advanced.
+	if (!ctf_is_new_main_page(p_page))
+	{
+		return;
+	}
+
+	// Auto-reset CTF FIFO after >8.0 s gap to prevent 32.768 s 16-bit timestamp aliasing.
+	if (ctf_power_in_use() && ctf_avg_power_samples() > 0u)
+	{
+		uint16_t gap_ticks = (uint16_t)(now_128 - m_ctf_last_rx_128);
+		if (gap_ticks > BP_MAX_GAP_TICKS)
+		{
+			ctf_avg_power_reset();
+		}
+	}
+
+	m_ctf_last_rx_128 = now_128;
+	if (ctf_set_main_page(p_page) && ctf_get_power(&watts) == CTF_SUCCESS)
+	{
 		m_on_bp_power_data(BP_MSG_POWER_DATA, watts);
+	}
 }
 
 static void HandleCTFOffset(uint8_t* p_payload)
@@ -237,6 +292,9 @@ void ant_bp_rx_handle(ant_evt_t * p_ant_evt)
 			m_on_bp_power_data(BP_MSG_DEVICE_SEARCH_TIME_OUT, 0); 
 			BP_LOG("[BP] SEARCH TIMEOUT!\r\n");
 			resetLastPowerPage();
+			ctf_clear();
+			m_ctf_last_rx_128 = 0u;
+			ant_bp_avg_power_reset();
 			break;
 
 		case EVENT_CHANNEL_CLOSED:
@@ -245,6 +303,9 @@ void ant_bp_rx_handle(ant_evt_t * p_ant_evt)
 			m_ant_power_meter_id = 0;
 			m_on_bp_power_data(BP_MSG_DEVICE_CLOSED, 0); 
 			BP_LOG("[BP] CHANNEL CLOSED!\r\n");
+			ctf_clear();
+			m_ctf_last_rx_128 = 0u;
+			ant_bp_avg_power_reset();
 			break;
 
 		case EVENT_RX:
@@ -302,6 +363,9 @@ uint32_t ant_bp_rx_close()
 	
 	// Reset power meter id state.
 	m_ant_power_meter_id = 0;
+	ctf_clear();
+	m_ctf_last_rx_128 = 0u;
+	ant_bp_avg_power_reset();
 
 	err = sd_ant_channel_status_get(ANT_BP_RX_CHANNEL, &status);
 	// throw a real exception here if this fails because it shouldn't.
@@ -447,45 +511,138 @@ uint8_t ant_bp_avg_power_samples(void)
 	return ctf_power_in_use() ? ctf_avg_power_samples() : m_power_only_fifo.count;
 }
 
+/**@brief Calculates time-windowed average power and metadata over the requested period.
+ *
+ */
+bool ant_bp_avg_power_window(uint8_t seconds, ant_bp_avg_result_t* p_result)
+{
+	if (p_result == NULL)
+	{
+		return false;
+	}
+
+	memset(p_result, 0, sizeof(*p_result));
+
+	if (seconds == 0u)
+	{
+		return false;
+	}
+
+	uint16_t now_128 = bp_now_128();
+
+	if (ctf_power_in_use())
+	{
+		uint8_t count = ctf_avg_power_samples();
+		if (count < 2u)
+		{
+			return false;
+		}
+
+		uint16_t age_ticks = (uint16_t)(now_128 - m_ctf_last_rx_128);
+		if (age_ticks > BP_MAX_STALE_TICKS)
+		{
+			return false;
+		}
+
+		float avg_watts = 0.0f;
+		float span_s = 0.0f;
+		if (!ctf_get_average_power_window(seconds, &avg_watts, &span_s))
+		{
+			return false;
+		}
+
+		p_result->avg_watts    = avg_watts;
+		p_result->span_s       = span_s;
+		p_result->age_s        = (float)age_ticks / (float)BP_TS_HZ;
+		p_result->sample_count = count;
+		p_result->valid        = true;
+		return true;
+	}
+
+	uint8_t count = m_power_only_fifo.count;
+	if (count < 2u)
+	{
+		return false;
+	}
+
+	power_event_t* p_current = (power_event_t*)speed_event_fifo_get(&m_power_only_fifo);
+	uint16_t age_ticks = (uint16_t)(now_128 - p_current->timestamp_128);
+	if (age_ticks > BP_MAX_STALE_TICKS)
+	{
+		return false;
+	}
+
+	uint8_t clamped_sec = (seconds > 10u) ? 10u : seconds;
+	uint16_t target_ticks = (uint16_t)clamped_sec * BP_TS_HZ;
+	uint16_t max_ticks = (uint16_t)(target_ticks + BP_WINDOW_TOL_TICKS);
+	uint16_t fallback_max_ticks = (uint16_t)(target_ticks + BP_TS_HZ);
+
+	power_event_t* p_best = NULL;
+	uint16_t best_dt = 0u;
+
+	for (uint8_t i = 1u; i < count; i++)
+	{
+		power_event_t* p_cand = (power_event_t*)speed_event_fifo_oldest(&m_power_only_fifo, i);
+		uint16_t dt = (uint16_t)(p_current->timestamp_128 - p_cand->timestamp_128);
+
+		if (dt <= max_ticks)
+		{
+			if (dt >= best_dt)
+			{
+				best_dt = dt;
+				p_best = p_cand;
+			}
+		}
+		else if (i == 1u && dt <= fallback_max_ticks)
+		{
+			best_dt = dt;
+			p_best = p_cand;
+		}
+		else
+		{
+			break;
+		}
+	}
+
+	if (p_best == NULL || best_dt == 0u)
+	{
+		return false;
+	}
+
+	p_result->avg_watts    = CalcAveragePower(*p_best, *p_current);
+	p_result->span_s       = (float)best_dt / (float)BP_TS_HZ;
+	p_result->age_s        = (float)age_ticks / (float)BP_TS_HZ;
+	p_result->sample_count = count;
+	p_result->valid        = true;
+
+	BP_LOG("[BP] %i:%i, %i:%i (dt:%u)\r\n",
+		p_best->event_count, p_current->event_count,
+		p_best->accum_power, p_current->accum_power,
+		(unsigned int)best_dt);
+
+	return true;
+}
+
 /**@brief Calculates average power for the period in seconds.
  *
  */
 float ant_bp_avg_power(uint8_t seconds)
 {
-	float average_power = 0.0f;
-	if (ctf_power_in_use())
-		average_power = ctf_get_average_power(seconds);
-	else
+	ant_bp_avg_result_t result;
+	if (!ant_bp_avg_power_window(seconds, &result))
 	{
-		if (m_power_only_fifo.count == 0)
-		{
-			return 0.0f;
-		}
-
-		uint8_t events = seconds * 4; // 4 events per second (~4Hz ANT+ BP channel).
-
-		power_event_t* p_oldest = 
-			(power_event_t*)speed_event_fifo_oldest(&m_power_only_fifo, events);
-		power_event_t* p_current = 
-			(power_event_t*)speed_event_fifo_get(&m_power_only_fifo);
-		
-		average_power = CalcAveragePower(*p_oldest, *p_current);
-
-		BP_LOG("[BP] %i:%i, %i:%i (events:%i)\r\n", 
-			p_oldest->event_count, p_current->event_count,
-			p_oldest->accum_power, p_current->accum_power, 
-			events);
+		return 0.0f;
 	}
 
 	#ifdef ENABLE_DEBUG_LOG
 	static float last_average_power = 0.0f;
-	if (last_average_power != average_power)
+	if (last_average_power != result.avg_watts)
 	{
-		BP_LOG("[BP] last_average_power: %i, average_power: %i\r\n", 
-			(uint16_t)last_average_power, (uint16_t)average_power);
-		last_average_power = average_power;
+		BP_LOG("[BP] last_average_power: %i, average_power: %i\r\n",
+			(uint16_t)last_average_power, (uint16_t)result.avg_watts);
+		last_average_power = result.avg_watts;
 	}
 	#endif
 
-	return average_power;	
+	return result.avg_watts;
 }
