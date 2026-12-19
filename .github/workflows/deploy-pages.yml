@@ -3,8 +3,6 @@ name: Deploy IRT Bench PWA to GitHub Pages
 on:
   push:
     branches: [master, main]
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

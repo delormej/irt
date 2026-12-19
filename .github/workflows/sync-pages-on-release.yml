@@ -1,0 +1,19 @@
+name: Sync GitHub Pages on Firmware Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch deploy-pages.yml on default branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run deploy-pages.yml --repo "${{ github.repository }}" --ref "$DEFAULT_BRANCH"
