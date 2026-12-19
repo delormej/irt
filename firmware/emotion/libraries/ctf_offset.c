@@ -7,11 +7,11 @@
  *
  ******************************************************************************/
 
+#include <math.h>
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "ctf_offset.h"
-#include "math_private.h"
 
 #define SAMPLE_SIZE         8       // Max 8 samples to track at once
 
@@ -61,13 +61,19 @@ void addCtfOffsetSample(uint16_t value)
     samples[sampleIndex++ % SAMPLE_SIZE] = value;
     if (hasValidSampleSize()) 
     {
-        float stddev = j_std_dev(samples, SAMPLE_SIZE);
-        if (j_fabsf(stddev) <= 4.0) 
+        float avg = average(samples, SAMPLE_SIZE);
+        float var = 0.0f;
+        for (uint8_t i = 0; i < SAMPLE_SIZE; i++)
         {
-            float avg = average(samples, SAMPLE_SIZE);       
-            // CTF_LOG("[CTF] ctfOffset std_dev: %.2f, avg: %.2f, prev: %.2f\r\n", 
-            //     stddev, avg, ctfOffset);
-            if (ctfOffset == 0.0F || j_fabsf(avg - ctfOffset) <= 4.0) 
+            float diff = (float)samples[i] - avg;
+            var += diff * diff;
+        }
+        var /= (float)SAMPLE_SIZE;
+
+        // Equivalent to stddev <= 4.0f without needing sqrtf.
+        if (var <= 16.0f) 
+        {
+            if (ctfOffset == 0.0F || fabsf(avg - ctfOffset) <= 4.0f) 
             {
                 // Within the range of acceptible values.
                 ctfOffset = avg;

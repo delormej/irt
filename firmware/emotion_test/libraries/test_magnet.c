@@ -232,6 +232,14 @@ static void test_magnet_thermal_v_pk_shift(CuTest* tc)
     CuAssertDblEquals(tc, w_cold, magnet_watts_thermal(v, pos, -10.0f), 1e-4);
     CuAssertDblEquals(tc, w_cold, magnet_watts_thermal(v, pos, NAN), 1e-4);
 
+    // Non-finite v_pk0 (+Inf / NaN) falls back safely to MAG_V_PK0_MPS.
+    mag_calibration_factors_t bad_vpk = magnet_get_default_factors();
+    bad_vpk.v_pk0 = INFINITY;
+    magnet_init(&bad_vpk);
+    CuAssertDblEquals(tc, w_cold, magnet_watts_thermal(v, pos, 0.0f), 1e-4);
+    bad_vpk.v_pk0 = NAN;
+    CuAssertDblEquals(tc, w_cold, magnet_watts_thermal(v, pos, 0.0f), 1e-4);
+
     reset_default_magnet();
 }
 

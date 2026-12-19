@@ -77,30 +77,19 @@ static bool __inline__ irt_feature_is_available(uint16_t feature)
 #define IRT_ERROR_RC_BASE_NUM   IRT_ERROR_BASE_NUM + (0x100)   	///< Error base for Resistance Control
 #define IRT_ERROR_AC_BASE_NUM   IRT_ERROR_BASE_NUM + (0x200)   	///< Error base for Accelerometer
 
+#ifndef MATH_PI
+#define MATH_PI                     3.14159f
+#endif
+
 //
-// Parameter identifiers for ANT get/set parameters.
+// Parameter identifiers for FE-C 0xF0 0x67 (SET_PARAMETER_COMMAND) subpages.
 //
 #define IRT_MSG_PAGE2_SUBPAGE_INDEX			2u					// Index of the subpage in the message buffer.
 #define IRT_MSG_PAGE2_DATA_INDEX			3u					// Index of the data in the message buffer.
 
-#define IRT_MSG_SUBPAGE_CRR					16u
-#define IRT_MSG_SUBPAGE_SETTINGS			17u
-#define IRT_MSG_SUBPAGE_WEIGHT				18u
-#define IRT_MSG_SUBPAGE_WHEEL_SIZE			19u
-#define IRT_MSG_SUBPAGE_SERVO_POS			20u					// Gets servo positions.
-#define IRT_MSG_SUBPAGE_CHARGER				21u					// Get/set charger status.
-#define IRT_MSG_SUBPAGE_GET_ERROR			22u					// Gets the last error code.
-#define IRT_MSG_SUBPAGE_SERVO_OFFSET		23u					// Get/set servo offset.
-#define IRT_MSG_SUBPAGE_CA_SPEED			24u					// Gets instant speed + time for calibration.
-#define IRT_MSG_SUBPAGE_AUXPWR				25u					// Gets/set whether power goes to J7-4.
-#define IRT_MSG_SUBPAGE_TEMP				26u					// TODO: this is not really a get/set, move this. Gets current temperature.
-#define IRT_MSG_SUBPAGE_SLEEP				27u					// When set puts the device in lower power mode.
-#define IRT_MSG_SUBPAGE_DEBUG_SPEED			28u					// # of ticks to emulate at 4hz for debugging simulated speed.
-#define IRT_MSG_SUBPAGE_FEATURES			29u					// Configured features.
-#define IRT_MSG_SUBPAGE_DRAG				30u					// Co-efficient of drag factor for calibration.
-#define IRT_MSG_SUBPAGE_RR					31u					// Co-efficient of rolling resistance for calibration.
-#define IRT_MSG_SUBPAGE_GAP_OFFSET			32u					// Co-efficient for magnet gap offset.
-#define IRT_MSG_SUBPAGE_POWER_METER_ID		33u					// Get/set power meter ant device id to pair with.
+#define IRT_MSG_SUBPAGE_CHARGER				21u					// Toggle battery charger status.
+#define IRT_MSG_SUBPAGE_SLEEP				27u					// Put device in low-power sleep mode.
+#define IRT_MSG_SUBPAGE_GAP_OFFSET			32u					// Set magnet gap offset (0.1% units, signed int16).
 
 #define IRT_FIFO_SIZE		4	// Must be a power of 2: 4,16,64,256, 1024, see NRF FIFO docs.
 

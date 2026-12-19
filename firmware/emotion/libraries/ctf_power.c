@@ -2,11 +2,14 @@
 */
 #include <stdbool.h>
 #include <stddef.h>
-#include "math_private.h"
 #include "string.h"
 #include "app_util.h"
 #include "ctf_power.h"
 #include "speed_event_fifo.h"
+
+#ifndef MATH_PI
+#define MATH_PI                     3.14159f
+#endif
 
 #define CTF_DEFINED_MESSAGE         0x10
 #define CTF_ZERO_OFFSET             0x01

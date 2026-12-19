@@ -19,13 +19,8 @@
 
 #define PROFILE_VERSION					20u	            // Current version of the profile.
 
-#define SETTING_ACL_SLEEP_ON			1UL				// Put device to sleep when accelerometer signals no motion.
-#define SETTING_BTLE_ENABLED			2UL				// BTLE Enabled
-#define SETTING_ANT_CTRL_ENABLED		4UL				// ANT+ Remote Control enabled.
-#define SETTING_ANT_BP_ENABLED			8UL				// ANT+ Bike Power profile enabled.
-#define SETTING_ANT_FEC_ENABLED			16UL			// ANT+ Fitness Equipment Control profile enabled.
-#define SETTING_ANT_EXTRA_INFO_ENABLED	32UL			// Send custom IRT EXTRA_INFO message (mostly for debugging).
-#define SETTING_ANT_BIKE_SPEED_ENABLED	64UL			// ANT+ Bike Speed enabled.
+// Legacy bits 0-6 (ACL_SLEEP, BTLE, ANT_CTRL, ANT_BP, ANT_FEC, EXTRA_INFO, BIKE_SPEED) retired;
+// user_profile_t.settings slot retained to preserve the 108-byte flash ABI.
 #define SETTING_ANT_TR_PAUSE_ENABLED	128UL			// ANT+ Command via button to pause Trainer Road.
 #define SETTING_INVALID					65535UL			// Max for 16 bit settings.
 
@@ -33,11 +28,6 @@
  */
 #define SETTING_IS_SET(SETTINGS, SETTING) \
 	((SETTINGS & SETTING) == SETTING_VALUE(SETTING))
-
-/**@brief	Determine if the setting should be persisted.
- */
-#define SETTING_PERSIST(SETTING) \
-	(SETTING & 0x8000)					// Most significant bit indicates if we should persist to flash or not.
 
 /**@brief	Helper to get the value independent of whether we persist.
  */
@@ -57,8 +47,7 @@ typedef struct user_profile_s {
 	uint16_t	settings;					// Bitmask of feature/settings to turn on/off.
 	uint16_t	total_weight_kg;			// Stored in int format 1/100, e.g. 8181 = 81.81kg
 	uint16_t	wheel_size_mm;				// Circumference of wheel size in millimeters, e.g. 2070 is 2.07 meters.
-	uint16_t	ca_slope;					// Calibration slope.  Stored in 1/1,000 e.g. 20741 = 20.741
-	uint16_t	ca_intercept;				// Calibration intercept. This value is inverted on the wire -1/1,000 e.g. 40144 = -40.144
+	uint8_t		reserved_ca[4];				// Retired ca_slope / ca_intercept (kept for 108-byte flash ABI).
 	uint16_t	ca_temp;					// need Temperature recorded when calibration was set.  See: Bicycling Science (1% drop in Crr proportional to 1 degree change in temp).
 	uint16_t	ca_reserved;				// Placeholder for another calibration value if necessary.
 	int16_t		servo_offset;				// Calibration offset for servo position.

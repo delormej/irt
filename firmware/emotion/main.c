@@ -119,8 +119,6 @@ static uint16_t							m_ant_ctrl_remote_ser_no; 					// Serial number of remote 
 
 static uint32_t 						m_battery_start_ticks __attribute__ ((section (".NoInit")));			// Time (in ticks) when we started running on battery.
 static bool m_forced_pause = false;
-static void on_get_parameter(ant_request_data_page_t* p_request);
-static void send_temperature();
 static void on_enable_dfu_mode();
 static void on_resistance_off();
 static void on_request_calibration(uint8_t action, bool skip_warmup);
@@ -257,36 +255,7 @@ static bool dequeue_ant_response(void)
 		return false;
 	}
 
-	// Prioritize data response messages first.
-	if (request.data_page == ANT_PAGE_REQUEST_DATA)
-	{
-		switch (request.tx_page)
-		{
-			case ANT_PAGE_MEASURE_OUTPUT:
-				// TODO: This is the only measurement being sent right now, but we'll have more
-				// to cycle through here.
-				send_temperature();
-				break;
-
-			case ANT_PAGE_BATTERY_STATUS:
-				//ant_bp_battery_tx_send(m_current_state.battery_status);
-				break;
-				/*
-			case ANT_COMMON_PAGE_80:
-				ant_common_page_transmit(ANT_BP_TX_CHANNEL, ant_manufacturer_page);
-				break;
-
-			case ANT_COMMON_PAGE_81:
-				ant_common_page_transmit(ANT_BP_TX_CHANNEL, ant_product_page);
-				break;
-				*/
-			default:
-				on_get_parameter(&request);
-				break;
-		}
-
-	}
-	else if (request.data_page == WF_ANT_RESPONSE_PAGE_ID)
+	if (request.data_page == WF_ANT_RESPONSE_PAGE_ID)
 	{
 		ble_ant_resistance_ack(request.descriptor[0],
 				(request.reserved[0] | request.reserved[1] << 8)  );
@@ -699,43 +668,6 @@ static void scheduler_init(void)
     APP_SCHED_INIT(SCHED_MAX_EVENT_DATA_SIZE, SCHED_QUEUE_SIZE);
 }
 
-/**@brief	Sets relevant servo positions in response.
- * 			TODO: all message parsing belongs somewhere else (NOT the resistance
- * 			nor profile modules in this case), but a separate object that abstracts
- * 			the protocol.
- */
-static void servo_pos_to_response(ant_request_data_page_t* p_request, uint8_t* p_response)
-{
-	uint8_t roffset = 0;	// Start data position offset in the response buffer.
-	uint8_t start_idx;
-
-	// If not specified, start at index 0.
-	start_idx = p_request->descriptor[1] == 0xFF ? 0 : p_request->descriptor[1];
-
-	p_response[roffset++] = RESISTANCE_LEVELS;	// # of levels
-	p_response[roffset++] = start_idx; // start index.
-
-	LOG("[MAIN] sending servo_positions count:%i, start %i\r\n", p_response[0], p_response[1]);
-
-	// send 2 positions, 2 bytes each
-	for (uint8_t i = start_idx; i < (start_idx + 2); i++)
-	{
-		LOG("[MAIN] servo_position[%i] %i\r\n", i,
-				mp_user_profile->servo_positions.positions[i]);
-
-		if (i >= RESISTANCE_LEVELS)
-		{
-			p_response[roffset++] = 0xFF;
-			p_response[roffset++] = 0xFF;
-		}
-		else
-		{
-			p_response[roffset++] = LOW_BYTE(mp_user_profile->servo_positions.positions[i]);
-			p_response[roffset++] = HIGH_BYTE(mp_user_profile->servo_positions.positions[i]);
-		}
-	}
-}
-
 /**@brief	Initialize external bike power sensor listener and sets state accordingly.
  *			For instance, if an invalid power_meter_id (0xFFFF), set state to not paired.
  */
@@ -786,135 +718,6 @@ static void bike_power_init(uint16_t power_meter_id)
 
 		// Attempt to close regardless.
 		ant_bp_rx_close();
-	}
-}
-
-/**@brief	Copies the last error to a response structure.
- *
-static void error_to_response(uint8_t* p_response)
-{
-	irt_error_log_data_t* p_err;
-
-	p_err = irt_error_last();
-	memcpy(p_response, &(p_err->failure), sizeof(uint16_t));
-	memcpy(&(p_response[2]), &(p_err->line_number), sizeof(uint16_t));
-	memcpy(&(p_response[4]), &(p_err->err_code), sizeof(uint8_t));
-}*/
-
-/**@brief	Sends data page 2 response.
- */
-static void on_get_parameter(ant_request_data_page_t* p_request)
-{
-	// uint8_t subpage;
-	// uint8_t response[6];
-
-	// subpage = p_request->descriptor[0];
-	// memset(&response, 0, sizeof(response));
-
-	// switch (subpage)
-	// {
-	// 	case IRT_MSG_SUBPAGE_SETTINGS:
-	// 		memcpy(&response, &mp_user_profile->settings, sizeof(uint16_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_CRR:
-	// 		memcpy(&response, &mp_user_profile->ca_slope, sizeof(uint16_t));
-	// 		memcpy(&response[2], &mp_user_profile->ca_intercept, sizeof(uint16_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_WEIGHT:
-	// 		memcpy(&response, &mp_user_profile->total_weight_kg, sizeof(uint16_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_WHEEL_SIZE:
-	// 		memcpy(&response, &mp_user_profile->wheel_size_mm, sizeof(uint16_t));
-	// 		break;
-
-	// 	/*case IRT_MSG_SUBPAGE_GET_ERROR:
-	// 		error_to_response(response);
-	// 		break; */
-
-	// 	case IRT_MSG_SUBPAGE_SERVO_OFFSET:
-	// 		memcpy(&response, &mp_user_profile->servo_offset, sizeof(int16_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_CHARGER:
-	// 		response[0] = battery_charge_status();
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_FEATURES:
-	// 		memcpy(&response, FEATURES, sizeof(uint16_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_SERVO_POS:
-	// 		// Start index is stored in descriptor[1]
-	// 		servo_pos_to_response(p_request, response);
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_DRAG:
-	// 		memcpy(&response, &mp_user_profile->ca_drag, sizeof(uint32_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_RR:
-	// 		memcpy(&response, &mp_user_profile->ca_rr, sizeof(uint32_t));
-	// 		break;
-
-	// 	case IRT_MSG_SUBPAGE_GAP_OFFSET:
-	// 		memcpy(&response, &mp_user_profile->ca_mag_factors.gap_offset, sizeof(uint32_t));
-	// 		break;
-
-	// 	default:
-	// 		LOG("[MAIN] Unrecognized subpage: %i. \r\n", subpage);
-	// 		return;
-	// }
-
-	// ant_bp_page2_tx_send(subpage, response, p_request->tx_response);
-}
-
-/**@brief	Sends temperature value as measurement output page (0x03)
- *
- */
-static void send_temperature()
-{
-	float temp;
-	int16_t value;
-
-	temp = temperature_read();
-	value = (int16_t)(1024.0 * temp);  // TODO: look closer at how the scale factor works. (2^10)
-
-	LOG("[MAIN] Sending temperature as: %i \r\n", value);
-
-	// ant_bp_page3_tx_send(1, TEMPERATURE, 10, 0, value);
-}
-
-/**@brief	Updates settings either temporarily or with persistence.
- * @warn	NOTE that if any other profile persistence occurs during the session
- * 			these settings will be updated to flash.
- * 			TODO: fix this as it is a bug -- use a settings dirty flag for instance.
- */
-static void settings_update(uint8_t* buffer)
-{
-	uint16_t settings;
-
-	// The actual settings are a 32 bit int stored in bytes [2:5] IRT_MSG_PAGE2_DATA_INDEX
-	// Need to use memcpy, Cortex-M proc doesn't support unaligned casting of 32bit int.
-	// MSB is flagged to indicate if we should persist or if this is just temporary.
-	memcpy(&settings, &buffer[IRT_MSG_PAGE2_DATA_INDEX], sizeof(uint16_t));
-
-	mp_user_profile->settings = SETTING_VALUE(settings);
-
-	/*LOG("[MAIN] Request to update settings to: ACCEL:%i \r\n",
-				SETTING_IS_SET(mp_user_profile->settings, SETTING_ACL_SLEEP_ON) );*/
-
-	LOG("[MAIN]:settings_update raw: %i, translated: %i\r\n",
-			settings, mp_user_profile->settings);
-
-	if (SETTING_PERSIST(settings))
-	{
-		LOG("[MAIN] Scheduled persistence of updated settings: %i\r\n",
-				mp_user_profile->settings);
-		// Schedule update to the profile.
-		user_profile_store();
 	}
 }
 
@@ -1418,44 +1221,6 @@ static void on_enable_dfu_mode(void)
 	NVIC_SystemReset();
 }
 
-/**@brief	Device receives page (0x46) requesting data page.
- */
-static void on_request_data(uint8_t* buffer)
-{
-	ant_request_data_page_t request;
-	memcpy(&request, buffer, sizeof(ant_request_data_page_t));
-
-	/* Hard-coded case for testing error handler.
-	if (request.descriptor[0] == 0xFF)
-	{
-		APP_ERROR_HANDLER(NRF_ERROR_INVALID_PARAM);
-	}*/
-
-	switch (request.tx_page)
-	{
-		// Request is for get/set parameters or measurement output.
-		case ANT_PAGE_GETSET_PARAMETERS:
-		case ANT_PAGE_MEASURE_OUTPUT:
-		case ANT_COMMON_PAGE_80:
-		case ANT_COMMON_PAGE_81:
-			bp_queue_data_response(request);
-			LOG("[MAIN] Request to get data page (subpage): %#x, type:%i\r\n",
-					request.descriptor[0],
-					request.tx_response);
-			break;
-
-		case ANT_PAGE_BATTERY_STATUS:
-			LOG("[MAIN] Request to get battery reading\r\n");
-			battery_read_start();
-			bp_queue_data_response(request);
-			break;
-
-		default:
-			LOG("[MAIN] Unrecognized request page:%i, descriptor:%i. \r\n",
-					request.data_page, request.descriptor[0]);
-	}
-}
-
 /**@brief	Device receives page (0x02) with values to set.
  */
 static void on_set_parameter(uint8_t* buffer)
@@ -1504,34 +1269,6 @@ static void on_set_parameter(uint8_t* buffer)
 			LOG("[MAIN] on_set_parameter: Invalid setting, skipping. \r\n");
 			return;
 	}
-}
-
-/**@brief	Called when a command is received to set servo positions.
- *
- */
-static void on_set_servo_positions(servo_positions_t* positions)
-{
-	if (!resistance_positions_validate(positions))
-	{
-		LOG("[MAIN] on_set_servo_positions ERROR: invalid servo positions.\r\n");
-		return;
-	}
-
-	// Save the value.
-	mp_user_profile->servo_positions = *positions;
-
-#ifdef ENABLE_DEBUG_LOG
-	LOG("[MAIN] on_set_servo_positions count:%i\r\n",
-			mp_user_profile->servo_positions.count);
-
-	for (uint8_t i = 0; i <= mp_user_profile->servo_positions.count-1; i++)
-	{
-		LOG("[MAIN] handle_burst_set_position[%i]: %i\r\n", i,
-				mp_user_profile->servo_positions.positions[i]);
-	}
-#endif
-
-	user_profile_store();
 }
 
 /**@brief	Called when a charge status has been indicated.
@@ -1663,20 +1400,6 @@ static void on_request_calibration(uint8_t action, bool skip_warmup)
 		default:
 			break;
 	}
-}
-
-/**@brief	Called when the magnet calibration is received.
- *
- */
-static void on_set_mag_calibration(mag_calibration_factors_t* p_factors)
-{
-	LOG("[MAIN] on_set_mag_calibration: version=%u, gap_offset=%i, v_pk0=%.3f\r\n",
-			p_factors->version, p_factors->gap_offset, p_factors->v_pk0);
-
-	// Update profile.
-	memcpy(&mp_user_profile->ca_mag_factors, p_factors, 
-		sizeof(mag_calibration_factors_t));
-	user_profile_store(); 
 }
 
 /**@brief	Configures chip power options.
@@ -1901,11 +1624,8 @@ int main(void)
 		on_set_resistance,
 		on_ant_ctrl_command,
 		on_enable_dfu_mode,
-		on_request_data,
 		on_set_parameter,
-		on_set_servo_positions,
 		on_request_calibration,
-		on_set_mag_calibration,
 		on_bp_power_data,
 		on_toggle_bg_scanning,
 		on_blink_led

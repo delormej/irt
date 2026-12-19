@@ -724,12 +724,8 @@ static void HandleIRTSettingsPage(uint8_t* buffer) {
         dirty = true;
     }
     
-    if ((mp_user_profile->settings & 0xFF) != page.Settings) 
-    {
-        // Only the 1st byte of settings comes over.
-        mp_user_profile->settings |= page.Settings;
-        dirty = true;
-    }
+    // Byte 7 (page.Settings) is ignored on write: legacy broadcast/feature flags
+    // are retired; user_profile_t.settings is preserved for the 108-byte flash ABI.
     
     if (dirty && persist)
     {

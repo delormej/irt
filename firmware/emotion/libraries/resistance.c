@@ -471,8 +471,8 @@ static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_f
 
 		if (m_resistance_state.adjust_pct > 0u)
 		{
-			m_resistance_state.erg_watts = (int16_t)((float)m_resistance_state.unadjusted_erg_watts *
-				((float)m_resistance_state.adjust_pct / 100.0f));
+			m_resistance_state.erg_watts = (int16_t)(((float)m_resistance_state.unadjusted_erg_watts *
+				((float)m_resistance_state.adjust_pct / 100.0f)) + 0.5f);
 		}
 
 		if (use_pm_adjust)

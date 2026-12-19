@@ -35,12 +35,10 @@ C_SOURCE_FILES += app_fifo.c
 
 C_SOURCE_PATHS +=  ./libraries/
 C_SOURCE_PATHS +=  ./services/
-C_SOURCE_PATHS += ./libraries/math/
 C_SOURCE_PATHS += $(SDK_PATH)ble/ble_services/ble_dis/
 
 INCLUDE_PATHS +=  .
 INCLUDE_PATHS +=  ./libraries/
-INCLUDE_PATHS +=  ./libraries/math/
 INCLUDE_PATHS +=  ./services/
 
 INCLUDE_PATHS += $(SDK_PATH)softdevice/common/softdevice_handler/
@@ -142,12 +140,6 @@ package: all
 
 deploy: package
 	@if [ -d $(DEPLOY_PATH2) ]; then cp $(OUTPUT_PATH)$(OUTPUT_NAME).zip $(DEPLOY_PATH2)$(OUTPUT_NAME).zip; fi
-
-############################################
-# Flashes both the bootloader & app.
-############################################
-flash-all: 
-	$(NRFJPROG) --program $(HEX) ./../bootloader/gcc/_build/bootloader.hex --verify --reset
 
 name:
 	@echo $(PROJECT_NAME)

@@ -125,7 +125,7 @@ float eddy_speed_factor(float speed_mps, float drum_delta_t)
 	float v_pk0 = MAG_V_PK0_MPS;
 
 	if (mp_mag_calibration_factors != NULL &&
-		!isnan(mp_mag_calibration_factors->v_pk0) &&
+		isfinite(mp_mag_calibration_factors->v_pk0) &&
 		mp_mag_calibration_factors->v_pk0 > 1.0f)
 	{
 		v_pk0 = mp_mag_calibration_factors->v_pk0;
