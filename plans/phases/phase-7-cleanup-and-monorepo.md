@@ -1,8 +1,8 @@
 # Phase 7 — Codebase Cleanup, Dead Math Removal, Repo Pruning & Mono-Repo Consolidation
 
-**Status:** ⏳ Pending *(Step 7.3 ✅ Complete)*  
+**Status:** ✅ Complete *(local commits on `delormej/irt`; ready to push, enable GitHub Pages, and archive legacy repos)*  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Components:** `irt/firmware/emotion/`, `irt/`, `irt_pwa/`, `irt_cli/`, `cad/`, `plans/`
+**Target Components:** `firmware/emotion/`, `firmware/bootloader/`, `pwa/`, `cli/`, `cad/`, `plans/`, `docs/`, `data/`
 
 ---
 
