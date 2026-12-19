@@ -15,8 +15,12 @@
 #define CAL_BAND_TICKS_MAX          60u     //  15 s @ 4 Hz
 #define CAL_BAND_MAX_SECONDS        15.0f
 
-static const float BAND_EDGES[CALIBRATION_BAND_COUNT + 1u] = {
+static const float BAND_EDGES_MAG_OFF[CALIBRATION_BAND_COUNT + 1u] = {
     10.0f, 8.0f, 6.0f, 4.0f, 2.0f
+};
+
+static const float BAND_EDGES_MAG_ON[CALIBRATION_BAND_COUNT + 1u] = {
+    8.0f, 6.5f, 5.0f, 3.5f, 2.0f
 };
 
 typedef struct
@@ -63,6 +67,11 @@ typedef struct
 typedef char cal_ctx_size_check[(sizeof(cal_ctx_t) <= 112u) ? 1 : -1];
 
 static cal_ctx_t m_cal;
+
+static const float* active_band_edges(void)
+{
+    return (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON) ? BAND_EDGES_MAG_ON : BAND_EDGES_MAG_OFF;
+}
 
 static void enter_fail_response(void)
 {
@@ -386,10 +395,10 @@ void calibration_request_start(calibration_mode_e mode, bool skip_warmup)
         m_cal.state = (uint8_t)CAL_STATE_WARMUP;
     }
 
-    uint16_t target_pos = (mode == CAL_MODE_MAG_ON) ? CALIBRATION_SERVO_MAG_ON : CALIBRATION_SERVO_MAG_OFF;
+    // Both Mag-OFF and Mag-ON spin up at MAGNET_POSITION_OFF (2000) for low-effort warmup/accel.
     if (m_cal.p_ops != NULL && m_cal.p_ops->hold_servo != NULL)
     {
-        m_cal.p_ops->hold_servo(target_pos);
+        m_cal.p_ops->hold_servo(CALIBRATION_SERVO_MAG_OFF);
     }
     if (m_cal.p_ops != NULL && m_cal.p_ops->on_led != NULL)
     {
@@ -536,12 +545,26 @@ void calibration_progress(irt_context_t* p_context)
         {
             m_cal.state       = (uint8_t)CAL_STATE_COAST_READY;
             m_cal.stage_ticks = 0u;
+            if (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON && m_cal.p_ops->hold_servo != NULL)
+            {
+                m_cal.p_ops->hold_servo(CALIBRATION_SERVO_MAG_ON);
+            }
         }
     }
     else if (m_cal.state == (uint8_t)CAL_STATE_COAST_READY)
     {
-        if (v_curr <= BAND_EDGES[0])
+        const float* edges = active_band_edges();
+        if (v_curr <= edges[0])
         {
+            if (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
+            {
+                bool servo_moving = (m_cal.p_ops->is_servo_moving != NULL) && m_cal.p_ops->is_servo_moving();
+                if (servo_moving || m_cal.stage_ticks < CALIBRATION_COAST_MIN_SETTLE_TICKS)
+                {
+                    enter_fail_response();
+                    return;
+                }
+            }
             float v_edge = compute_edge_speed(v_curr, dt_curr);
             reset_coast_accumulators();
             m_cal.state             = (uint8_t)CAL_STATE_COASTING;
@@ -563,7 +586,7 @@ void calibration_progress(irt_context_t* p_context)
             return;
         }
 
-        float lower_edge = BAND_EDGES[m_cal.band_idx + 1u];
+        float lower_edge = active_band_edges()[m_cal.band_idx + 1u];
         if (v_curr <= lower_edge)
         {
             float v_edge = compute_edge_speed(v_curr, dt_curr);
