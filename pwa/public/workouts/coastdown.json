@@ -1,0 +1,66 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "coastdown",
+  "name": "Coastdowns (Base Curve & Inertia)",
+  "shortName": "Coastdowns",
+  "description": "5 min Mag-OFF tire warm-up, then 3× spin-up to ≥25 mph & coast to ≤8 mph with magnet parked (2000), then 2× with magnet at 1100.",
+  "purpose": "Measures base drag/rolling resistance P_base(v) and effective rotational mass M_eff.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "repeat": 3,
+      "steps": [
+        {
+          "id": "mag_off_spinup_{{i}}",
+          "phase": "spinup",
+          "title": "Mag OFF Spin-Up {{i}}/{{n}}",
+          "instruction": "SPIN UP TO 25 MPH",
+          "targetServo": 2000,
+          "targetMinSpeedMph": 25
+        },
+        {
+          "id": "mag_off_coast_{{i}}",
+          "phase": "coastdown",
+          "title": "Mag OFF Coastdown {{i}}/{{n}}",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 2000,
+          "targetMaxSpeedMph": 8
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "steps": [
+        {
+          "id": "mag_1100_spinup_{{i}}",
+          "phase": "spinup",
+          "title": "Mag 1100 Spin-Up {{i}}/{{n}}",
+          "instruction": "SPIN UP TO 25 MPH",
+          "targetServo": 1100,
+          "targetMinSpeedMph": 25
+        },
+        {
+          "id": "mag_1100_coast_{{i}}",
+          "phase": "coastdown",
+          "title": "Mag 1100 Coastdown {{i}}/{{n}}",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 1100,
+          "targetMaxSpeedMph": 8
+        }
+      ]
+    }
+  ]
+}

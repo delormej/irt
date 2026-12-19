@@ -1,0 +1,134 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "speed_sweep",
+  "name": "Speed Sweep (Eddy Curve & LUT)",
+  "shortName": "Speed Sweep",
+  "description": "5 min Mag-OFF tire warm-up, then 15 s steady holds across realistic speed ranges: 1300 (10–30 mph), 1100 (10–25 mph), and 900 (10–15 mph).",
+  "purpose": "Measures peak eddy speed v_pk, high-speed rollover exponent α, and 1D magnet engagement LUT A(x).",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "id": "servo_1300_mph_10",
+      "phase": "hold",
+      "title": "Servo 1300 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1300_mph_15",
+      "phase": "hold",
+      "title": "Servo 1300 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1300_mph_20",
+      "phase": "hold",
+      "title": "Servo 1300 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1300_mph_25",
+      "phase": "hold",
+      "title": "Servo 1300 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1300_mph_30",
+      "phase": "hold",
+      "title": "Servo 1300 · 30 mph",
+      "instruction": "HOLD 30 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 30,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1100_mph_10",
+      "phase": "hold",
+      "title": "Servo 1100 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1100_mph_15",
+      "phase": "hold",
+      "title": "Servo 1100 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1100_mph_20",
+      "phase": "hold",
+      "title": "Servo 1100 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1100_mph_25",
+      "phase": "hold",
+      "title": "Servo 1100 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_900_mph_10",
+      "phase": "hold",
+      "title": "Servo 900 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_900_mph_15",
+      "phase": "hold",
+      "title": "Servo 900 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    }
+  ]
+}

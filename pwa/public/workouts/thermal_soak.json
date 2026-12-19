@@ -1,0 +1,44 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "thermal_soak",
+  "name": "Thermal Heat-Soak (Drum Drift)",
+  "shortName": "Thermal Soak",
+  "description": "5 min Mag-OFF tire warm-up (keeps drum cold), then servo 1150 15 min steady hold at ~15 mph (~230–250 W), then 3 min cool-down at 2000.",
+  "purpose": "Quantifies drum thermal power drift %, PCB temperature sensor lag, and fits thermal ODE parameters.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "id": "thermal_hold",
+      "phase": "hold",
+      "title": "Heat-Soak · Servo 1150 @ 15 mph",
+      "instruction": "HOLD 15 MPH STEADY",
+      "targetServo": 1150,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 900
+    },
+    {
+      "id": "thermal_cooldown",
+      "phase": "cooldown",
+      "title": "Cool-Down · Magnet Parked",
+      "instruction": "EASY SPIN COOL-DOWN",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 4,
+      "durationSec": 180
+    }
+  ]
+}

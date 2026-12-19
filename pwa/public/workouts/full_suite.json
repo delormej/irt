@@ -1,0 +1,258 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "full_suite",
+  "name": "Full Calibration Suite (Hands-Free)",
+  "shortName": "Full Suite",
+  "description": "Runs Thermal Soak (cold drum) → Coastdowns → Speed Sweep → Sprints & Stops automatically in one continuous ride and exports a single labeled CSV.",
+  "purpose": "Collects all 4 calibration datasets hands-free with automatic servo control, transitions, and voice prompts.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "thermal_soak__tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "id": "thermal_soak__thermal_hold",
+      "phase": "hold",
+      "title": "Heat-Soak · Servo 1150 @ 15 mph",
+      "instruction": "HOLD 15 MPH STEADY",
+      "targetServo": 1150,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 900
+    },
+    {
+      "id": "thermal_soak__thermal_cooldown",
+      "phase": "cooldown",
+      "title": "Cool-Down · Magnet Parked",
+      "instruction": "EASY SPIN COOL-DOWN",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 4,
+      "durationSec": 180
+    },
+    {
+      "id": "transition__to_coastdown",
+      "phase": "rest",
+      "title": "Transition · Easy Spin",
+      "instruction": "EASY SPIN — COASTDOWNS NEXT",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 4,
+      "durationSec": 15
+    },
+    {
+      "repeat": 3,
+      "steps": [
+        {
+          "id": "coastdown__mag_off_spinup_{{i}}",
+          "phase": "spinup",
+          "title": "Mag OFF Spin-Up {{i}}/{{n}}",
+          "instruction": "SPIN UP TO 25 MPH",
+          "targetServo": 2000,
+          "targetMinSpeedMph": 25
+        },
+        {
+          "id": "coastdown__mag_off_coast_{{i}}",
+          "phase": "coastdown",
+          "title": "Mag OFF Coastdown {{i}}/{{n}}",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 2000,
+          "targetMaxSpeedMph": 8
+        }
+      ]
+    },
+    {
+      "repeat": 2,
+      "steps": [
+        {
+          "id": "coastdown__mag_1100_spinup_{{i}}",
+          "phase": "spinup",
+          "title": "Mag 1100 Spin-Up {{i}}/{{n}}",
+          "instruction": "SPIN UP TO 25 MPH",
+          "targetServo": 1100,
+          "targetMinSpeedMph": 25
+        },
+        {
+          "id": "coastdown__mag_1100_coast_{{i}}",
+          "phase": "coastdown",
+          "title": "Mag 1100 Coastdown {{i}}/{{n}}",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 1100,
+          "targetMaxSpeedMph": 8
+        }
+      ]
+    },
+    {
+      "id": "transition__to_speed_sweep",
+      "phase": "rest",
+      "title": "Transition · Easy Spin",
+      "instruction": "EASY SPIN — SPEED SWEEP NEXT",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 4,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1300_mph_10",
+      "phase": "hold",
+      "title": "Servo 1300 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1300_mph_15",
+      "phase": "hold",
+      "title": "Servo 1300 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1300_mph_20",
+      "phase": "hold",
+      "title": "Servo 1300 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1300_mph_25",
+      "phase": "hold",
+      "title": "Servo 1300 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1300_mph_30",
+      "phase": "hold",
+      "title": "Servo 1300 · 30 mph",
+      "instruction": "HOLD 30 MPH",
+      "targetServo": 1300,
+      "targetSpeedMph": 30,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1100_mph_10",
+      "phase": "hold",
+      "title": "Servo 1100 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1100_mph_15",
+      "phase": "hold",
+      "title": "Servo 1100 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1100_mph_20",
+      "phase": "hold",
+      "title": "Servo 1100 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_1100_mph_25",
+      "phase": "hold",
+      "title": "Servo 1100 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_900_mph_10",
+      "phase": "hold",
+      "title": "Servo 900 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "speed_sweep__servo_900_mph_15",
+      "phase": "hold",
+      "title": "Servo 900 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "transition__to_sprints",
+      "phase": "rest",
+      "title": "Transition · Easy Spin",
+      "instruction": "EASY SPIN — SPRINTS NEXT",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 4,
+      "durationSec": 20
+    },
+    {
+      "repeat": 3,
+      "steps": [
+        {
+          "id": "sprints__cycle_{{i}}_steady",
+          "phase": "hold",
+          "title": "Cycle {{i}}/{{n}} · Steady",
+          "instruction": "HOLD 15 MPH STEADY",
+          "targetServo": 1100,
+          "targetSpeedMph": 15,
+          "speedToleranceMph": 1.5,
+          "durationSec": 15
+        },
+        {
+          "id": "sprints__cycle_{{i}}_sprint",
+          "phase": "sprint",
+          "title": "Cycle {{i}}/{{n}} · Hard Sprint",
+          "instruction": "HARD SPRINT SURGE!",
+          "targetServo": 1100,
+          "targetSpeedMph": 28,
+          "durationSec": 5
+        },
+        {
+          "id": "sprints__cycle_{{i}}_stop",
+          "phase": "coastdown",
+          "title": "Cycle {{i}}/{{n}} · Abrupt Coast",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 1100,
+          "durationSec": 10
+        }
+      ]
+    }
+  ]
+}

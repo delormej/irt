@@ -1,0 +1,45 @@
+{
+  "schema": "irt-workout-manifest/v1",
+  "workouts": [
+    {
+      "id": "full_suite",
+      "path": "./workouts/full_suite.json",
+      "category": "calibration"
+    },
+    {
+      "id": "verification_ride",
+      "path": "./workouts/verification_ride.json",
+      "category": "verification"
+    },
+    {
+      "id": "v2_0_2_quick_verify",
+      "path": "./workouts/v2_0_2_quick_verify.json",
+      "category": "verification"
+    },
+    {
+      "id": "erg_pm_paired_check",
+      "path": "./workouts/erg_pm_paired_check.json",
+      "category": "verification"
+    },
+    {
+      "id": "thermal_soak",
+      "path": "./workouts/thermal_soak.json",
+      "category": "calibration"
+    },
+    {
+      "id": "coastdown",
+      "path": "./workouts/coastdown.json",
+      "category": "calibration"
+    },
+    {
+      "id": "speed_sweep",
+      "path": "./workouts/speed_sweep.json",
+      "category": "calibration"
+    },
+    {
+      "id": "sprints",
+      "path": "./workouts/sprints.json",
+      "category": "calibration"
+    }
+  ]
+}

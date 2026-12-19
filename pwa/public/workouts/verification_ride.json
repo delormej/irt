@@ -1,0 +1,192 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "verification_ride",
+  "name": "Phase 5.2 Mixed Verification Ride",
+  "shortName": "Verification Ride",
+  "description": "Mixed verification ride: 5 min Mag-OFF tire warm-up, build & 8 mph check, sweet-spot intervals, ERG steps (150→220→275→140 W), 3× 30+ mph sprints with abrupt coastdowns, and thermal check.",
+  "purpose": "Verifies 6–35 mph power accuracy, sprint surge & 0 W coastdown drop, smooth ERG hold, thermal drift, and zero mid-ride faults.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "verify_warmup_easy",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "id": "verify_warmup_build",
+      "phase": "hold",
+      "title": "Warm-Up · Build",
+      "instruction": "WARM UP · BUILD TO 16 MPH",
+      "targetServo": 1350,
+      "targetSpeedMph": 16,
+      "speedToleranceMph": 2,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_low_speed_check",
+      "phase": "hold",
+      "title": "Low-Speed Steady Check",
+      "instruction": "HOLD 8 MPH STEADY",
+      "targetServo": 1250,
+      "targetSpeedMph": 8,
+      "speedToleranceMph": 1.5,
+      "durationSec": 60
+    },
+    {
+      "id": "verify_sweetspot_1",
+      "phase": "hold",
+      "title": "Sweet-Spot 1/2",
+      "instruction": "SWEET SPOT · HOLD 18 MPH",
+      "targetServo": 1150,
+      "targetSpeedMph": 18,
+      "speedToleranceMph": 1.5,
+      "durationSec": 240
+    },
+    {
+      "id": "verify_sweetspot_rec_1",
+      "phase": "rest",
+      "title": "Recovery Spin",
+      "instruction": "EASY SPIN 14 MPH",
+      "targetServo": 1500,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 2.5,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_sweetspot_2",
+      "phase": "hold",
+      "title": "Sweet-Spot 2/2",
+      "instruction": "SWEET SPOT · HOLD 18 MPH",
+      "targetServo": 1150,
+      "targetSpeedMph": 18,
+      "speedToleranceMph": 1.5,
+      "durationSec": 240
+    },
+    {
+      "id": "verify_pre_erg_rest",
+      "phase": "rest",
+      "title": "Transition · Easy Spin Before ERG",
+      "instruction": "EASY SPIN — ERG MODE NEXT",
+      "targetServo": 1600,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 2.5,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_erg_150w",
+      "phase": "erg",
+      "title": "ERG Step 1/4 · 150 W",
+      "instruction": "ERG 150 W · STEADY CADENCE",
+      "targetPowerW": 150,
+      "powerToleranceW": 15,
+      "durationSec": 180
+    },
+    {
+      "id": "verify_erg_220w",
+      "phase": "erg",
+      "title": "ERG Step 2/4 · 220 W",
+      "instruction": "ERG 220 W · STEADY CADENCE",
+      "targetPowerW": 220,
+      "powerToleranceW": 15,
+      "durationSec": 180
+    },
+    {
+      "id": "verify_erg_275w",
+      "phase": "erg",
+      "title": "ERG Step 3/4 · 275 W",
+      "instruction": "ERG 275 W · HOLD CADENCE",
+      "targetPowerW": 275,
+      "powerToleranceW": 15,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_erg_140w",
+      "phase": "erg",
+      "title": "ERG Step 4/4 · 140 W Recovery",
+      "instruction": "ERG 140 W · EASY CADENCE",
+      "targetPowerW": 140,
+      "powerToleranceW": 15,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_pre_sprint_rest",
+      "phase": "rest",
+      "title": "Transition · Easy Spin Before Sprints",
+      "instruction": "EASY SPIN — SPRINTS NEXT",
+      "targetServo": 1400,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2.5,
+      "durationSec": 60
+    },
+    {
+      "repeat": 3,
+      "steps": [
+        {
+          "id": "verify_sprint_{{i}}_leadin",
+          "phase": "hold",
+          "title": "Sprint {{i}}/{{n}} · Lead-In",
+          "instruction": "HOLD 18 MPH · SPRINT NEXT",
+          "targetServo": 1250,
+          "targetSpeedMph": 18,
+          "speedToleranceMph": 1.5,
+          "durationSec": 30
+        },
+        {
+          "id": "verify_sprint_{{i}}_surge",
+          "phase": "sprint",
+          "title": "Sprint {{i}}/{{n}} · 30+ mph Surge",
+          "instruction": "HARD SPRINT! HIT 30–35 MPH",
+          "targetServo": 1250,
+          "targetSpeedMph": 32,
+          "durationSec": 10
+        },
+        {
+          "id": "verify_sprint_{{i}}_coast",
+          "phase": "coastdown",
+          "title": "Sprint {{i}}/{{n}} · Abrupt Coastdown",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 1250,
+          "durationSec": 20
+        },
+        {
+          "id": "verify_sprint_{{i}}_recovery",
+          "phase": "rest",
+          "title": "Sprint {{i}}/{{n}} · Easy Recovery",
+          "instruction": "EASY RECOVERY SPIN",
+          "targetServo": 2000,
+          "targetSpeedMph": 13,
+          "speedToleranceMph": 3,
+          "durationSec": 60
+        }
+      ]
+    },
+    {
+      "id": "verify_thermal_check",
+      "phase": "hold",
+      "title": "Late-Ride Thermal Check",
+      "instruction": "THERMAL CHECK · HOLD 16 MPH",
+      "targetServo": 1150,
+      "targetSpeedMph": 16,
+      "speedToleranceMph": 1.5,
+      "durationSec": 120
+    },
+    {
+      "id": "verify_cooldown",
+      "phase": "cooldown",
+      "title": "Cool-Down · Magnet Parked",
+      "instruction": "EASY COOL-DOWN SPIN",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 3,
+      "durationSec": 180
+    }
+  ]
+}

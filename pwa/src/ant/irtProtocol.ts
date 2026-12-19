@@ -1,0 +1,830 @@
+/**
+ * Inside Ride (IRT) ANT+ protocol encoders & decoders.
+ * Supports:
+ *   - Modern FE-C rollers (deviceType 0x11, period 8192, pages 0xF0/0xF1/0xF2/0xF3/0xF4/0x37/0x30/0x31/0x33)
+ *   - External ANT+ Bike Power meters on Channel 1 (deviceType 0x0B, period 8182, pages 0x10/0x11/0x12)
+ */
+
+export const DeviceType = {
+  BIKE_POWER: 0x0b,
+  CONTROLS: 0x10,
+  FEC: 0x11,
+  HEART_RATE: 0x78,
+  BIKE_SPEED_CADENCE: 0x79,
+  BIKE_CADENCE: 0x7a,
+  BIKE_SPEED: 0x7b,
+  STRIDE_SPEED_DISTANCE: 0x7c,
+} as const;
+
+export const ChannelPeriod = {
+  FEC: 8192,
+  BIKE_POWER: 8182,
+} as const;
+
+export const AntPage = {
+  CALIBRATION_REQUEST_RESPONSE: 0x01,
+  CALIBRATION_IN_PROGRESS: 0x02,
+  GENERAL_FE_DATA: 0x10,
+  GENERAL_SETTINGS: 0x11,
+  SPECIFIC_TRAINER_DATA: 0x19,
+  BASIC_RESISTANCE: 0x30,
+  TARGET_POWER: 0x31,
+  TRACK_RESISTANCE: 0x33,
+  USER_CONFIGURATION: 0x37,
+  REQUEST_DATA: 0x46,
+  COMMAND_STATUS: 0x47,
+  MANUFACTURER_INFO: 0x50,
+  PRODUCT_INFO: 0x51,
+  BATTERY_STATUS: 0x52,
+  IRT_SPECIFIC: 0xf0,
+  IRT_EXTRA_INFO: 0xf1,
+  IRT_SETTINGS: 0xf2,
+  IRT_POWER_ADJUST: 0xf3,
+  IRT_DIAGNOSTICS: 0xf4,
+} as const;
+
+export const BootResetReasonBit = {
+  RESETPIN: 0x01,
+  DOG: 0x02,
+  SREQ: 0x04,
+  LOCKUP: 0x08,
+  OFF: 0x10,
+  LPCOMP: 0x20,
+  DIF: 0x40,
+  APP_ERROR: 0x80,
+} as const;
+
+export const IrtCommand = {
+  SET_WEIGHT: 0x60,
+  SET_SERVO: 0x61,
+  SET_DFU: 0x64,
+  TOGGLE_BG_SCAN: 0x65,
+  BLINK_LED: 0x66,
+  SET_PARAMETER: 0x67,
+  CALIBRATION: 0x68,
+} as const;
+
+export const IrtCalibrationMode = {
+  ABORT: 0x00,
+  MAG_OFF_FRR: 0x01,
+  MAG_ON_KGAP: 0x02,
+} as const;
+
+export type IrtCalibrationModeValue =
+  (typeof IrtCalibrationMode)[keyof typeof IrtCalibrationMode];
+
+export const IrtSetParameterSubpage = {
+  CHARGER: 21,
+  SLEEP: 27,
+  GAP_OFFSET: 32,
+} as const;
+
+export const SERVO_LIMITS = {
+  MAX_RESISTANCE: 800,
+  MIN_RESISTANCE: 1600,
+  PARKED_OFF: 2000,
+} as const;
+
+export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'grade';
+
+export const RESISTANCE_MODE_LABELS: Record<number, string> = {
+  0: 'Basic / %',
+  1: 'Standard / Servo',
+  2: 'ERG',
+  3: 'Sim / Grade',
+};
+
+/**
+ * Map the 2-bit resistance mode from IRT Extra Info (Page 0xF1) to a UI TrainerMode.
+ * Firmware modes (mode - 0x40):
+ *   0 = RESISTANCE_SET_PERCENT  (Basic / %)
+ *   1 = RESISTANCE_SET_STANDARD (Standard levels 0–9; boot default)
+ *   2 = RESISTANCE_SET_ERG      (ERG / Target Power)
+ *   3 = RESISTANCE_SET_SIM      (Sim / Grade)
+ */
+export function resistanceModeToTrainerMode(mode?: number): TrainerMode | null {
+  switch (mode) {
+    case 0:
+      return 'resistance';
+    case 1:
+      return 'standard';
+    case 2:
+      return 'erg';
+    case 3:
+      return 'grade';
+    default:
+      return null;
+  }
+}
+
+export interface IrtExtraInfo {
+  page: number;
+  servoPosition: number;
+  target: number;
+  resistanceMode: number;
+  flywheelRevs: number;
+  temperature: number;
+  powerMeterConnected: boolean;
+}
+
+export interface ProductInfo {
+  swRevision: string;
+  serialNumber: number;
+}
+
+export interface ManufacturerInfo {
+  hwRevision: number;
+  manufacturerId: number;
+  modelNumber: number;
+}
+
+export interface BatteryStatus {
+  voltage: number;
+  statusCode: number;
+  statusLabel: string;
+  operatingHours: number;
+}
+
+export interface FecIrtSettings {
+  drag: number;
+  rr: number;
+  servoOffset: number;
+  settingsFlags: number;
+}
+
+export interface FecUserConfig {
+  userWeightKg: number;
+  bikeWeightKg: number;
+  wheelSizeMm?: number;
+}
+
+export interface FecPowerAdjustSettings {
+  powerMeterId: number;
+  adjustSeconds: number;
+  averageSeconds: number;
+  servoSmoothingSteps: number;
+  minAdjustSpeedMps: number;
+}
+
+export interface BootDiagnostics {
+  bootCount: number;
+  resetReasonMask: number;
+  resetReasons: string[];
+  hasErrorReset: boolean;
+  lastErrorCode: number;
+  lastLine: number;
+  uptimeS: number;
+  uptimeSaturated: boolean;
+}
+
+export interface TrainerTelemetry {
+  instantPowerW?: number;
+  speedMps?: number;
+  cadenceRpm?: number;
+  resistancePct?: number;
+  elapsedTimeRaw?: number;
+  distanceRaw?: number;
+}
+
+export interface BikePowerTelemetry {
+  page: number;
+  eventCount: number;
+  instantPowerW?: number;
+  accumulatedPowerW?: number;
+  cadenceRpm?: number;
+  pedalPowerPct?: number;
+  pedalPowerRight?: boolean;
+  wheelTicks?: number;
+  crankTicks?: number;
+  periodTicks?: number;
+  accumulatedTorqueRaw?: number;
+}
+
+export type FecConditionCode = 'not_applicable' | 'too_low' | 'ok' | 'reserved';
+
+export interface FecCalibrationProgress {
+  zeroOffsetPending: boolean;
+  spinDownPending: boolean;
+  temperatureCondition: FecConditionCode;
+  speedCondition: FecConditionCode;
+  temperatureC?: number;
+  targetSpeedMps?: number;
+  targetSpinDownTimeMs?: number;
+}
+
+export interface FecCalibrationResponse {
+  zeroOffsetSuccess: boolean;
+  spinDownSuccess: boolean;
+  temperatureC?: number;
+  zeroOffset?: number;
+  spinDownTimeMs?: number;
+}
+
+export type SpinDownUiStage =
+  | 'idle'
+  | 'starting'
+  | 'warmup'
+  | 'accel'
+  | 'coast'
+  | 'passed'
+  | 'failed';
+
+export function accumulateRollover8(prevRaw: number | null, nextRaw: number): number {
+  if (prevRaw === null) return 0;
+  return nextRaw >= prevRaw ? nextRaw - prevRaw : 256 - prevRaw + nextRaw;
+}
+
+const BATTERY_STATUS_LABELS: Record<number, string> = {
+  1: 'New',
+  2: 'Good',
+  3: 'OK',
+  4: 'Low',
+  5: 'Critical',
+  7: 'Invalid',
+};
+
+function readU16LE(b: ArrayLike<number>, offset: number): number {
+  return (b[offset] | (b[offset + 1] << 8)) & 0xffff;
+}
+
+export function decodeIrtExtraInfo(data: ArrayLike<number>): IrtExtraInfo {
+  const page = data[0];
+  if (page !== AntPage.IRT_EXTRA_INFO) {
+    throw new Error(`Unexpected extra-info page 0x${page.toString(16)}`);
+  }
+  return {
+    page,
+    servoPosition: readU16LE(data, 1),
+    target: data[3] | ((data[4] & 0x3f) << 8),
+    resistanceMode: (data[4] >> 6) & 0x03,
+    flywheelRevs: readU16LE(data, 5),
+    temperature: data[7] & 0x7f,
+    powerMeterConnected: (data[7] & 0x80) !== 0,
+  };
+}
+
+export function decodeProductInfo(data: ArrayLike<number>): ProductInfo {
+  const supplemental = data[2];
+  const main = data[3];
+  const major = (main >> 4) & 0x0f;
+  const minor = main & 0x0f;
+  const swRevision = supplemental === 0xff ? `${major}.${minor}` : `${major}.${minor}.${supplemental}`;
+  const serialNumber =
+    ((data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0);
+  return { swRevision, serialNumber };
+}
+
+export function decodeManufacturerInfo(data: ArrayLike<number>): ManufacturerInfo {
+  return {
+    hwRevision: data[3],
+    manufacturerId: readU16LE(data, 4),
+    modelNumber: readU16LE(data, 6),
+  };
+}
+
+export function decodeBatteryStatus(data: ArrayLike<number>): BatteryStatus {
+  const coarseVoltage = data[7] & 0x0f;
+  const fractionalVoltage = data[6] / 256;
+  const statusCode = (data[7] >> 4) & 0x07;
+  const rawTime = data[3] | (data[4] << 8) | (data[5] << 16);
+  const res2s = (data[7] & 0x80) !== 0;
+  const operatingHours = (rawTime * (res2s ? 2 : 16)) / 3600;
+  return {
+    voltage: coarseVoltage + fractionalVoltage,
+    statusCode,
+    statusLabel: BATTERY_STATUS_LABELS[statusCode] ?? `Unknown (${statusCode})`,
+    operatingHours,
+  };
+}
+
+export function decodeFecIrtSettings(data: ArrayLike<number>): FecIrtSettings {
+  return {
+    drag: readU16LE(data, 1) / 1_000_000,
+    rr: readU16LE(data, 3) / 1_000,
+    servoOffset: readU16LE(data, 5) & 0x7fff,
+    settingsFlags: data[7],
+  };
+}
+
+export function decodeFecUserConfig(data: ArrayLike<number>): FecUserConfig {
+  const wheelDiameterCm = data[6];
+  const wheelDiameterOffsetMm = (data[4] >> 4) & 0x0f;
+  const wheelSizeMm =
+    wheelDiameterCm !== 0xff
+      ? Math.round(
+          (wheelDiameterCm * 10 + (wheelDiameterOffsetMm !== 0x0f ? wheelDiameterOffsetMm : 0)) *
+            3.14,
+        )
+      : undefined;
+  return {
+    userWeightKg: readU16LE(data, 1) / 100,
+    bikeWeightKg: ((data[4] & 0x0f) | (data[5] << 4)) * 0.05,
+    ...(wheelSizeMm !== undefined ? { wheelSizeMm } : {}),
+  };
+}
+
+export function decodeFecPowerAdjust(data: ArrayLike<number>): FecPowerAdjustSettings {
+  return {
+    powerMeterId: readU16LE(data, 1),
+    adjustSeconds: data[3],
+    averageSeconds: data[4],
+    servoSmoothingSteps: data[5],
+    minAdjustSpeedMps: data[6],
+  };
+}
+
+const BOOT_RESET_REASON_ENTRIES: ReadonlyArray<readonly [number, string]> = [
+  [BootResetReasonBit.RESETPIN, 'PIN'],
+  [BootResetReasonBit.DOG, 'WDT'],
+  [BootResetReasonBit.SREQ, 'SREQ'],
+  [BootResetReasonBit.LOCKUP, 'LOCKUP'],
+  [BootResetReasonBit.OFF, 'OFF'],
+  [BootResetReasonBit.LPCOMP, 'LPCOMP'],
+  [BootResetReasonBit.DIF, 'DIF'],
+  [BootResetReasonBit.APP_ERROR, 'APP_ERROR'],
+];
+
+const BOOT_ERROR_RESET_MASK =
+  BootResetReasonBit.APP_ERROR | BootResetReasonBit.LOCKUP | BootResetReasonBit.DOG;
+
+export function decodeBootResetReasons(mask: number): string[] {
+  const m = mask & 0xff;
+  if (m === 0) return ['POR'];
+  const reasons: string[] = [];
+  for (const [bit, label] of BOOT_RESET_REASON_ENTRIES) {
+    if ((m & bit) !== 0) {
+      reasons.push(label);
+    }
+  }
+  return reasons;
+}
+
+export function decodeBootDiagnostics(data: ArrayLike<number>): BootDiagnostics {
+  if (data.length < 8) {
+    throw new Error(`Boot diagnostics payload too short (${data.length} < 8)`);
+  }
+  const page = data[0];
+  if (page !== AntPage.IRT_DIAGNOSTICS) {
+    throw new Error(`Unexpected boot diagnostics page 0x${page.toString(16)}`);
+  }
+  const bootCount = data[1] & 0xff;
+  const resetReasonMask = data[2] & 0xff;
+  const lastErrorCode = readU16LE(data, 3);
+  const lastLine = readU16LE(data, 5);
+  const uptimeS = data[7] & 0xff;
+  return {
+    bootCount,
+    resetReasonMask,
+    resetReasons: decodeBootResetReasons(resetReasonMask),
+    hasErrorReset: (resetReasonMask & BOOT_ERROR_RESET_MASK) !== 0,
+    lastErrorCode,
+    lastLine,
+    uptimeS,
+    uptimeSaturated: uptimeS === 255,
+  };
+}
+
+export function detectMidSessionReboot(
+  prev: BootDiagnostics | null,
+  next: BootDiagnostics,
+): { rebooted: boolean; reason?: 'boot_count_jump' | 'uptime_drop' } {
+  if (!prev) return { rebooted: false };
+  if (next.bootCount > prev.bootCount) {
+    return { rebooted: true, reason: 'boot_count_jump' };
+  }
+  if (next.uptimeS < prev.uptimeS && prev.uptimeS - next.uptimeS >= 5) {
+    return { rebooted: true, reason: 'uptime_drop' };
+  }
+  if (next.bootCount < prev.bootCount) {
+    return { rebooted: true, reason: 'boot_count_jump' };
+  }
+  return { rebooted: false };
+}
+
+export function decodeTrainerTelemetry(
+  data: ArrayLike<number>,
+  deviceType: number = DeviceType.FEC,
+): TrainerTelemetry {
+  if (deviceType !== DeviceType.FEC) return {};
+  const page = data[0];
+  if (page === AntPage.GENERAL_FE_DATA) {
+    return {
+      elapsedTimeRaw: data[2],
+      distanceRaw: data[3],
+      speedMps: readU16LE(data, 4) / 1000,
+    };
+  }
+  if (page === AntPage.GENERAL_SETTINGS) {
+    return {
+      resistancePct: data[6] === 0xff ? undefined : data[6] / 2,
+    };
+  }
+  if (page === AntPage.SPECIFIC_TRAINER_DATA) {
+    const cadence = data[2];
+    return {
+      cadenceRpm: cadence === 0xff ? undefined : cadence,
+      instantPowerW: ((data[6] & 0x0f) << 8) | data[5],
+    };
+  }
+  return {};
+}
+
+/**
+ * Decode standard ANT+ Bike Power pages (0x10 Power-Only, 0x11 Wheel Torque, 0x12 Crank Torque).
+ * Returns null for unrecognized pages.
+ */
+export function decodeBikePowerData(data: ArrayLike<number>): BikePowerTelemetry | null {
+  const page = data[0];
+  if (page === 0x10) {
+    const pedalRaw = data[2];
+    const hasPedal = pedalRaw !== 0xff;
+    const cadence = data[3];
+    return {
+      page,
+      eventCount: data[1],
+      pedalPowerPct: hasPedal ? pedalRaw & 0x7f : undefined,
+      pedalPowerRight: hasPedal ? (pedalRaw & 0x80) !== 0 : undefined,
+      cadenceRpm: cadence === 0xff ? undefined : cadence,
+      accumulatedPowerW: readU16LE(data, 4),
+      instantPowerW: readU16LE(data, 6),
+    };
+  }
+  if (page === 0x11) {
+    const cadence = data[3];
+    return {
+      page,
+      eventCount: data[1],
+      wheelTicks: data[2],
+      cadenceRpm: cadence === 0xff ? undefined : cadence,
+      periodTicks: readU16LE(data, 4),
+      accumulatedTorqueRaw: readU16LE(data, 6),
+    };
+  }
+  if (page === 0x12) {
+    const cadence = data[3];
+    return {
+      page,
+      eventCount: data[1],
+      crankTicks: data[2],
+      cadenceRpm: cadence === 0xff ? undefined : cadence,
+      periodTicks: readU16LE(data, 4),
+      accumulatedTorqueRaw: readU16LE(data, 6),
+    };
+  }
+  return null;
+}
+
+const FEC_CONDITION_CODES: readonly FecConditionCode[] = [
+  'not_applicable',
+  'too_low',
+  'ok',
+  'reserved',
+];
+
+/**
+ * Decode ANT+ FE-C calibration temperature byte (0.5 °C resolution, -25.0 °C offset, 0xFF invalid).
+ */
+export function decodeFecCalibrationTemp(raw: number): number | undefined {
+  const b = raw & 0xff;
+  if (b === 0xff) return undefined;
+  return b * 0.5 - 25.0;
+}
+
+/**
+ * Decode ANT+ FE-C Page 0x02 (Calibration In Progress).
+ */
+export function decodeFecCalibrationProgress(data: ArrayLike<number>): FecCalibrationProgress {
+  if (data.length < 8) {
+    throw new Error(`Calibration progress payload too short (${data.length} < 8)`);
+  }
+  const page = data[0];
+  if (page !== AntPage.CALIBRATION_IN_PROGRESS) {
+    throw new Error(`Unexpected calibration progress page 0x${page.toString(16)}`);
+  }
+  const status = data[1] & 0xff;
+  const conditions = data[2] & 0xff;
+  const rawTargetSpeed = readU16LE(data, 4);
+  const rawTargetTime = readU16LE(data, 6);
+  return {
+    zeroOffsetPending: (status & 0x40) !== 0,
+    spinDownPending: (status & 0x80) !== 0,
+    temperatureCondition: FEC_CONDITION_CODES[(conditions >> 4) & 0x03],
+    speedCondition: FEC_CONDITION_CODES[(conditions >> 6) & 0x03],
+    temperatureC: decodeFecCalibrationTemp(data[3]),
+    targetSpeedMps: rawTargetSpeed === 0xffff ? undefined : rawTargetSpeed / 1000,
+    targetSpinDownTimeMs: rawTargetTime === 0xffff ? undefined : rawTargetTime,
+  };
+}
+
+/**
+ * Decode ANT+ FE-C Page 0x01 (Calibration Request and Response — trainer TX response).
+ */
+export function decodeFecCalibrationResponse(data: ArrayLike<number>): FecCalibrationResponse {
+  if (data.length < 8) {
+    throw new Error(`Calibration response payload too short (${data.length} < 8)`);
+  }
+  const page = data[0];
+  if (page !== AntPage.CALIBRATION_REQUEST_RESPONSE) {
+    throw new Error(`Unexpected calibration response page 0x${page.toString(16)}`);
+  }
+  const resp = data[1] & 0xff;
+  const rawZeroOffset = readU16LE(data, 4);
+  const rawSpinDownMs = readU16LE(data, 6);
+  return {
+    zeroOffsetSuccess: (resp & 0x40) !== 0,
+    spinDownSuccess: (resp & 0x80) !== 0,
+    temperatureC: decodeFecCalibrationTemp(data[3]),
+    zeroOffset: rawZeroOffset === 0xffff ? undefined : rawZeroOffset,
+    spinDownTimeMs: rawSpinDownMs === 0xffff ? undefined : rawSpinDownMs,
+  };
+}
+
+/**
+ * Derive guided Spin-Down Calibration UI stage from local request state and incoming
+ * ANT+ FE-C Page 0x02 (progress) / Page 0x01 (response) packets.
+ */
+export function deriveSpinDownUiStage(input: {
+  requested: boolean;
+  progress: FecCalibrationProgress | null;
+  response: FecCalibrationResponse | null;
+}): SpinDownUiStage {
+  if (input.response !== null) {
+    return input.response.spinDownSuccess ? 'passed' : 'failed';
+  }
+  if (input.progress !== null && input.progress.spinDownPending) {
+    if (input.progress.temperatureCondition === 'too_low') {
+      return 'warmup';
+    }
+    if (input.progress.speedCondition === 'ok') {
+      return 'coast';
+    }
+    if (input.progress.speedCondition === 'too_low') {
+      return 'accel';
+    }
+    if (input.progress.temperatureCondition === 'ok') {
+      return 'accel';
+    }
+  }
+  return input.requested ? 'starting' : 'idle';
+}
+
+// --- Encoders ---
+
+/**
+ * Encode standard ANT+ FE-C Page 0x01 Calibration Request.
+ * Defaults to Spin-Down only (`[0x01, 0x80, 0x00, ...]`).
+ */
+export function encodeFecCalibrationRequest(opts?: {
+  spinDown?: boolean;
+  zeroOffset?: boolean;
+}): Uint8Array {
+  const spinDown = opts?.spinDown ?? true;
+  const zeroOffset = opts?.zeroOffset ?? false;
+  const mask = (spinDown ? 0x80 : 0x00) | (zeroOffset ? 0x40 : 0x00);
+  return new Uint8Array([
+    AntPage.CALIBRATION_REQUEST_RESPONSE,
+    mask,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  ]);
+}
+
+/**
+ * Encode IRT vendor Page 0xF0 command 0x68 (Spin-Down Calibration control).
+ * Modes: 0x00 Abort, 0x01 Mag-OFF F_rr (servo 2000), 0x02 Mag-ON k_gap (servo 1100).
+ * Flags: bit 0 (0x01) = skip_warmup (cleared automatically for Abort).
+ */
+export function encodeIrtCalibrationCommand(
+  mode: IrtCalibrationModeValue,
+  opts?: { skipWarmup?: boolean },
+): Uint8Array {
+  if (
+    mode !== IrtCalibrationMode.ABORT &&
+    mode !== IrtCalibrationMode.MAG_OFF_FRR &&
+    mode !== IrtCalibrationMode.MAG_ON_KGAP
+  ) {
+    throw new RangeError(`Invalid IRT calibration mode: ${String(mode)}`);
+  }
+  const flags = mode !== IrtCalibrationMode.ABORT && opts?.skipWarmup ? 0x01 : 0x00;
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.CALIBRATION,
+    mode,
+    flags,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+  ]);
+}
+
+export function encodeIrtSpecificCommand(command: number, value?: number): Uint8Array {
+  const raw = value === undefined ? 0xffff : value;
+  if (raw < 0 || raw > 0xffff) {
+    throw new RangeError(`Command value out of range (0..65535): ${raw}`);
+  }
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    command & 0xff,
+    0xff,
+    raw & 0xff,
+    (raw >> 8) & 0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+export function encodeSetServoPosition(position: number): Uint8Array {
+  return encodeIrtSpecificCommand(IrtCommand.SET_SERVO, Math.round(position));
+}
+
+export function encodeBlinkLed(): Uint8Array {
+  return encodeIrtSpecificCommand(IrtCommand.BLINK_LED);
+}
+
+export function encodeSetDfuMode(): Uint8Array {
+  return encodeIrtSpecificCommand(IrtCommand.SET_DFU);
+}
+
+export function encodeBasicResistance(percent: number): Uint8Array {
+  if (percent < 0 || percent > 100) {
+    throw new RangeError(`Basic resistance must be 0..100%, got ${percent}`);
+  }
+  const raw = Math.round(percent * 2) & 0xff;
+  return new Uint8Array([AntPage.BASIC_RESISTANCE, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, raw]);
+}
+
+export function encodeTargetPower(watts: number): Uint8Array {
+  if (watts < 0 || watts > 4000) {
+    throw new RangeError(`Target power must be 0..4000 W, got ${watts}`);
+  }
+  const raw = Math.round(watts * 4);
+  return new Uint8Array([
+    AntPage.TARGET_POWER,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    raw & 0xff,
+    (raw >> 8) & 0xff,
+  ]);
+}
+
+export function encodeTrackResistance(gradePct: number, crr = 0.004): Uint8Array {
+  if (gradePct < -200 || gradePct > 200) {
+    throw new RangeError(`Grade must be -200..200%, got ${gradePct}`);
+  }
+  const simGrade = Math.round(gradePct * 100) + 20000;
+  const simCrr = Math.round(crr / 0.00005) & 0xff;
+  return new Uint8Array([
+    AntPage.TRACK_RESISTANCE,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    simGrade & 0xff,
+    (simGrade >> 8) & 0xff,
+    simCrr,
+  ]);
+}
+
+export function encodeRequestDataPage(pageNumber: number, subpage = 0xff): Uint8Array {
+  return new Uint8Array([
+    AntPage.REQUEST_DATA,
+    0xff,
+    0xff,
+    subpage & 0xff,
+    0xff,
+    0x80,
+    pageNumber & 0xff,
+    0x01,
+  ]);
+}
+
+// --- FE-C Write Encoders ---
+
+/**
+ * Encode FE-C Magnet Gap Offset write via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 32 (0x20).
+ * Firmware v2.0.0+ stores `gap_offset` as signed int16 in 0.1% steps (k_gap = 1 + gap_offset / 1000).
+ */
+export function encodeFecWriteGapOffset(gapOffset: number): Uint8Array {
+  if (!Number.isFinite(gapOffset) || !Number.isInteger(gapOffset) || gapOffset < -750 || gapOffset > 1500) {
+    throw new RangeError(`Gap offset must be a whole number in -750..1500, got ${gapOffset}`);
+  }
+  const raw = gapOffset & 0xffff;
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.GAP_OFFSET,
+    raw & 0xff,
+    (raw >> 8) & 0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+export function encodeFecWriteIrtSettings(opts: {
+  drag?: number;
+  rr?: number;
+  servoOffset?: number;
+  settingsFlags?: number;
+  persist: boolean;
+}): Uint8Array {
+  // Default byte 7 (settingsFlags) to 0x00 rather than 0xFF because emotion firmware's
+  // HandleIRTSettingsPage() bitwise-ORs byte 7 into user_profile.settings with no 0xFF sentinel.
+  const buf = new Uint8Array([AntPage.IRT_SETTINGS, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
+  if (opts.drag !== undefined && opts.drag > 0) {
+    const d = Math.round(opts.drag * 1_000_000);
+    if (d >= 0xffff) throw new RangeError('Drag must be < 0.065535');
+    buf[1] = d & 0xff;
+    buf[2] = (d >> 8) & 0xff;
+  }
+  if (opts.rr !== undefined && opts.rr > 0) {
+    const r = Math.round(opts.rr * 1000);
+    buf[3] = r & 0xff;
+    buf[4] = (r >> 8) & 0xff;
+  }
+  if (opts.servoOffset !== undefined) {
+    const o = Math.round(opts.servoOffset) & 0x7fff;
+    buf[5] = o & 0xff;
+    buf[6] = (o >> 8) & 0x7f;
+  }
+  if (opts.settingsFlags !== undefined) {
+    buf[7] = opts.settingsFlags & 0xff;
+  }
+  if (opts.persist) {
+    buf[6] |= 0x80;
+  } else {
+    buf[6] &= 0x7f;
+  }
+  return buf;
+}
+
+export function encodeFecWritePowerAdjust(opts: {
+  powerMeterId: number;
+  adjustSeconds: number;
+  averageSeconds: number;
+  servoSmoothingSteps: number;
+  minAdjustSpeedMps: number;
+  persist: boolean;
+}): Uint8Array {
+  const pmId = Math.round(opts.powerMeterId) & 0xffff;
+  return new Uint8Array([
+    AntPage.IRT_POWER_ADJUST,
+    pmId & 0xff,
+    (pmId >> 8) & 0xff,
+    opts.adjustSeconds & 0xff,
+    opts.averageSeconds & 0xff,
+    opts.servoSmoothingSteps & 0xff,
+    opts.minAdjustSpeedMps & 0xff,
+    opts.persist ? 0xff : 0x7f,
+  ]);
+}
+
+export function encodeFecWriteUserConfig(opts: {
+  userWeightKg?: number;
+  bikeWeightKg?: number;
+  wheelSizeMm?: number;
+}): Uint8Array {
+  const buf = new Uint8Array([
+    AntPage.USER_CONFIGURATION,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0x00,
+  ]);
+  if (opts.userWeightKg !== undefined) {
+    const w = Math.round(opts.userWeightKg * 100);
+    buf[1] = w & 0xff;
+    buf[2] = (w >> 8) & 0xff;
+  }
+  if (opts.bikeWeightKg !== undefined) {
+    if (opts.bikeWeightKg < 0 || opts.bikeWeightKg >= 51) {
+      throw new RangeError('Bike weight must be in 0..50.95 kg');
+    }
+    const bw = Math.round(opts.bikeWeightKg / 0.05);
+    buf[4] = (buf[4] & 0xf0) | (bw & 0x0f);
+    buf[5] = (bw >> 4) & 0xff;
+  }
+  if (opts.wheelSizeMm !== undefined) {
+    if (opts.wheelSizeMm < 1000 || opts.wheelSizeMm > 3000) {
+      throw new RangeError('Wheel size must be in 1000..3000 mm');
+    }
+    const diameterMm = Math.round(opts.wheelSizeMm / 3.14);
+    const diameterCm = Math.floor(diameterMm / 10);
+    const diameterOffsetMm = diameterMm % 10;
+    buf[4] = (buf[4] & 0x0f) | ((diameterOffsetMm & 0x0f) << 4);
+    buf[6] = diameterCm & 0xff;
+  }
+  return buf;
+}

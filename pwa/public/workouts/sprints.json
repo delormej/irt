@@ -1,0 +1,56 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "sprints",
+  "name": "Sprints & Stops (Inertia & Smoothing)",
+  "shortName": "Sprints & Stops",
+  "description": "5 min Mag-OFF tire warm-up, then servo locked at 1100: 3× cycles of 15 s steady (~15 mph) → 5 s hard sprint → 10 s abrupt coast.",
+  "purpose": "Validates inertial power P_accel magnitude and tunes velocity smoothing window.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 300
+    },
+    {
+      "repeat": 3,
+      "steps": [
+        {
+          "id": "cycle_{{i}}_steady",
+          "phase": "hold",
+          "title": "Cycle {{i}}/{{n}} · Steady",
+          "instruction": "HOLD 15 MPH STEADY",
+          "targetServo": 1100,
+          "targetSpeedMph": 15,
+          "speedToleranceMph": 1.5,
+          "durationSec": 15
+        },
+        {
+          "id": "cycle_{{i}}_sprint",
+          "phase": "sprint",
+          "title": "Cycle {{i}}/{{n}} · Hard Sprint",
+          "instruction": "HARD SPRINT SURGE!",
+          "targetServo": 1100,
+          "targetSpeedMph": 28,
+          "durationSec": 5
+        },
+        {
+          "id": "cycle_{{i}}_stop",
+          "phase": "coastdown",
+          "title": "Cycle {{i}}/{{n}} · Abrupt Coast",
+          "instruction": "STOP PEDALING & COAST",
+          "targetServo": 1100,
+          "durationSec": 10
+        }
+      ]
+    }
+  ]
+}

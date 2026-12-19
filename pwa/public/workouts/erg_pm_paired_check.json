@@ -1,0 +1,50 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "erg_pm_paired_check",
+  "name": "6-Minute PM-Paired ERG Hunting Test",
+  "shortName": "ERG PM Check",
+  "description": "6 min PM-paired ERG stability check (150 W → 220 W → 275 W → 140 W, 90 s each). Run right after a warm-up ride with your external power meter paired to the roller.",
+  "purpose": "Verifies v2.0.2 time-windowed power averaging and speed stability under PM-paired ERG control without hunting.",
+  "defaults": {
+    "standaloneRollerPm": false,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "erg_pm_150w",
+      "phase": "erg",
+      "title": "ERG Step 1/4 · 150 W",
+      "instruction": "ERG 150 W · STEADY CADENCE",
+      "targetPowerW": 150,
+      "powerToleranceW": 15,
+      "durationSec": 90
+    },
+    {
+      "id": "erg_pm_220w",
+      "phase": "erg",
+      "title": "ERG Step 2/4 · 220 W",
+      "instruction": "ERG 220 W · STEADY CADENCE",
+      "targetPowerW": 220,
+      "powerToleranceW": 15,
+      "durationSec": 90
+    },
+    {
+      "id": "erg_pm_275w",
+      "phase": "erg",
+      "title": "ERG Step 3/4 · 275 W",
+      "instruction": "ERG 275 W · HOLD CADENCE",
+      "targetPowerW": 275,
+      "powerToleranceW": 15,
+      "durationSec": 90
+    },
+    {
+      "id": "erg_pm_140w",
+      "phase": "erg",
+      "title": "ERG Step 4/4 · 140 W Recovery",
+      "instruction": "ERG 140 W · EASY CADENCE",
+      "targetPowerW": 140,
+      "powerToleranceW": 15,
+      "durationSec": 90
+    }
+  ]
+}

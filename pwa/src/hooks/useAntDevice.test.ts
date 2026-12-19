@@ -1,0 +1,365 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CALIBRATION_WARMUP_DECAY_PER_SEC,
+  CALIBRATION_WARMUP_TICKS,
+  DEVICE_RX_TIMEOUT_MS,
+  advanceWarmupTracker,
+  buildMagOffSpinDownPayload,
+  buildMoveServoPayloads,
+  buildRollerPowerMeterPairingOpts,
+  createInitialWarmupTrackerState,
+  evaluateConnectionState,
+  inferSpinDownModeFromProgress,
+  mergeBikePowerTelemetry,
+  resolveAutoConnectPowerMeterId,
+  shouldRefreshSettingsAfterSpinDown,
+} from './useAntDevice';
+import {
+  AntPage,
+  IrtCalibrationMode,
+  IrtCommand,
+  decodeFecCalibrationProgress,
+  decodeFecCalibrationResponse,
+} from '../ant/irtProtocol';
+
+describe('evaluateConnectionState', () => {
+  it('returns disconnected when there is no active device', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: false,
+        connectedAtMs: null,
+        lastRxMs: null,
+        channelClosed: false,
+        nowMs: 10_000,
+      }),
+    ).toBe('disconnected');
+  });
+
+  it('returns searching right after opening a channel before the first packet arrives', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: true,
+        connectedAtMs: 10_000,
+        lastRxMs: null,
+        channelClosed: false,
+        nowMs: 10_000 + DEVICE_RX_TIMEOUT_MS - 1,
+      }),
+    ).toBe('searching');
+  });
+
+  it('transitions from searching to lost when no initial packet arrives before timeout', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: true,
+        connectedAtMs: 10_000,
+        lastRxMs: null,
+        channelClosed: false,
+        nowMs: 10_000 + DEVICE_RX_TIMEOUT_MS,
+      }),
+    ).toBe('lost');
+  });
+
+  it('returns connected while RX packets are recent', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: true,
+        connectedAtMs: 1_000,
+        lastRxMs: 20_000,
+        channelClosed: false,
+        nowMs: 20_000 + DEVICE_RX_TIMEOUT_MS - 1,
+      }),
+    ).toBe('connected');
+  });
+
+  it('returns lost once no RX packets have arrived for DEVICE_RX_TIMEOUT_MS', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: true,
+        connectedAtMs: 1_000,
+        lastRxMs: 20_000,
+        channelClosed: false,
+        nowMs: 20_000 + DEVICE_RX_TIMEOUT_MS,
+      }),
+    ).toBe('lost');
+  });
+
+  it('returns lost immediately if the ANT+ channel closed', () => {
+    expect(
+      evaluateConnectionState({
+        hasActiveDevice: true,
+        connectedAtMs: 1_000,
+        lastRxMs: 20_000,
+        channelClosed: true,
+        nowMs: 20_500,
+      }),
+    ).toBe('lost');
+  });
+});
+
+describe('buildMoveServoPayloads', () => {
+  it('sends only SET_SERVO when already in Basic (0) or Standard (1) mode', () => {
+    for (const mode of [undefined, 0, 1]) {
+      const steps = buildMoveServoPayloads(1200, mode);
+      expect(steps).toHaveLength(1);
+      expect(steps[0].payload[0]).toBe(AntPage.IRT_SPECIFIC);
+      expect(steps[0].payload[1]).toBe(IrtCommand.SET_SERVO);
+    }
+  });
+
+  it('prepends matching Basic Resistance (0x30) before SET_SERVO when exiting ERG (2) or Sim (3)', () => {
+    // 1200 is halfway between 1600 (0%) and 800 (100%) => 50% (raw = 100)
+    const ergSteps = buildMoveServoPayloads(1200, 2);
+    expect(ergSteps).toHaveLength(2);
+    expect(ergSteps[0].payload[0]).toBe(AntPage.BASIC_RESISTANCE);
+    expect(ergSteps[0].payload[7]).toBe(100);
+    expect(ergSteps[1].payload[0]).toBe(AntPage.IRT_SPECIFIC);
+    expect(ergSteps[1].payload[1]).toBe(IrtCommand.SET_SERVO);
+
+    // 2000 (Park) from Sim mode => 0% (raw = 0) then SET_SERVO 2000
+    const simParkSteps = buildMoveServoPayloads(2000, 3);
+    expect(simParkSteps).toHaveLength(2);
+    expect(simParkSteps[0].payload[0]).toBe(AntPage.BASIC_RESISTANCE);
+    expect(simParkSteps[0].payload[7]).toBe(0);
+    expect(simParkSteps[1].payload[0]).toBe(AntPage.IRT_SPECIFIC);
+    expect(simParkSteps[1].payload[1]).toBe(IrtCommand.SET_SERVO);
+  });
+});
+
+describe('Spin-down calibration hook helpers', () => {
+  it('uses standard FE-C Page 0x01 for Mag-OFF when skipWarmup is false and vendor 0xF0:0x68 when true', () => {
+    const standard = buildMagOffSpinDownPayload(false);
+    expect(Array.from(standard.payload)).toEqual([0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+    const bench = buildMagOffSpinDownPayload(true);
+    expect(Array.from(bench.payload)).toEqual([
+      AntPage.IRT_SPECIFIC,
+      IrtCommand.CALIBRATION,
+      IrtCalibrationMode.MAG_OFF_FRR,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+    ]);
+  });
+
+  it('triggers Page 0xF2 refresh only after Mag-OFF pass (not on fail or Mag-ON pass)', () => {
+    const pass = decodeFecCalibrationResponse([0x01, 0x80, 0xff, 0x5a, 0xff, 0xff, 0x58, 0x16]);
+    const fail = decodeFecCalibrationResponse([0x01, 0x00, 0xff, 0x5a, 0xff, 0xff, 0xff, 0xff]);
+    const magOffProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x58, 0x16,
+    ]);
+    const magOnProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x26, 0x07,
+    ]);
+
+    expect(shouldRefreshSettingsAfterSpinDown(pass, 'mag_off', magOffProg)).toBe(true);
+    expect(shouldRefreshSettingsAfterSpinDown(fail, 'mag_off', magOffProg)).toBe(false);
+    expect(shouldRefreshSettingsAfterSpinDown(pass, 'mag_on', magOnProg)).toBe(false);
+    expect(shouldRefreshSettingsAfterSpinDown(pass, null, magOffProg)).toBe(true);
+    expect(shouldRefreshSettingsAfterSpinDown(pass, null, magOnProg)).toBe(false);
+  });
+
+  it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 4000 ms => mag_on)', () => {
+    const magOnV211 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x26, 0x07]); // 1830 ms (v2.1.1)
+    const magOnV210 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x38, 0x09]); // 2360 ms (v2.1.0)
+    const magOff = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x58, 0x16]); // 5720 ms
+    const unknown = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xff, 0xff]); // undefined
+
+    expect(inferSpinDownModeFromProgress(magOnV211)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV210)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOff)).toBe('mag_off');
+    expect(inferSpinDownModeFromProgress(unknown)).toBe('mag_off');
+  });
+});
+
+describe('buildRollerPowerMeterPairingOpts', () => {
+  const current = {
+    powerMeterId: 11111,
+    adjustSeconds: 5,
+    averageSeconds: 2,
+    servoSmoothingSteps: 7,
+    minAdjustSpeedMps: 45,
+  };
+
+  it('preserves existing 0xF3 tuning settings and defaults persist to true', () => {
+    expect(buildRollerPowerMeterPairingOpts(current, 54321)).toEqual({
+      powerMeterId: 54321,
+      adjustSeconds: 5,
+      averageSeconds: 2,
+      servoSmoothingSteps: 7,
+      minAdjustSpeedMps: 45,
+      persist: true,
+    });
+  });
+
+  it('supports unpair (0xFFFF), auto-pair (0), and explicit RAM-only writes', () => {
+    expect(buildRollerPowerMeterPairingOpts(current, 0xffff, false)).toEqual({
+      powerMeterId: 0xffff,
+      adjustSeconds: 5,
+      averageSeconds: 2,
+      servoSmoothingSteps: 7,
+      minAdjustSpeedMps: 45,
+      persist: false,
+    });
+    expect(buildRollerPowerMeterPairingOpts(current, 0)).toEqual({
+      powerMeterId: 0,
+      adjustSeconds: 5,
+      averageSeconds: 2,
+      servoSmoothingSteps: 7,
+      minAdjustSpeedMps: 45,
+      persist: true,
+    });
+  });
+});
+
+describe('advanceWarmupTracker', () => {
+  it('initializes baseline on first flywheel packet without adding historical ticks', () => {
+    const s0 = createInitialWarmupTrackerState();
+    const s1 = advanceWarmupTracker(s0, 12345, 1_000);
+    expect(s1.initialized).toBe(true);
+    expect(s1.lastFlywheelTicks).toBe(12345);
+    expect(s1.warmupTicks).toBe(0);
+  });
+
+  it('accumulates forward deltas including 16-bit rollover and clamps at CALIBRATION_WARMUP_TICKS', () => {
+    let s = advanceWarmupTracker(createInitialWarmupTrackerState(), 65500, 1_000);
+    s = advanceWarmupTracker(s, 100, 2_000); // wrap delta = (100 - 65500) & 0xFFFF = 136
+    expect(s.warmupTicks).toBe(136);
+
+    s = advanceWarmupTracker(s, 40_100, 3_000);
+    expect(s.warmupTicks).toBe(CALIBRATION_WARMUP_TICKS);
+  });
+
+  it('decays smoothly at 116 ticks/sec when stopped without rounding drift and clamps at 0', () => {
+    let s = advanceWarmupTracker(createInitialWarmupTrackerState(), 1000, 0);
+    s = advanceWarmupTracker(s, 2000, 1_000);
+    expect(s.warmupTicks).toBe(1000);
+
+    // 100 packets at 10 ms each (1.0 s total stopped) should decay exactly 116 ticks
+    for (let i = 1; i <= 100; i++) {
+      s = advanceWarmupTracker(s, 2000, 1_000 + i * 10);
+    }
+    expect(s.warmupTicks).toBeCloseTo(1000 - CALIBRATION_WARMUP_DECAY_PER_SEC, 5);
+
+    // Long stop clamps cleanly to 0
+    s = advanceWarmupTracker(s, 2000, 20_000);
+    expect(s.warmupTicks).toBe(0);
+  });
+});
+
+describe('mergeBikePowerTelemetry', () => {
+  it('preserves valid cadence when an interleaved Bike Power page omits cadence', () => {
+    const first = mergeBikePowerTelemetry(
+      null,
+      { page: 0x10, eventCount: 1, instantPowerW: 142, cadenceRpm: 88 },
+      null,
+    );
+    expect(first.telemetry.cadenceRpm).toBe(88);
+    expect(first.cadenceSourcePage).toBe(0x10);
+
+    // Wheel Torque (0x11) often carries 0xFF invalid cadence (undefined) and no instantPowerW
+    const second = mergeBikePowerTelemetry(
+      first.telemetry,
+      { page: 0x11, eventCount: 2, wheelTicks: 10, cadenceRpm: undefined },
+      first.cadenceSourcePage,
+    );
+    expect(second.telemetry.cadenceRpm).toBe(88);
+    expect(second.telemetry.instantPowerW).toBe(142);
+    expect(second.cadenceSourcePage).toBe(0x10);
+  });
+
+  it('clears cadence when the cadence source page itself reports invalid (undefined) and updates on 0 rpm', () => {
+    const withCadence = mergeBikePowerTelemetry(
+      null,
+      { page: 0x12, eventCount: 1, crankTicks: 4, cadenceRpm: 92 },
+      null,
+    );
+    const coasting = mergeBikePowerTelemetry(
+      withCadence.telemetry,
+      { page: 0x10, eventCount: 2, instantPowerW: 0, cadenceRpm: 0 },
+      withCadence.cadenceSourcePage,
+    );
+    expect(coasting.telemetry.cadenceRpm).toBe(0);
+    expect(coasting.cadenceSourcePage).toBe(0x10);
+
+    const cleared = mergeBikePowerTelemetry(
+      coasting.telemetry,
+      { page: 0x10, eventCount: 3, instantPowerW: 0, cadenceRpm: undefined },
+      coasting.cadenceSourcePage,
+    );
+    expect(cleared.telemetry.cadenceRpm).toBeUndefined();
+    expect(cleared.cadenceSourcePage).toBeNull();
+  });
+});
+
+describe('resolveAutoConnectPowerMeterId', () => {
+  const baseAdjust = {
+    powerMeterId: 40894,
+    adjustSeconds: 3,
+    averageSeconds: 3,
+    servoSmoothingSteps: 4,
+    minAdjustSpeedMps: 45,
+  };
+
+  it('auto-connects a specific paired PM ID once per roller session', () => {
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: baseAdjust,
+        powerMeterConnectedOnRoller: false,
+        hasAppPowerMeter: false,
+        alreadyAttempted: false,
+      }),
+    ).toBe(40894);
+
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: baseAdjust,
+        powerMeterConnectedOnRoller: true,
+        hasAppPowerMeter: true,
+        alreadyAttempted: false,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: baseAdjust,
+        powerMeterConnectedOnRoller: true,
+        hasAppPowerMeter: false,
+        alreadyAttempted: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('auto-connects wildcard (0) only when the roller reports a PM is connected, and ignores 0xFFFF', () => {
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: { ...baseAdjust, powerMeterId: 0 },
+        powerMeterConnectedOnRoller: false,
+        hasAppPowerMeter: false,
+        alreadyAttempted: false,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: { ...baseAdjust, powerMeterId: 0 },
+        powerMeterConnectedOnRoller: true,
+        hasAppPowerMeter: false,
+        alreadyAttempted: false,
+      }),
+    ).toBe(0);
+
+    expect(
+      resolveAutoConnectPowerMeterId({
+        fecPowerAdjust: { ...baseAdjust, powerMeterId: 0xffff },
+        powerMeterConnectedOnRoller: true,
+        hasAppPowerMeter: false,
+        alreadyAttempted: false,
+      }),
+    ).toBeNull();
+  });
+});
+
+
+
