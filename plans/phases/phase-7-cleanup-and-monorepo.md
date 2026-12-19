@@ -75,7 +75,7 @@ A read-only workspace audit (~680 MB across 4 Git repos: `irt`, `irt_pwa`, `irt_
 | :--- | ---: | :--- |
 | `research/` (2014 Excel/CSV corpus) | 34 MB | Read by `model_v2/{historical_ingest,validate_historical_eddy,validate_historical_thermal,test_historical_ingest}.py` (tests skip gracefully if absent). **Recommendation:** Preserve as research data (move to gitignored `data/research/` or external archive/LFS). |
 | **Loose 2026 ride & calibration logs (7 files so far, ~8.9 MB — preserve all!)** | ~8.9 MB | **Do NOT delete during cleanup.** Move all root-level `irt-cal-*.csv` and `irt-ant-log-*.jsonl` files (plus any new ride logs captured before Phase 7 runs, e.g., Phase 5 follow-ups or Phase 6 spin-down rides) into `data/bench_2026/` (with a short `README.md` inventory). See detailed inventory below. **Recommendation:** Track `data/bench_2026/` in Git or Git LFS so training/validation data is never lost (if keeping out of Git, back up externally before pruning). |
-| 10 hardware photos (`800-side.jpg`, `1100-{side,top}.jpg`, `2000-{front,side}.jpg`, `IMG_2015*.jpg`, `magnet-calibration-{1,2,3}.jpg`) | ~20.5 MB | `IMG_2015*.jpg` referenced in `plans/research/magnet-servo-model-explorer.md`; `magnet-calibration-{1,2,3}.jpg` (~6.8 MB) referenced by `cad/magnet-cal-jig/README.md` and used to measure servo/arm/wood-block geometry. **Recommendation:** Move all 10 to `docs/hardware-photos/` (optionally downscaled to ~200 KB web copies if committed, archiving full-res externally). |
+| 10 hardware photos (`800-side.jpg`, `1100-{side,top}.jpg`, `2000-{front,side}.jpg`, `IMG_2015*.jpg`, `magnet-calibration-{1,2,3}.jpg`) | ~20.5 MB | `IMG_2015*.jpg` referenced in `plans/research/magnet-servo-model-explorer.md`; `magnet-calibration-{1,2,3}.jpg` (~6.8 MB) referenced by `cad/magnet-cal-jig/README.md` and used to measure servo/arm/wood-block geometry. Full-res originals stored in gitignored `data/photos/`; web-sized committed copies tracked in [Phase 14](phase-14-single-source-docs-and-ci.md). |
 | `irt/calibration/` | 2.1 MB | 2015 C# coastdown/magnet-gap calibration app (`Coastdown.cs`, `DecelerationFit.cs`, `mpfit`). **Recommendation:** `git rm -r` from HEAD (recoverable from `delormej/irt` Git history). |
 | `irt/firmware/plans/` | 36 KB | Untracked `active_milestones/robust_fec_queue/` & `audit/` notes. **Recommendation:** Merge into top-level `plans/archive/` (or `plans/robust-fec-queue/`) and remove `irt/firmware/plans/`. |
 
@@ -114,8 +114,8 @@ irt/                                  # Root mono-repo (remote: github.com/delor
 │           └── scripts/flash_bootloader_ota.py
 ├── .github/
 │   └── workflows/
-│       ├── deploy-pages.yml          # Builds pwa/ (working-directory: pwa), mirrors releases from this repo
-│       └── ci.yml                    # Optional: firmware Docker tests + pwa vitest + cli pytest
+│       └── deploy-pages.yml          # Builds pwa/ (working-directory: pwa), mirrors releases from this repo
+│                                     # (ci.yml moved to mandatory Phase 14)
 ├── .gitignore                        # Unified C/ARM + Node/Vite + Python/uv + local data ignores
 ├── README.md                         # Top-level mono-repo guide
 ├── firmware/                         # Existing tracked tree (use `git mv` for any relocations)
@@ -217,17 +217,12 @@ irt/                                  # Root mono-repo (remote: github.com/delor
    - **`cli/src/irt_cli/model/*.py` & `cli/scripts/historical/*.py`**: normalize `analyze.py`, `build_dashboard.py`, `historical_ingest.py`, `validate_historical_eddy.py`, `validate_historical_thermal.py`, and `cli/tests/test_historical_ingest.py` to resolve `<repo>/data/bench_2026` and `<repo>/data/research` (with optional `IRT_RESEARCH_DIR` override and explicit CLI path flags).
    - **`plans/research/v2-0-2-verification-ride-report.md`**: update the 3 relative raw-dataset links from `../../irt-*.{csv,jsonl}` → `../../data/bench_2026/irt-*.{csv,jsonl}` so links remain valid after relocation.
    - **`cad/magnet-cal-jig/README.md`**: update photo mentions (`magnet-calibration-{1,2,3}.jpg`, `IMG_20150414_181524.jpg`) to reference `../../docs/hardware-photos/...`, and update the `openscad` export command path from `cad/magnet_cal_jig.scad` → `cad/magnet-cal-jig/magnet_cal_jig.scad`.
-   - **`pwa/vite.config.ts`** *(optional)*: scope `__APP_VERSION__` commit count to `git rev-list --count HEAD -- pwa` so the PWA patch counter doesn't jump from ~39 to ~2,200+.
-   - **`pwa/src/App.tsx` & root `README.md`** *(optional polish)*: add URL hash deep-linking (`#model` → Model Explorer tab, `#settings` → Settings Reference modal) so `README.md` and `plans/master_plan.md` can link straight into the live interactive guides on `https://delormej.github.io/irt/` with zero duplicated prose.
+   - **`pwa/vite.config.ts`** *(completed)*: scope `__APP_VERSION__` commit count to `git rev-list --count HEAD -- .` so the PWA patch counter doesn't jump from ~39 to ~2,200+.
+   - **URL hash deep-linking (`#model`, `#settings`) & doc links:** Extracted into mandatory [Phase 14](phase-14-single-source-docs-and-ci.md).
 9. **Archive legacy GitHub repos** (`delormej/irt-pwa`, `delormej/irt_cli`, `delormej/irt_client`) as read-only archives, and enable GitHub Pages on `delormej/irt` (note: PWA URL shifts from `delormej.github.io/irt-pwa/` → `delormej.github.io/irt/`; `vite.config.ts` already uses `base: './'`).
 
-### Optional Post-Consolidation Follow-Up — Single-Source JSON Reference Docs
-Once `firmware/`, `pwa/`, `cli/`, and `python/` share a single mono-repo, eliminate doc/UI drift by storing structured reference metadata in shared JSON under `docs/reference/`:
-- **`docs/reference/settings.json`**: Canonical schema for trainer settings (`name`, `field_name`, `fec_page`, `default`, `unit`, `range`, `description`, `when_to_adjust`).
-  - Imported natively by `pwa/src/components/SettingsReferenceCard.tsx` via Vite (full TypeScript inference, zero extra deps).
-  - Rendered into a readable GitHub table (`docs/settings-reference.md`) via a lightweight generator script (`scripts/gen-docs.mjs`) so GitHub readers get clean Markdown while `settings.json` remains the single source of truth.
-  - Optionally cross-checked by `cli` / `model_v2` tests to catch default/range drift against firmware.
-- **`docs/reference/model_params.json`** *(and optional `model_steps.json`)*: Shared numeric model constants (`K_drag`, `F_rr`, `M_eff`, `v_pk0`, `MAG_LUT_A10`, thermal ODE constants — synced with `irt_cli.model` / `docs/model-v2/fitted_params.json`) and optional structured 4-step explainer cards (`{ step, title, formula, explanation }`) consumed by `pwa/src/model/magnetServoModel.ts` and `ServoModelExplorerView.tsx`. *(Keep any longer narrative/LaTeX prose in plain Markdown rather than JSON strings.)*
+### Follow-Up Extracted to Phase 14
+The single-source JSON reference docs (`docs/reference/settings.json`, `scripts/gen-docs.mjs` → `docs/settings-reference.md`, `docs/reference/model_params.json`), PWA hash deep-linking, doc links, mono-repo CI (`.github/workflows/ci.yml`), and downscaled hardware photos have been promoted to a mandatory future phase: [phase-14-single-source-docs-and-ci.md](phase-14-single-source-docs-and-ci.md).
 
 ## Step 7.6 — Build & Regression Verification
 - **Firmware (dead-code, math & post-consolidation):** Run `./firmware/docker-build.sh test`, `./firmware/docker-build.sh`, `./firmware/docker-build.sh debug`, and `./firmware/docker-build.sh size`; confirm 100% passing CuTest suites (`test.exe`, `test_power_speed.exe`), zero `__aeabi_d*` symbols in the `.Map` file, and valid `IRT_V2_REV_A1_C_*.zip` output from `python/deploy/deploy.py`.

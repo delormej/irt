@@ -40,6 +40,7 @@ $$\frac{d(\Delta T)}{dt} = \frac{P_{\text{mag}} - (h_0 + h_1 v)\,\Delta T}{C_{\t
 | `[ ]` | **Phase 11 (Future)** — Negative `servo_offset` Support | Post-`v2.1.2` | 📝 Planned | [phase-11-negative-servo-offset.md](phases/phase-11-negative-servo-offset.md) | Sign-extended Page `0xF2` codec, PWM lower-bound clamp, PWA `<= v2.1.1` write gate & edge guards, `irt_cli` decode fix |
 | `[ ]` | **Phase 12 (Future)** — Hosted Calibration Analysis API | TBD | 💡 Idea | [phase-12-hosted-calibration-api.md](phases/phase-12-hosted-calibration-api.md) | Wrap `irt-cli[analysis]` (`irt_cli.model`, formerly `python/model_v2/`) as a REST API (e.g., Cloud Run) callable from the PWA |
 | `[ ]` | **Phase 13 (Future)** — Legacy Small Magnet (17×10 mm) Support | Post-`v2.1.2` | 💡 Idea *(Research Complete)* | [phase-13-small-magnet-support.md](phases/phase-13-small-magnet-support.md) | Dual 33-pt LUT (`+66 B` flash) + 1-byte `magnet_type` in `mag_calibration_factors_t` (`0xF5` Byte 7 / `0xF0:0x67:0x22`), full EM/2D-rim physics & 2014 dyno validation |
+| `[ ]` | **Phase 14** — Single-Source Docs, Deep-Linking & Mono-Repo CI | Post-`v2.1.4` | 📝 Planned | [phase-14-single-source-docs-and-ci.md](phases/phase-14-single-source-docs-and-ci.md) | Extract `docs/reference/{settings,model_params}.json`, `scripts/gen-docs.mjs` → `docs/settings-reference.md`, PWA `#settings`/`#model` deep links, doc links, `.github/workflows/ci.yml`, and web-sized hardware photos *(promoted from Phase 7)* |
 
 ---
 
