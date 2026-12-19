@@ -1,0 +1,76 @@
+# Master Plan: Inside Ride e-Motion Eddy-Current Power & Resistance Model Revamp
+
+**Current Milestone:** Phase 6 (`v2.1.0` / `v2.1.1`) & `v2.1.2` (`battery.c` double-float removal, `42,072 B`) complete — ready for **Phase 7 — Dead Code Removal, Pruning & Mono-Repo** (or next prioritized post-`v2.1.2` phase)  
+**Target Components:** `irt_pwa` (Data Collection & Calibration Lab), Offline Python Analysis (`irt/python/model_v2/` → `cli/src/irt_cli/model/` in Phase 7), nRF51 Firmware (`irt/firmware/emotion/`, `irt/firmware/bootloader_v2/` → `firmware/bootloader/` in Phase 7)  
+**nRF51 SoftDevice:** S310 v2.0.1 (FWID `0x005D`, nRF51 SDK 7.2) — staying pinned; only S310 v3.0.0 (EOL) exists newer with no critical fixes justifying the OTA/SDK-migration risk ([SoftDevice Update Assessment](research/nrf51-softdevice-s310-update-assessment.md))
+
+---
+
+## Objective
+
+Replace the legacy Inside Ride e-Motion firmware power/resistance model (linear-in-speed with negative y-intercept, two interpolated 3rd-order polynomials in servo position, Cardano cubic root solver, additive gap offset bug, no rotational inertia, and no thermal compensation) with a **simpler, physically grounded, and empirically validated model**:
+
+$$\begin{aligned}
+P_{\text{base}}(v) &= \bigl(K_{\text{drag}}\, v^2 + F_{\text{rr}}\bigr)\, v \\
+P_{\text{mag}}(x, v, T) &= k_{\text{gap}} \cdot A(x) \cdot \frac{v^2}{\bigl(v_{\text{pk}}(T)^2 + v^2\bigr)^\alpha} \\
+P_{\text{accel}}(v_k, v_{k-1}, \Delta t) &= \frac{1}{2}\, M_{\text{eff}}\, \frac{v_k^2 - v_{k-1}^2}{\Delta t} \\
+P_{\text{total}} &= \max\!\Bigl(0,\; P_{\text{base}}(v_k) + P_{\text{mag}}(x, v_k, T) + P_{\text{accel}}\Bigr)
+\end{aligned}$$
+
+With 1-state virtual drum thermal tracking (validated in Phase 2 & 2B):
+
+$$\frac{d(\Delta T)}{dt} = \frac{P_{\text{mag}} - (h_0 + h_1 v)\,\Delta T}{C_{\text{drum}}}, \qquad v_{\text{pk}}(T) = v_{\text{pk},0}\,\bigl(1 + \alpha_{\text{Al}}\,\Delta T\bigr)$$
+
+---
+
+## Phase Progress Tracker
+
+| Done | Phase | Target Version | Status | Plan Document | Key Outcome / Gate |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| `[x]` | **Phase 1** — Guided Calibration Lab & Logger | `irt_pwa` | ✅ Complete | [phase-1-calibration-lab.md](phases/phase-1-calibration-lab.md) | 4 protocols, state machine, CSV/JSONL export, Vitest suite |
+| `[x]` | **Phase 2 / 2B** — Offline Analysis & 2014 Validation | `model_v2` | ✅ Complete | [phase-2-model-analysis-and-validation.md](phases/phase-2-model-analysis-and-validation.md) | Locked parameters; 535 windows RMSE `26.98 W → 5.51 W`; 2014 corpus cross-validated |
+| `[x]` | **Phase 3** — nRF51 Firmware Implementation & Tests | `v2.0.0` | ✅ Complete (Audited `PASS`) | [phase-3-firmware-implementation.md](phases/phase-3-firmware-implementation.md) | 33-pt LUT, Smythe `α=1.0`, `M_eff=11.2 kg`, thermal ODE, PM-first ERG ([Audit](audits/phase-3-audit.md)) |
+| `[x]` | **Phase 4** — Crash, Reboot & Boot Diagnostics (`0xF4`) | `v2.0.1` | ✅ Complete (Audited `PASS`) | [phase-4-boot-diagnostics.md](phases/phase-4-boot-diagnostics.md) | `.NoInit` fault latch, ANT+ Page `0xF4`, PWA reboot detection & UI |
+| `[x]` | **Phase 5** — OTA Flash & On-Bike Verification Ride | `v2.0.2` | ✅ Complete | [phase-5-ota-and-verification-ride.md](phases/phase-5-ota-and-verification-ride.md) | Flashed `v2.0.2`; 15-min standalone verify passed (`+1.41%` bias, `5.03 W` 5 s RMSE, 2.75–8.75 s smooth ERG, ~1 s coast drop, 0 `0xF4` faults); optional PM-paired ERG + live temp-rise follow-up noted ([Report](research/v2-0-2-verification-ride-report.md)) |
+| `[x]` | **Phase 6** — On-Device ANT+ FE-C Spin-Down Calibration | `v2.1.0` | ✅ Complete (`v2.1.0` / `v2.1.1` shipped) | [phase-6-spindown-calibration.md](phases/phase-6-spindown-calibration.md) | Energy-balance `F_rr` / `k_gap` spin-down via FE-C Pages `0x01` & `0x02`; low-effort Mag-OFF spin-up added in `v2.1.1` |
+| `[ ]` | **Phase 7** — Dead Code Removal, Pruning & Mono-Repo | Post-`v2.1.2` | ⏳ Pending *(Step 7.3 ✅; `battery.c` double-float ✅ in `v2.1.2`)* | [phase-7-cleanup-and-monorepo.md](phases/phase-7-cleanup-and-monorepo.md) | Remove dead math/BP TX, prune ~365+ MB legacy dirs, consolidate into `delormej/irt` |
+| `[ ]` | **Phase 8 (Future)** — Magnet Calibration Readback (Page `0xF5`) | Post-`v2.1.2` | 📝 Planned | [phase-8-magnet-calibration-readback.md](phases/phase-8-magnet-calibration-readback.md) | On-demand FE-C Page `0xF5` (`gap_offset`/`k_gap`, `version`, `v_pk0`, `drum_delta_t`), PWA live readback & Mag-ON spin-down delta, backup/restore & CLI decode |
+| `[ ]` | **Phase 9 (Future)** — Remaining Live ANT+ FE-C Controls & Simulation UI | Post-`v2.1.2` | 📝 Planned | [phase-9-remaining-fec-controls-and-simulation-ui.md](phases/phase-9-remaining-fec-controls-and-simulation-ui.md) | Top-level `Simulation` mode (Track `0x33` + Wind `0x32` + firmware wind-speed fix), Sleep & Charger commands (`0xF0/0x67`), FE-C `0x32`/`0x33`/`0x36`/`0x47` readbacks |
+| `[ ]` | **Phase 10 (Future)** — BLE FTMS (`0x1826`) Support (Zwift / TrainerRoad / Wahoo) | Post-`v2.1.2` | 📝 Planned | [phase-10-ble-ftms-support.md](phases/phase-10-ble-ftms-support.md) | Standard Bluetooth FTMS (`0x1826`) ERG/SIM/Resistance control & telemetry, retire legacy Wahoo `0xE005`, 30 B FTMS advdata, `30–75 ms` conn interval, S310 GATT verification |
+| `[ ]` | **Phase 11 (Future)** — Negative `servo_offset` Support | Post-`v2.1.2` | 📝 Planned | [phase-11-negative-servo-offset.md](phases/phase-11-negative-servo-offset.md) | Sign-extended Page `0xF2` codec, PWM lower-bound clamp, PWA `<= v2.1.1` write gate & edge guards, `irt_cli` decode fix |
+| `[ ]` | **Phase 12 (Future)** — Hosted Calibration Analysis API | TBD | 💡 Idea | [phase-12-hosted-calibration-api.md](phases/phase-12-hosted-calibration-api.md) | Wrap `irt-cli[analysis]` (`irt_cli.model`, formerly `python/model_v2/`) as a REST API (e.g., Cloud Run) callable from the PWA |
+| `[ ]` | **Phase 13 (Future)** — Legacy Small Magnet (17×10 mm) Support | Post-`v2.1.2` | 💡 Idea *(Research Complete)* | [phase-13-small-magnet-support.md](phases/phase-13-small-magnet-support.md) | Dual 33-pt LUT (`+66 B` flash) + 1-byte `magnet_type` in `mag_calibration_factors_t` (`0xF5` Byte 7 / `0xF0:0x67:0x22`), full EM/2D-rim physics & 2014 dyno validation |
+
+---
+
+## Locked Physics Parameters (Reference)
+
+- **Base drag:** `K_drag = 0.015728` N·s²/m², `F_rr = 15.018` N (field-calibrated per tire/bike in Phase 6)
+- **Effective rotational inertia:** `ROLLER_INERTIA_KG = 11.2f` kg (fixed hardware constant)
+- **Eddy-current curve (Pure Smythe `α = 1.0`):** `v_pk0 = 7.195` m/s (`16.09 mph`), 33-point monotonic `uint16_t` LUT `MAG_LUT_A10[33]` (`800..1600`, step `25`, scaled `×10`)
+- **Per-unit calibration:** Multiplicative `k_gap` (default `1.00`) paired with mechanical `servo_offset` (`ACTUAL_SERVO_POS`)
+- **Virtual drum thermal ODE:** `C_drum = 2383.0f` J/K, `h0 = 1.14f` W/K, `h1 = 0.504f` W/(K·m/s), `alpha_Al = 0.0040f` /K
+
+---
+
+## Interactive Guides & Reference (PWA — Single Source of Truth)
+
+To avoid duplicating calibration/settings documentation and interactive model logic across Markdown and code, the canonical interactive references live in the PWA (usable in any browser with no hardware attached):
+
+- **Live PWA:** [https://delormej.github.io/irt-pwa/](https://delormej.github.io/irt-pwa/) *(migrates to `https://delormej.github.io/irt/` after Phase 7 mono-repo consolidation)*
+  - **Settings Reference** (calibration fields, FE-C pages, flash/ABI semantics, tuning guidance) — source: `irt_pwa/src/components/SettingsReferenceCard.tsx`
+  - **Model Explorer** (interactive servo-position, speed, eddy-current, inertia & thermal curves) — source: `irt_pwa/src/components/ServoModelExplorerView.tsx` & `irt_pwa/src/model/magnetServoModel.ts` (design notes: [magnet-servo-model-explorer.md](research/magnet-servo-model-explorer.md))
+
+---
+
+## Audits & Research Reports
+
+- **Audits:**
+  - [Phase 3 Audit Report](audits/phase-3-audit.md)
+- **Research & Explorations:**
+  - [Eddy-Current Power Model Report](research/eddy-current-power-model-report.md)
+  - [Historical 2014 Corpus Validation Report](research/historical-2014-corpus-validation-report.md)
+  - [Magnet Servo Model Explorer](research/magnet-servo-model-explorer.md)
+  - [nRF51 SoftDevice (S310) Update Assessment](research/nrf51-softdevice-s310-update-assessment.md)
+  - [PWA JSON & Standard Workout Player Plan](research/pwa-workout-player.md)
+  - [Phase 5 On-Bike Verification Ride Report (`v2.0.2`)](research/v2-0-2-verification-ride-report.md)

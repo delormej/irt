@@ -1,0 +1,66 @@
+# Inside Ride e-Motion Smart Rollers
+
+Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUSB ANT+ / Web Bluetooth DFU Progressive Web App, Python CLI & offline physics modeling toolkit, and 3D-printable calibration hardware.
+
+## Live PWA & Interactive Reference
+
+- **Web App:** [https://delormej.github.io/irt/](https://delormej.github.io/irt/) (WebUSB ANT+ FE-C control, spin-down calibration, workout/calibration player, BLE DFU updater, interactive Settings Reference, and Model Explorer — usable in any browser with no hardware attached).
+
+## Repository Layout
+
+| Path | Description |
+| :--- | :--- |
+| `firmware/emotion/` | nRF51422 application firmware (`S310 v2.0.1`, SDK 7.2) — Eddy-Current v2 33-pt LUT, rotational inertia (`11.2 kg`), virtual drum thermal ODE, ANT+ FE-C control, spin-down calibration, and `.NoInit` boot diagnostics. |
+| `firmware/emotion_test/` | Host-side CuTest C unit test suite (`test.exe`, `test_power_speed.exe`, `test_ant_bp.exe`, `test_calibration.exe`). |
+| `firmware/bootloader/` | BLE Legacy DFU bootloader (`v1.3.1`, custom Web Bluetooth compatible DFU UUID). |
+| `firmware/nrf51sdk_7.2/` | Vendored Nordic nRF51 SDK 7.2 and SoftDevice `s310_nrf51422_2.0.1_softdevice.hex`. |
+| `python/deploy/` | DFU `.zip` packaging script (`deploy.py`) invoked by `firmware/emotion/Makefile`. |
+| `pwa/` | React 19 + Vite + TypeScript WebUSB ANT+ & Web Bluetooth DFU PWA. |
+| `cli/` | Python `irt-cli` package for ANT+ FE-C control, BLE DFU flashing, and offline physics modeling (`irt analyze`, `irt coastdown`, `irt dashboard` via optional `[analysis]` / `[plots]` extras). |
+| `cad/magnet-cal-jig/` | Parametric OpenSCAD magnet calibration jig (`magnet_cal_jig.scad`) for Power HD 1201MG servo alignment. |
+| `plans/` | Engineering master plan, phase specs, audits, and research reports (`plans/master_plan.md`). |
+| `docs/model-v2/` | Fitted Phase 2 model parameters (`fitted_params.json`), validation reports, plots, and interactive HTML dashboard. |
+| `data/` | Local ride/calibration datasets (`data/bench_2026/`, `data/research/` — raw logs gitignored). |
+
+## Quick Start
+
+### Firmware (Docker — reproducible `arm-none-eabi-gcc` 6.3.1)
+
+```bash
+./firmware/docker-build.sh test        # Run all host-side CuTest suites
+./firmware/docker-build.sh             # Build release firmware + DFU .zip package
+./firmware/docker-build.sh debug       # Build UART debug firmware
+./firmware/docker-build.sh size        # Report flash/RAM footprint
+./firmware/docker-build.sh bootloader  # Build BLE DFU bootloader v1.3.1
+```
+
+### PWA
+
+```bash
+cd pwa
+npm ci
+npm test
+npm run dev       # Local dev server
+npm run build     # Production build -> pwa/dist/
+```
+
+### Python CLI & Offline Model Analysis
+
+```bash
+cd cli
+uv sync                          # Base ANT+ FE-C & BLE DFU CLI
+uv run irt --help
+uv run pytest tests/test_protocol.py
+
+uv sync --extra analysis         # Adds numpy + scipy for offline modeling
+uv run irt analyze --no-plots
+uv run irt coastdown ../data/bench_2026/irt-cal-coastdown-2026-12-14_07-22-26.csv
+uv run irt dashboard
+```
+
+### 3D-Printable Magnet Calibration Jig
+
+```bash
+openscad -o cad/magnet-cal-jig/magnet_cal_jig_both.stl \
+  -D 'part="both"' cad/magnet-cal-jig/magnet_cal_jig.scad
+```
