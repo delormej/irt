@@ -11,6 +11,22 @@ All rights reserved.
 #include "boards.h"	// Included for status pins.
 #include "irt_common.h"
 
+#define ADC_REF_VOLTAGE_IN_MILLIVOLTS        1200                           /**< Reference voltage (in milli volts) used by ADC while doing conversion. */
+#define ADC_PRE_SCALING_COMPENSATION         3                              /**< The ADC is configured to use VDD with 1/3 prescaling as input. And hence the result of conversion is to be multiplied by 3 to get the actual value of the battery voltage.*/
+
+/**@brief Macro to convert the result of ADC conversion in millivolts.
+ *
+ * @param[in]	ADC_VALUE   ADC result.
+ * @retval     	Result converted to millivolts.
+ * @notes		The current resistor values will multiply the battery voltage by 0.4
+ * 				giving a voltage of 3.36 volts for a fully charged 8.4 volt battery.
+ * 				Dividing by 1/3 (pre-scalar) should yield 1120 millivolts for a fully
+ * 				charged battery which is about 93% of the 1.2 volt band gap reference.
+ * 				100% charged (8.4v) should result in 238 returned from ADC.
+ */
+#define ADC_RESULT_IN_MILLI_VOLTS(ADC_VALUE)\
+        (((((((uint32_t)(ADC_VALUE)) * ADC_REF_VOLTAGE_IN_MILLIVOLTS) / 255u) * ADC_PRE_SCALING_COMPENSATION) * 5u) / 2u)
+
 /* Battery status indicators, uses 2 GPIO pins combined to get status.
  *
  * 10k pull-up resistor is on these pins so: 1 == "OFF",  0 == "ON"

@@ -18,8 +18,6 @@
 #include "app_scheduler.h"
 #include "debug.h"
 
-#define ADC_REF_VOLTAGE_IN_MILLIVOLTS        1200                           /**< Reference voltage (in milli volts) used by ADC while doing conversion. */
-#define ADC_PRE_SCALING_COMPENSATION         3                              /**< The ADC is configured to use VDD with 1/3 prescaling as input. And hence the result of conversion is to be multiplied by 3 to get the actual value of the battery voltage.*/
 #define AIN_BATT_VOLT						 ADC_CONFIG_PSEL_AnalogInput3
 #define DIODE_FWD_VOLT_DROP_MILLIVOLTS       270                            /**< Typical forward voltage drop of the diode (Part no: SD103ATW-7-F) that is connected in series with the voltage supply. This is the voltage drop when the forward current is 1mA. Source: Data sheet of 'SURFACE MOUNT SCHOTTKY BARRIER DIODE ARRAY' available at www.diodes.com. */
 
@@ -30,21 +28,6 @@
 #else
 #define BY_LOG(...)
 #endif // ENABLE_DEBUG_LOG
-
-
-/**@brief Macro to convert the result of ADC conversion in millivolts.
- *
- * @param[in]	ADC_VALUE   ADC result.
- * @retval     	Result converted to millivolts.
- * @notes		The current resistor values will multiply the battery voltage by 0.4
- * 				giving a voltage of 3.36 volts for a fully charged 8.4 volt battery.
- * 				Dividing by 1/3 (pre-scalar) should yield 1120 millivolts for a fully
- * 				charged battery which is about 93% of the 1.2 volt band gap reference.
- * 				100% charged (8.4v) should result in 238 returned from ADC.
- */
-#define ADC_RESULT_IN_MILLI_VOLTS(ADC_VALUE)\
-        (((((ADC_VALUE) * ADC_REF_VOLTAGE_IN_MILLIVOLTS) / 255) * \
-        		ADC_PRE_SCALING_COMPENSATION) / 0.4)
 
 static on_battery_result_t m_on_battery_result;		// Callback to invoke after reading voltage.
 static uint8_t m_pin_battery_read;					// Separate pin used for enabling voltage read on Analog Input 2.
