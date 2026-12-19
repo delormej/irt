@@ -7,6 +7,7 @@ where byte 0 is the data page number (without ANT_DLL's leading channel byte).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -24,6 +25,7 @@ PAGE_BASIC_RESISTANCE = 0x30
 PAGE_TARGET_POWER = 0x31
 PAGE_WIND_RESISTANCE = 0x32
 PAGE_TRACK_RESISTANCE = 0x33
+PAGE_FE_CAPABILITIES = 0x36
 PAGE_REQUEST_DATA = 0x46
 PAGE_COMMAND_STATUS = 0x47
 PAGE_MANUFACTURER_INFO = 0x50
@@ -36,6 +38,7 @@ PAGE_IRT_EXTRA_INFO = 0xF1
 PAGE_IRT_SETTINGS = 0xF2
 PAGE_IRT_SETTINGS_POWER_ADJUST = 0xF3
 PAGE_IRT_DIAGNOSTICS = 0xF4
+PAGE_IRT_MAG_CAL = 0xF5
 
 IRT_CMD_SET_SERVO = 0x61
 IRT_CMD_SET_DFU = 0x64
@@ -43,6 +46,8 @@ IRT_CMD_TOGGLE_BG_SCAN = 0x65
 IRT_CMD_BLINK_LED = 0x66
 IRT_CMD_SET_PARAMETER = 0x67
 
+IRT_SUBPAGE_CHARGER = 21
+IRT_SUBPAGE_SLEEP = 27
 IRT_SUBPAGE_GAP_OFFSET = 32
 
 COMMAND_STATUS_NAMES = {
@@ -86,6 +91,34 @@ class SpecificTrainerData:
 
 
 @dataclass(frozen=True)
+class WindResistance:
+    """Decoded page 0x32 (FE-C Wind Resistance)."""
+
+    wind_coeff_kg_per_m: float | None
+    wind_speed_kmh: int | None
+    drafting_factor: float | None
+
+
+@dataclass(frozen=True)
+class TrackResistance:
+    """Decoded page 0x33 (FE-C Track Resistance)."""
+
+    grade_pct: float | None
+    crr: float | None
+
+
+@dataclass(frozen=True)
+class FeCapabilities:
+    """Decoded page 0x36 (FE-C Capabilities)."""
+
+    max_resistance_n: int | None
+    basic_resistance_supported: bool
+    target_power_supported: bool
+    simulation_supported: bool
+    raw_capabilities: int
+
+
+@dataclass(frozen=True)
 class CommandStatus:
     """Decoded page 0x47 (Command Status)."""
 
@@ -108,12 +141,33 @@ class IrtSettings:
     settings_flags: int
 
 
+@dataclass(frozen=True)
+class IrtMagCal:
+    """Decoded page 0xF5 (IRT Magnet Calibration)."""
+
+    gap_offset: int
+    k_gap: float
+    uninitialized: bool
+    version: int | None
+    v_pk0_mps: float | None
+    drum_delta_t_c: float | None
+
+
 def _require_payload(data: Sequence[int], expected_page: int | None = None) -> Sequence[int]:
     if len(data) < 8:
         raise ValueError(f"ANT+ payload must be at least 8 bytes, got {len(data)}")
     if expected_page is not None and data[0] != expected_page:
         raise ValueError(f"Expected page 0x{expected_page:02X}, got 0x{data[0]:02X}")
     return data
+
+
+def _require_finite_range(value: object, name: str, lo: float, hi: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number in {lo}..{hi}, got {value!r}")
+    fval = float(value)
+    if not (lo <= fval <= hi):
+        raise ValueError(f"{name} must be in {lo}..{hi}, got {value!r}")
+    return fval
 
 
 def decode_irt_extra_info(data: Sequence[int]) -> IrtExtraInfo:
@@ -156,6 +210,50 @@ def decode_specific_trainer_data(data: Sequence[int]) -> SpecificTrainerData:
     )
 
 
+def decode_wind_resistance(data: Sequence[int]) -> WindResistance:
+    """Decode page 0x32 (FE-C Wind Resistance)."""
+    _require_payload(data, PAGE_WIND_RESISTANCE)
+    coeff_raw = data[5]
+    speed_raw = data[6]
+    draft_raw = data[7]
+    return WindResistance(
+        wind_coeff_kg_per_m=None if coeff_raw > 186 else round(coeff_raw * 0.01, 2),
+        wind_speed_kmh=None if speed_raw == 0xFF else speed_raw - 127,
+        drafting_factor=None if draft_raw > 100 else round(draft_raw * 0.01, 2),
+    )
+
+
+def decode_track_resistance(data: Sequence[int]) -> TrackResistance:
+    """Decode page 0x33 (FE-C Track Resistance)."""
+    _require_payload(data, PAGE_TRACK_RESISTANCE)
+    grade_raw = data[5] | (data[6] << 8)
+    crr_raw = data[7]
+    return TrackResistance(
+        grade_pct=None
+        if (grade_raw == 0xFFFF or grade_raw > 40000)
+        else round(grade_raw * 0.01 - 200.0, 2),
+        crr=None if crr_raw == 0xFF else round(crr_raw * 0.00005, 5),
+    )
+
+
+def decode_fe_capabilities(data: Sequence[int]) -> FeCapabilities:
+    """Decode page 0x36 (FE-C Capabilities).
+
+    Reserved bytes 1..4 are ignored so firmware <= v2.1.4 (0x00) and >= v2.1.5
+    (0xFF) decode identically.
+    """
+    _require_payload(data, PAGE_FE_CAPABILITIES)
+    max_res_raw = data[5] | (data[6] << 8)
+    cap_bits = data[7]
+    return FeCapabilities(
+        max_resistance_n=None if max_res_raw == 0xFFFF else max_res_raw,
+        basic_resistance_supported=bool(cap_bits & 0x01),
+        target_power_supported=bool(cap_bits & 0x02),
+        simulation_supported=bool(cap_bits & 0x04),
+        raw_capabilities=cap_bits,
+    )
+
+
 def decode_command_status(data: Sequence[int]) -> CommandStatus:
     """Decode page 0x47 (Command Status)."""
     _require_payload(data, PAGE_COMMAND_STATUS)
@@ -169,11 +267,39 @@ def decode_command_status(data: Sequence[int]) -> CommandStatus:
 def decode_irt_settings(data: Sequence[int]) -> IrtSettings:
     """Decode page 0xF2 (IRT manufacturer-specific settings)."""
     _require_payload(data, PAGE_IRT_SETTINGS)
+    raw_offset = (data[5] | (data[6] << 8)) & 0x7FFF
+    servo_offset = raw_offset - 0x8000 if (raw_offset & 0x4000) else raw_offset
     return IrtSettings(
         drag=(data[1] | (data[2] << 8)) / 1_000_000.0,
         rr=(data[3] | (data[4] << 8)) / 1_000.0,
-        servo_offset=data[5] | (data[6] << 8),
+        servo_offset=servo_offset,
         settings_flags=data[7],
+    )
+
+
+def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
+    """Decode page 0xF5 (IRT manufacturer-specific magnet calibration)."""
+    _require_payload(data, PAGE_IRT_MAG_CAL)
+    raw_gap = data[1] | (data[2] << 8)
+    gap_offset = raw_gap - 0x10000 if raw_gap >= 0x8000 else raw_gap
+    uninitialized = gap_offset == -1
+    if gap_offset in (0, -1):
+        k_gap = 1.0
+    else:
+        k_gap = max(0.25, min(2.50, 1.0 + gap_offset / 1000.0))
+
+    version = None if data[3] == 0xFF else data[3]
+    raw_v_pk0 = data[4] | (data[5] << 8)
+    v_pk0_mps = None if raw_v_pk0 == 0xFFFF else raw_v_pk0 / 1000.0
+    drum_delta_t_c = None if data[6] == 0xFF else data[6] * 0.5
+
+    return IrtMagCal(
+        gap_offset=gap_offset,
+        k_gap=k_gap,
+        uninitialized=uninitialized,
+        version=version,
+        v_pk0_mps=v_pk0_mps,
+        drum_delta_t_c=drum_delta_t_c,
     )
 
 
@@ -208,6 +334,48 @@ def encode_blink_led() -> list[int]:
     return encode_irt_specific_command(IRT_CMD_BLINK_LED, None)
 
 
+def encode_device_sleep() -> list[int]:
+    """Encode IRT device sleep command (page 0xF0, cmd 0x67, subpage 27 / 0x1B)."""
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_SLEEP,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
+def encode_toggle_charger() -> list[int]:
+    """Encode IRT battery charger toggle command (page 0xF0, cmd 0x67, subpage 21 / 0x15)."""
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_CHARGER,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
+def encode_toggle_bg_scan() -> list[int]:
+    """Encode IRT PM background scan toggle command (page 0xF0, cmd 0x65)."""
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_TOGGLE_BG_SCAN,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
 def encode_set_gap_offset(gap_offset: int) -> list[int]:
     """Encode FE-C Magnet Gap Offset write (page 0xF0, cmd 0x67, subpage 32).
 
@@ -216,6 +384,8 @@ def encode_set_gap_offset(gap_offset: int) -> list[int]:
     """
     if not isinstance(gap_offset, int) or isinstance(gap_offset, bool) or not (-750 <= gap_offset <= 1500):
         raise ValueError(f"gap_offset must be an int in -750..1500, got {gap_offset!r}")
+    if gap_offset == -1:
+        raise ValueError("gap_offset -1 is reserved (uninitialized flash sentinel)")
     raw = gap_offset & 0xFFFF
     return [
         PAGE_IRT_SPECIFIC,
@@ -251,6 +421,70 @@ def encode_target_power(watts: float) -> list[int]:
         0xFF,
         raw & 0xFF,
         (raw >> 8) & 0xFF,
+    ]
+
+
+def encode_wind_resistance(
+    wind_coeff_kg_per_m: float | None = None,
+    wind_speed_kmh: float | None = None,
+    drafting_factor: float | None = None,
+) -> list[int]:
+    """Encode FE-C Wind Resistance command (page 0x32, ANT+ offset-127 wind speed)."""
+    if wind_coeff_kg_per_m is None:
+        coeff_raw = 0xFF
+    else:
+        coeff_raw = round(_require_finite_range(wind_coeff_kg_per_m, "wind_coeff_kg_per_m", 0.0, 1.86) * 100)
+
+    if wind_speed_kmh is None:
+        speed_raw = 0xFF
+    else:
+        speed_raw = round(_require_finite_range(wind_speed_kmh, "wind_speed_kmh", -127.0, 127.0)) + 127
+
+    if drafting_factor is None:
+        draft_raw = 0xFF
+    else:
+        draft_raw = round(_require_finite_range(drafting_factor, "drafting_factor", 0.0, 1.0) * 100)
+
+    return [
+        PAGE_WIND_RESISTANCE,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        coeff_raw,
+        speed_raw,
+        draft_raw,
+    ]
+
+
+def encode_track_resistance(
+    grade_pct: float | None = None,
+    crr: float | None = 0.004,
+) -> list[int]:
+    """Encode FE-C Track Resistance command (page 0x33)."""
+    if grade_pct is None:
+        grade_lsb, grade_msb = 0xFF, 0xFF
+    else:
+        grade_val = _require_finite_range(grade_pct, "grade_pct", -200.0, 200.0)
+        grade_raw = round((grade_val + 200.0) / 0.01)
+        grade_lsb = grade_raw & 0xFF
+        grade_msb = (grade_raw >> 8) & 0xFF
+
+    if crr is None:
+        crr_raw = 0xFF
+    else:
+        crr_val = _require_finite_range(crr, "crr", 0.0, 0.0127)
+        crr_raw = round(crr_val / 0.00005)
+
+    return [
+        PAGE_TRACK_RESISTANCE,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        grade_lsb,
+        grade_msb,
+        crr_raw,
     ]
 
 

@@ -12,25 +12,41 @@ import {
   DeviceType,
   IrtCommand,
   IrtSetParameterSubpage,
+  MIN_NEG_SERVO_OFFSET_FW,
+  MIN_WIND_SPEC_FW,
+  RESISTANCE_MODE_LABELS,
+  SERVO_LIMITS,
   accumulateRollover8,
   decodeBatteryStatus,
   decodeBootDiagnostics,
   decodeBootResetReasons,
+  decodeCommandStatus,
+  decodeFeCapabilities,
   decodeFecIrtSettings,
+  decodeFecMagCal,
   decodeFecUserConfig,
   decodeIrtExtraInfo,
   decodeProductInfo,
+  decodeTrackResistance,
   decodeTrainerTelemetry,
+  decodeWindResistance,
   detectMidSessionReboot,
   encodeBasicResistance,
   encodeBlinkLed,
+  encodeDeviceSleep,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteUserConfig,
   encodeSetServoPosition,
   encodeTargetPower,
+  encodeToggleBgScan,
+  encodeToggleCharger,
   encodeTrackResistance,
+  encodeWindResistance,
+  isFirmwareAtLeast,
   resistanceModeToTrainerMode,
+  supportsNegativeServoOffset,
+  supportsStandardWindSpeed,
 } from './irtProtocol';
 
 describe('ANT serial framer', () => {
@@ -78,7 +94,8 @@ describe('IRT FE-C protocol decoders', () => {
     expect(resistanceModeToTrainerMode(0)).toBe('resistance');
     expect(resistanceModeToTrainerMode(1)).toBe('standard');
     expect(resistanceModeToTrainerMode(2)).toBe('erg');
-    expect(resistanceModeToTrainerMode(3)).toBe('grade');
+    expect(resistanceModeToTrainerMode(3)).toBe('simulation');
+    expect(RESISTANCE_MODE_LABELS[3]).toBe('Simulation');
     expect(resistanceModeToTrainerMode(undefined)).toBeNull();
     expect(resistanceModeToTrainerMode(4)).toBeNull();
   });
@@ -141,6 +158,7 @@ describe('IRT protocol encoders', () => {
     expect(Array.from(encodeFecWriteGapOffset(-50))).toEqual([
       0xf0, 0x67, 0x20, 0xce, 0xff, 0xff, 0xff, 0xff,
     ]);
+    expect(() => encodeFecWriteGapOffset(-1)).toThrow(RangeError);
     expect(() => encodeFecWriteGapOffset(12.5)).toThrow();
     expect(() => encodeFecWriteGapOffset(-751)).toThrow();
     expect(() => encodeFecWriteGapOffset(1501)).toThrow();
@@ -213,6 +231,74 @@ describe('Settings JSON backup & restore', () => {
     expect(summary).toContain('Servo Offset=141');
     expect(summary).toContain('Wheel=2096 mm');
     expect(summary).toContain('PM=Auto (0)');
+    expect(summary).not.toContain('Mag Cal (0xF5)');
+  });
+
+  it('round-trips FE-C settings backup with fecMagCal (calibrated, uninitialized, and magCal-only)', () => {
+    const calibrated = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.1.4', serialNumber: 12345 },
+      manufacturerInfo: null,
+      fecSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x00 },
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+      fecMagCal: {
+        gapOffset: 120,
+        kGap: 1.12,
+        uninitialized: false,
+        version: 2,
+        vPk0Mps: 7.195,
+        drumDeltaTC: 15.0,
+      },
+    });
+    const parsedCal = parseSettingsBackup(JSON.stringify(calibrated));
+    expect(parsedCal.schemaVersion).toBe(1);
+    expect(parsedCal.fec.magCal).toEqual({
+      gapOffset: 120,
+      kGap: 1.12,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 15.0,
+    });
+    expect(formatBackupSummary(parsedCal)).toContain('Mag Cal (0xF5): gap_offset=+120 (k_gap=1.120)');
+
+    const negative = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: null,
+      manufacturerInfo: null,
+      fecSettings: null,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+      fecMagCal: {
+        gapOffset: -50,
+        kGap: 0.95,
+        uninitialized: false,
+        version: 2,
+        vPk0Mps: 7.195,
+        drumDeltaTC: 0.0,
+      },
+    });
+    const parsedMagOnly = parseSettingsBackup(JSON.stringify(negative));
+    expect(parsedMagOnly.fec.magCal?.gapOffset).toBe(-50);
+    expect(formatBackupSummary(parsedMagOnly)).toContain('Mag Cal (0xF5): gap_offset=-50 (k_gap=0.950)');
+
+    const uninit = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: null,
+      manufacturerInfo: null,
+      fecSettings: null,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+      fecMagCal: {
+        gapOffset: -1,
+        kGap: 1.0,
+        uninitialized: true,
+      },
+    });
+    const parsedUninit = parseSettingsBackup(JSON.stringify(uninit));
+    expect(parsedUninit.fec.magCal?.uninitialized).toBe(true);
+    expect(formatBackupSummary(parsedUninit)).toContain('Mag Cal (0xF5): Uncalibrated (k_gap=1.000)');
   });
 
   it('rejects invalid, legacy BP, or empty backup files', () => {
@@ -387,5 +473,324 @@ describe('Page 0xF4 Boot Diagnostics decoder & reboot detector', () => {
     });
     // Small 1s jitter should not trigger a false reboot
     expect(detectMidSessionReboot(mk(1, 10), mk(1, 9))).toEqual({ rebooted: false });
+  });
+});
+
+describe('Page 0xF5 Magnet Calibration decoder', () => {
+  it('decodes Shared Golden Vector GV-1 (default nominal)', () => {
+    expect(AntPage.IRT_MAG_CAL).toBe(0xf5);
+    const cal = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
+    expect(cal).toEqual({
+      gapOffset: 0,
+      kGap: 1.0,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 0.0,
+    });
+  });
+
+  it('decodes Shared Golden Vector GV-2 (positive + warm drum)', () => {
+    const cal = decodeFecMagCal([0xf5, 0x78, 0x00, 0x02, 0x1b, 0x1c, 0x1e, 0xff]);
+    expect(cal).toEqual({
+      gapOffset: 120,
+      kGap: 1.12,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 15.0,
+    });
+  });
+
+  it('decodes Shared Golden Vector GV-3 (negative calibrated)', () => {
+    const cal = decodeFecMagCal([0xf5, 0xce, 0xff, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
+    expect(cal).toEqual({
+      gapOffset: -50,
+      kGap: 0.95,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 0.0,
+    });
+  });
+
+  it('decodes Shared Golden Vector GV-4 (uninitialized / erased flash)', () => {
+    const cal = decodeFecMagCal([0xf5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    expect(cal).toEqual({
+      gapOffset: -1,
+      kGap: 1.0,
+      uninitialized: true,
+      version: undefined,
+      vPk0Mps: undefined,
+      drumDeltaTC: undefined,
+    });
+  });
+
+  it('clamps extreme gapOffset kGap values to [0.25, 2.50] and throws on invalid payloads', () => {
+    // -900 => 0xFC7C => LE [0x7C, 0xFC] => 1.0 - 0.9 = 0.1 -> clamped to 0.25
+    const low = decodeFecMagCal([0xf5, 0x7c, 0xfc, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
+    expect(low.gapOffset).toBe(-900);
+    expect(low.kGap).toBe(0.25);
+
+    // +2000 => 0x07D0 => LE [0xD0, 0x07] => 1.0 + 2.0 = 3.0 -> clamped to 2.50
+    const high = decodeFecMagCal([0xf5, 0xd0, 0x07, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
+    expect(high.gapOffset).toBe(2000);
+    expect(high.kGap).toBe(2.5);
+
+    // Short payload and wrong page throw
+    expect(() => decodeFecMagCal([0xf5, 0x00, 0x00, 0x02])).toThrow();
+    expect(() => decodeFecMagCal([0xf4, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff])).toThrow();
+  });
+});
+
+describe('Phase 9 / v2.1.5 firmware version gates & constants', () => {
+  it('exposes Phase 9 page numbers, PWM limits, and minimum firmware constants', () => {
+    expect(AntPage.WIND_RESISTANCE).toBe(0x32);
+    expect(AntPage.FE_CAPABILITIES).toBe(0x36);
+    expect(SERVO_LIMITS.PWM_PULSE_MIN).toBe(699);
+    expect(SERVO_LIMITS.PWM_PULSE_MAX).toBe(2107);
+    expect(MIN_WIND_SPEC_FW).toBe('2.1.5');
+    expect(MIN_NEG_SERVO_OFFSET_FW).toBe('2.1.5');
+  });
+
+  it('compares firmware revisions strictly and fails closed on missing or malformed strings', () => {
+    expect(isFirmwareAtLeast(undefined, '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('invalid', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('2.1.5-beta', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('1.15.7', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('2.0', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('2.1.4', '2.1.5')).toBe(false);
+    expect(isFirmwareAtLeast('2.1.5', '2.1.5')).toBe(true);
+    expect(isFirmwareAtLeast('2.1.10', '2.1.5')).toBe(true);
+    expect(isFirmwareAtLeast('2.2', '2.1.5')).toBe(true);
+    expect(isFirmwareAtLeast('3.0.0', '2.1.5')).toBe(true);
+
+    expect(supportsStandardWindSpeed(undefined)).toBe(false);
+    expect(supportsStandardWindSpeed('2.1.4')).toBe(false);
+    expect(supportsStandardWindSpeed('2.1.5')).toBe(true);
+    expect(supportsStandardWindSpeed('2.2')).toBe(true);
+
+    expect(supportsNegativeServoOffset(undefined)).toBe(false);
+    expect(supportsNegativeServoOffset('2.1.4')).toBe(false);
+    expect(supportsNegativeServoOffset('2.1.5')).toBe(true);
+    expect(supportsNegativeServoOffset('2.2')).toBe(true);
+  });
+});
+
+describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
+  it('GV-1..GV-4: encodes and decodes Page 0x32 Wind Resistance (offset-127)', () => {
+    // GV-1: Nominal solo (0.51 kg/m, 0 km/h, 1.00)
+    const gv1 = encodeWindResistance({
+      windCoeffKgPerM: 0.51,
+      windSpeedKmh: 0,
+      draftingFactor: 1.0,
+    });
+    expect(Array.from(gv1)).toEqual([0x32, 0xff, 0xff, 0xff, 0xff, 0x33, 0x7f, 0x64]);
+    expect(decodeWindResistance(gv1)).toEqual({
+      windCoeffKgPerM: 0.51,
+      windSpeedKmh: 0,
+      draftingFactor: 1.0,
+    });
+
+    // GV-2: Zero coeff + headwind +20 km/h + pack 0.65
+    const gv2 = encodeWindResistance({
+      windCoeffKgPerM: 0.0,
+      windSpeedKmh: 20,
+      draftingFactor: 0.65,
+    });
+    expect(Array.from(gv2)).toEqual([0x32, 0xff, 0xff, 0xff, 0xff, 0x00, 0x93, 0x41]);
+    expect(decodeWindResistance(gv2)).toEqual({
+      windCoeffKgPerM: 0.0,
+      windSpeedKmh: 20,
+      draftingFactor: 0.65,
+    });
+
+    // GV-3: Max coeff 1.86 + tailwind -20 km/h + zero draft 0.00
+    const gv3 = encodeWindResistance({
+      windCoeffKgPerM: 1.86,
+      windSpeedKmh: -20,
+      draftingFactor: 0.0,
+    });
+    expect(Array.from(gv3)).toEqual([0x32, 0xff, 0xff, 0xff, 0xff, 0xba, 0x6b, 0x00]);
+    expect(decodeWindResistance(gv3)).toEqual({
+      windCoeffKgPerM: 1.86,
+      windSpeedKmh: -20,
+      draftingFactor: 0.0,
+    });
+
+    // GV-4: Extremes & Boot Default
+    const minSpeed = decodeWindResistance([0x32, 0xff, 0xff, 0xff, 0xff, 0xbb, 0x00, 0x65]);
+    expect(minSpeed).toEqual({
+      windCoeffKgPerM: undefined,
+      windSpeedKmh: -127,
+      draftingFactor: undefined,
+    });
+    const maxSpeed = decodeWindResistance([0x32, 0xff, 0xff, 0xff, 0xff, 0x33, 0xfe, 0x64]);
+    expect(maxSpeed.windSpeedKmh).toBe(127);
+
+    const bootDefault = encodeWindResistance({});
+    expect(Array.from(bootDefault)).toEqual([0x32, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    expect(decodeWindResistance(bootDefault)).toEqual({
+      windCoeffKgPerM: undefined,
+      windSpeedKmh: undefined,
+      draftingFactor: undefined,
+    });
+
+    // Bounds validation
+    expect(() => encodeWindResistance({ windCoeffKgPerM: -0.01 })).toThrow(RangeError);
+    expect(() => encodeWindResistance({ windCoeffKgPerM: 1.87 })).toThrow(RangeError);
+    expect(() => encodeWindResistance({ windSpeedKmh: -128 })).toThrow(RangeError);
+    expect(() => encodeWindResistance({ windSpeedKmh: 128 })).toThrow(RangeError);
+    expect(() => encodeWindResistance({ draftingFactor: -0.01 })).toThrow(RangeError);
+    expect(() => encodeWindResistance({ draftingFactor: 1.01 })).toThrow(RangeError);
+    expect(() => decodeWindResistance([0x33, 0xff, 0xff, 0xff, 0xff, 0x33, 0x7f, 0x64])).toThrow();
+  });
+
+  it('GV-5..GV-7: encodes and decodes Page 0x33 Track Resistance with hardened Crr checks', () => {
+    // GV-5: +3.00%, 0.00400
+    const gv5 = encodeTrackResistance(3.0, 0.004);
+    expect(Array.from(gv5)).toEqual([0x33, 0xff, 0xff, 0xff, 0xff, 0x4c, 0x4f, 0x50]);
+    const dec5 = decodeTrackResistance(gv5);
+    expect(dec5.gradePct).toBeCloseTo(3.0, 2);
+    expect(dec5.crr).toBeCloseTo(0.004, 5);
+
+    // GV-6: -5.50%, 0.00700
+    const gv6 = encodeTrackResistance(-5.5, 0.007);
+    expect(Array.from(gv6)).toEqual([0x33, 0xff, 0xff, 0xff, 0xff, 0xfa, 0x4b, 0x8c]);
+    const dec6 = decodeTrackResistance(gv6);
+    expect(dec6.gradePct).toBeCloseTo(-5.5, 2);
+    expect(dec6.crr).toBeCloseTo(0.007, 5);
+
+    // GV-7: Boot Default / Invalid
+    expect(decodeTrackResistance([0x33, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])).toEqual({
+      gradePct: undefined,
+      crr: undefined,
+    });
+    // Grade > 40000 (40001 = 0x9C41) -> undefined
+    expect(decodeTrackResistance([0x33, 0xff, 0xff, 0xff, 0xff, 0x41, 0x9c, 0x50]).gradePct).toBeUndefined();
+
+    // Crr bounds validation
+    expect(() => encodeTrackResistance(0, -0.0001)).toThrow(RangeError);
+    expect(() => encodeTrackResistance(0, 0.0128)).toThrow(RangeError);
+    expect(() => encodeTrackResistance(0, Number.NaN)).toThrow(RangeError);
+    expect(() => decodeTrackResistance([0x32, 0xff, 0xff, 0xff, 0xff, 0x4c, 0x4f, 0x50])).toThrow();
+  });
+
+  it('GV-8: decodes Page 0x36 FE Capabilities for both v2.1.5 (0xFF reserved) and <=2.1.4 (0x00 reserved)', () => {
+    const expected = {
+      maxResistanceN: undefined,
+      basicResistanceSupported: true,
+      targetPowerSupported: true,
+      simulationSupported: true,
+      rawCapabilities: 0x07,
+    };
+    expect(decodeFeCapabilities([0x36, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07])).toEqual(expected);
+    expect(decodeFeCapabilities([0x36, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x07])).toEqual(expected);
+
+    const withMax = decodeFeCapabilities([0x36, 0xff, 0xff, 0xff, 0xff, 0xe8, 0x03, 0x05]);
+    expect(withMax).toEqual({
+      maxResistanceN: 1000,
+      basicResistanceSupported: true,
+      targetPowerSupported: false,
+      simulationSupported: true,
+      rawCapabilities: 0x05,
+    });
+    expect(() => decodeFeCapabilities([0x35, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07])).toThrow();
+  });
+
+  it('GV-9: decodes Page 0x47 Command Status (Init, Pass, and all status codes)', () => {
+    const init = decodeCommandStatus([0x47, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    expect(init).toEqual({
+      lastCommandId: 0xff,
+      sequence: 0xff,
+      status: 0xff,
+      statusLabel: 'Uninitialized',
+      data: [0xff, 0xff, 0xff, 0xff],
+    });
+
+    const pass = decodeCommandStatus([0x47, 0x33, 0x00, 0x00, 0xff, 0x4c, 0x4f, 0x50]);
+    expect(pass).toEqual({
+      lastCommandId: 0x33,
+      sequence: 0,
+      status: 0,
+      statusLabel: 'Pass',
+      data: [0xff, 0x4c, 0x4f, 0x50],
+    });
+
+    expect(decodeCommandStatus([0x47, 0x32, 0x01, 0x01, 0, 0, 0, 0]).statusLabel).toBe('Fail');
+    expect(decodeCommandStatus([0x47, 0x32, 0x02, 0x02, 0, 0, 0, 0]).statusLabel).toBe('Not Supported');
+    expect(decodeCommandStatus([0x47, 0x32, 0x03, 0x03, 0, 0, 0, 0]).statusLabel).toBe('Rejected');
+    expect(decodeCommandStatus([0x47, 0x32, 0x04, 0x04, 0, 0, 0, 0]).statusLabel).toBe('Pending');
+    expect(() => decodeCommandStatus([0x46, 0, 0, 0, 0, 0, 0, 0])).toThrow();
+  });
+
+  it('GV-10: encodes Page 0xF0 vendor commands (Sleep, Charger, BG Scan)', () => {
+    expect(Array.from(encodeDeviceSleep())).toEqual([0xf0, 0x67, 0x1b, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    expect(Array.from(encodeToggleCharger())).toEqual([0xf0, 0x67, 0x15, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    expect(Array.from(encodeToggleBgScan())).toEqual([0xf0, 0x65, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+  });
+
+  it('GV-11..GV-13: encodes & decodes signed 15-bit Page 0xF2 servo_offset and rejects reserved -1', () => {
+    // GV-11: -150 RAM RX, Flash RX, and Device TX
+    const ramRx = encodeFecWriteIrtSettings({ servoOffset: -150, persist: false });
+    expect(Array.from(ramRx)).toEqual([0xf2, 0xff, 0xff, 0xff, 0xff, 0x6a, 0x7f, 0x00]);
+    expect(decodeFecIrtSettings(ramRx).servoOffset).toBe(-150);
+
+    const flashRx = encodeFecWriteIrtSettings({ servoOffset: -150, persist: true });
+    expect(Array.from(flashRx)).toEqual([0xf2, 0xff, 0xff, 0xff, 0xff, 0x6a, 0xff, 0x00]);
+    expect(decodeFecIrtSettings(flashRx).servoOffset).toBe(-150);
+
+    // Device TX with drag=0.015728, rr=15.018, servo_offset=-150 (NOT +32618!)
+    const devTx = decodeFecIrtSettings([0xf2, 0x70, 0x3d, 0xaa, 0x3a, 0x6a, 0xff, 0x00]);
+    expect(devTx.drag).toBeCloseTo(0.015728, 6);
+    expect(devTx.rr).toBeCloseTo(15.018, 3);
+    expect(devTx.servoOffset).toBe(-150);
+
+    // GV-12: Signed 15-bit boundaries (persist=true)
+    const boundaries: Array<[number, number, number]> = [
+      [-2, 0xfe, 0xff],
+      [-101, 0x9b, 0xff],
+      [-200, 0x38, 0xff],
+      [-500, 0x0c, 0xfe],
+      [500, 0xf4, 0x81],
+      [0, 0x00, 0x80],
+    ];
+    for (const [offset, lsb, msb] of boundaries) {
+      const encoded = encodeFecWriteIrtSettings({ servoOffset: offset, persist: true });
+      expect([encoded[5], encoded[6], encoded[7]]).toEqual([lsb, msb, 0x00]);
+      expect(decodeFecIrtSettings(encoded).servoOffset).toBe(offset);
+    }
+
+    // GV-13: Reserved omit sentinel (-1)
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: -1, persist: true })).toThrow(RangeError);
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: -1, persist: false })).toThrow(RangeError);
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: -501, persist: true })).toThrow(RangeError);
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: 501, persist: true })).toThrow(RangeError);
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: 12.5, persist: true })).toThrow(RangeError);
+    expect(() => encodeFecWriteIrtSettings({ servoOffset: Number.NaN, persist: true })).toThrow(RangeError);
+
+    expect(decodeFecIrtSettings([0xf2, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x00]).servoOffset).toBe(-1);
+    expect(decodeFecIrtSettings([0xf2, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]).servoOffset).toBe(-1);
+
+    // Omitted servoOffset preserves sentinel bytes while setting persist bit
+    const omitRam = encodeFecWriteIrtSettings({ drag: 0.015728, persist: false });
+    expect([omitRam[5], omitRam[6]]).toEqual([0xff, 0x7f]);
+    const omitFlash = encodeFecWriteIrtSettings({ drag: 0.015728, persist: true });
+    expect([omitFlash[5], omitFlash[6]]).toEqual([0xff, 0xff]);
+  });
+
+  it('round-trips settings backup containing a negative servoOffset', () => {
+    const backup = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.1.5', serialNumber: 12345 },
+      manufacturerInfo: null,
+      fecSettings: { drag: 0.015728, rr: 15.018, servoOffset: -150, settingsFlags: 0x00 },
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    const parsed = parseSettingsBackup(JSON.stringify(backup));
+    expect(parsed.fec.irtSettings?.servoOffset).toBe(-150);
+    expect(formatBackupSummary(parsed)).toContain('Servo Offset=-150');
   });
 });

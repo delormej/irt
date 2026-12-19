@@ -39,12 +39,15 @@ uv run irt servo 1200 --device-id 12345
 # Blink the device LED (quick connectivity test)
 uv run irt blink
 
-# Standard FE-C commands
+# Standard FE-C & IRT commands
 uv run irt resistance 25
 uv run irt power 200
+uv run irt sim --grade 3.0 --crr 0.004 --wind-speed 15 --drafting 0.65
+uv run irt mag-cal
+uv run irt sleep
 
 # Flash firmware over BLE DFU (optionally rebooting into DFU over ANT+ first)
-uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_3.zip
+uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_5.zip
 ```
 
 ## 3. Offline Physics Model & Calibration Analysis (Optional Extras)

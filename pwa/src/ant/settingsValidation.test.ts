@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SERVO_OFFSET_MAX,
+  SERVO_OFFSET_MIN_FEC,
   validateAdjustSeconds,
   validateAverageSeconds,
   validateBasicPercent,
   validateBikeWeight,
+  validateCrr,
   validateDrag,
+  validateDraftingFactor,
   validateErgWatts,
   validateGapOffset,
   validateGradePercent,
@@ -17,6 +21,9 @@ import {
   validateSmoothingSteps,
   validateTotalWeight,
   validateWheelSizeMm,
+  validateWindCoeff,
+  validateWindSpeed,
+  validateWindSpeedKmh,
 } from './settingsValidation';
 
 describe('settingsValidation', () => {
@@ -31,18 +38,36 @@ describe('settingsValidation', () => {
     expect(validateRr('65.535')).not.toBeNull();
   });
 
-  it('validates servo offset, gap offset, and wheel size', () => {
+  it('validates servo offset (signed -200..500, -1 reserved), gap offset, and wheel size', () => {
+    expect(SERVO_OFFSET_MIN_FEC).toBe(-200);
+    expect(SERVO_OFFSET_MAX).toBe(500);
+    expect(validateServoOffset('-200')).toBeNull();
+    expect(validateServoOffset('-150')).toBeNull();
+    expect(validateServoOffset('-101')).toBeNull();
+    expect(validateServoOffset('-2')).toBeNull();
     expect(validateServoOffset('0')).toBeNull();
     expect(validateServoOffset('40')).toBeNull();
     expect(validateServoOffset('500')).toBeNull();
-    expect(validateServoOffset('-1')).not.toBeNull();
+    expect(validateServoOffset('', true)).toBeNull();
+    expect(validateServoOffset('-1')).toBe('-1 is reserved; use -2 or 0');
+    expect(validateServoOffset('-201')).not.toBeNull();
     expect(validateServoOffset('501')).not.toBeNull();
+    expect(validateServoOffset('-')).not.toBeNull();
+    expect(validateServoOffset('-12.5')).not.toBeNull();
     expect(validateServoOffset('12.5')).not.toBeNull();
+    expect(validateServoOffset('32618')).not.toBeNull();
 
-    expect(validateGapOffset('0')).toBeNull();
+    expect(validateGapOffset('-500')).toBeNull();
+    expect(validateGapOffset('-250')).toBeNull();
     expect(validateGapOffset('-50')).toBeNull();
+    expect(validateGapOffset('-2')).toBeNull();
+    expect(validateGapOffset('0')).toBeNull();
+    expect(validateGapOffset('120')).toBeNull();
+    expect(validateGapOffset('1000')).toBeNull();
+    expect(validateGapOffset('-1')).toBe('-1 is reserved; use -2 or 0');
     expect(validateGapOffset('12.5')).not.toBeNull();
-    expect(validateGapOffset('-250')).not.toBeNull();
+    expect(validateGapOffset('-501')).not.toBeNull();
+    expect(validateGapOffset('1001')).not.toBeNull();
 
     expect(validateWheelSizeMm('2107')).toBeNull();
     expect(validateWheelSizeMm('', true)).toBeNull();
@@ -101,5 +126,39 @@ describe('settingsValidation', () => {
     expect(validateBasicPercent('105')).not.toBeNull();
     expect(validateGradePercent('-10')).toBeNull();
     expect(validateGradePercent('250')).not.toBeNull();
+  });
+
+  it('validates Simulation road & wind fields (Crr, wind coeff, wind speed, drafting)', () => {
+    expect(validateCrr('0')).toBeNull();
+    expect(validateCrr('0.0040')).toBeNull();
+    expect(validateCrr('0.0127')).toBeNull();
+    expect(validateCrr('-0.001')).not.toBeNull();
+    expect(validateCrr('0.0128')).not.toBeNull();
+
+    expect(validateWindCoeff('0')).toBeNull();
+    expect(validateWindCoeff('0.51')).toBeNull();
+    expect(validateWindCoeff('1.86')).toBeNull();
+    expect(validateWindCoeff('-0.1')).not.toBeNull();
+    expect(validateWindCoeff('1.87')).not.toBeNull();
+
+    expect(validateWindSpeedKmh('-127')).toBeNull();
+    expect(validateWindSpeedKmh('0')).toBeNull();
+    expect(validateWindSpeedKmh('127')).toBeNull();
+    expect(validateWindSpeedKmh('-128')).not.toBeNull();
+    expect(validateWindSpeedKmh('128')).not.toBeNull();
+
+    expect(validateWindSpeed('0', 'kph')).toBeNull();
+    expect(validateWindSpeed('-127', 'kph')).toBeNull();
+    expect(validateWindSpeed('127', 'kph')).toBeNull();
+    expect(validateWindSpeed('128', 'kph')).not.toBeNull();
+    expect(validateWindSpeed('78.9', 'mph')).toBeNull();
+    expect(validateWindSpeed('-78.9', 'mph')).toBeNull();
+    expect(validateWindSpeed('80', 'mph')).not.toBeNull();
+
+    expect(validateDraftingFactor('0')).toBeNull();
+    expect(validateDraftingFactor('0.65')).toBeNull();
+    expect(validateDraftingFactor('1')).toBeNull();
+    expect(validateDraftingFactor('-0.01')).not.toBeNull();
+    expect(validateDraftingFactor('1.01')).not.toBeNull();
   });
 });

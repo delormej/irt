@@ -8,6 +8,13 @@ import {
   TrainerTelemetry,
 } from '../ant/irtProtocol';
 import {
+  validateCrr,
+  validateDraftingFactor,
+  validateWindCoeff,
+  validateWindSpeed,
+} from '../ant/settingsValidation';
+import { displaySpeedToMps, KPH_PER_MPS, SpeedUnit } from '../ant/speedUnits';
+import {
   ActiveDevice,
   DeviceConnectionState,
   RideSample,
@@ -63,12 +70,30 @@ interface RideViewProps {
   ergWatts: number;
   gradePct: number;
   basicPct: number;
+  speedUnit?: SpeedUnit;
+  crrInput?: string;
+  windCoeffInput?: string;
+  windSpeedInput?: string;
+  draftingInput?: string;
+  windSupported?: boolean;
+  calibrationActive?: boolean;
   onErgWattsChange: (watts: number) => void;
   onGradePctChange: (grade: number) => void;
   onBasicPctChange: (pct: number) => void;
+  onCrrInputChange?: (crr: string) => void;
+  onWindCoeffInputChange?: (coeff: string) => void;
+  onWindSpeedInputChange?: (speed: string) => void;
+  onDraftingInputChange?: (draft: string) => void;
   onResetRide: () => void;
   onSetTargetPower: (watts: number) => Promise<void>;
-  onSetTrackResistance: (gradePct: number) => Promise<void>;
+  onSetTrackResistance: (gradePct: number, crr?: number) => Promise<void>;
+  onSetSimulation?: (opts: {
+    gradePct: number;
+    crr?: number;
+    windCoeffKgPerM?: number;
+    windSpeedKmh?: number;
+    draftingFactor?: number;
+  }) => Promise<void>;
   onSetBasicResistance: (pct: number) => Promise<void>;
   onMoveServo: (pos: number) => Promise<void>;
 }
@@ -89,12 +114,24 @@ export function RideView({
   ergWatts,
   gradePct,
   basicPct,
+  speedUnit = 'mph',
+  crrInput = '0.0040',
+  windCoeffInput = '0.51',
+  windSpeedInput = '0',
+  draftingInput = '1.00',
+  windSupported = false,
+  calibrationActive = false,
   onErgWattsChange,
   onGradePctChange,
   onBasicPctChange,
+  onCrrInputChange,
+  onWindCoeffInputChange,
+  onWindSpeedInputChange,
+  onDraftingInputChange,
   onResetRide,
   onSetTargetPower,
   onSetTrackResistance,
+  onSetSimulation,
   onSetBasicResistance,
   onMoveServo,
 }: RideViewProps) {
@@ -124,6 +161,35 @@ export function RideView({
       : avgWindow === 10
         ? rideStats.powerAvg10s
         : rideStats.powerAvg30s;
+
+  const controlsDisabled = !activeDevice || busy || calibrationActive;
+  const crrErr = validateCrr(crrInput);
+  const windCoeffErr = windSupported ? validateWindCoeff(windCoeffInput) : null;
+  const windSpeedErr = windSupported ? validateWindSpeed(windSpeedInput, speedUnit) : null;
+  const draftingErr = windSupported ? validateDraftingFactor(draftingInput) : null;
+  const simValid = !crrErr && !windCoeffErr && !windSpeedErr && !draftingErr;
+
+  const parsedCrr = crrErr === null ? Number(crrInput) : 0.004;
+  const handleApplySimulation = () => {
+    if (!onSetSimulation) {
+      void onSetTrackResistance(gradePct, parsedCrr);
+      return;
+    }
+    const windSpeedKmh = windSupported
+      ? Math.round(displaySpeedToMps(Number(windSpeedInput), speedUnit) * KPH_PER_MPS)
+      : undefined;
+    void onSetSimulation({
+      gradePct,
+      crr: parsedCrr,
+      ...(windSupported
+        ? {
+            windCoeffKgPerM: Number(windCoeffInput),
+            windSpeedKmh,
+            draftingFactor: Number(draftingInput),
+          }
+        : {}),
+    });
+  };
 
   return (
     <div className="md-stack">
@@ -311,7 +377,11 @@ export function RideView({
             </span>
             <h2>Quick Resistance Controls</h2>
           </div>
-          <span className="md-muted">FE-C active (ERG / Grade / Basic / Servo)</span>
+          <span className="md-muted">
+            {calibrationActive
+              ? 'Disabled during active spin-down calibration'
+              : 'FE-C active (ERG / Simulation / Basic / Servo)'}
+          </span>
         </div>
 
         <div className="md-form-grid">
@@ -323,7 +393,7 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       const next = Math.max(0, ergWatts - 10);
                       onErgWattsChange(next);
@@ -345,7 +415,7 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       const next = Math.min(2000, ergWatts + 10);
                       onErgWattsChange(next);
@@ -359,7 +429,7 @@ export function RideView({
                     className={`md-btn sm ${
                       trainerMode === 'erg' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => void onSetTargetPower(ergWatts)}
                   >
                     Set ERG
@@ -369,17 +439,17 @@ export function RideView({
 
               <div className="md-field-group">
                 <label className="md-field-label">
-                  Sim Grade (%){trainerMode === 'grade' ? ' · Active' : ''}
+                  Simulation{trainerMode === 'simulation' ? ' · Active' : ''}
                 </label>
                 <div className="md-row">
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       const next = Number((gradePct - 1).toFixed(1));
                       onGradePctChange(next);
-                      void onSetTrackResistance(next);
+                      void onSetTrackResistance(next, parsedCrr);
                     }}
                   >
                     −1%
@@ -397,11 +467,11 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => {
                       const next = Number((gradePct + 1).toFixed(1));
                       onGradePctChange(next);
-                      void onSetTrackResistance(next);
+                      void onSetTrackResistance(next, parsedCrr);
                     }}
                   >
                     +1%
@@ -409,14 +479,100 @@ export function RideView({
                   <button
                     type="button"
                     className={`md-btn sm ${
-                      trainerMode === 'grade' ? 'md-btn-filled' : 'md-btn-outlined'
+                      trainerMode === 'simulation' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={!activeDevice || busy}
-                    onClick={() => void onSetTrackResistance(gradePct)}
+                    disabled={controlsDisabled || crrErr !== null}
+                    onClick={() => void onSetTrackResistance(gradePct, parsedCrr)}
                   >
-                    Set Grade
+                    Set
                   </button>
                 </div>
+
+                <details style={{ marginTop: 8 }}>
+                  <summary
+                    className="md-muted"
+                    style={{ cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600 }}
+                  >
+                    Road &amp; Wind
+                  </summary>
+                  <div className="md-stack" style={{ gap: 8, marginTop: 8 }}>
+                    <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                        <span className="md-muted">Crr</span>
+                        <input
+                          type="number"
+                          className={`md-input ${crrErr ? 'invalid' : ''}`}
+                          min={0}
+                          max={0.0127}
+                          step={0.0005}
+                          value={crrInput}
+                          onChange={(e) => onCrrInputChange?.(e.target.value)}
+                          style={{ width: 92 }}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                        <span className="md-muted">Wind ({speedUnit})</span>
+                        <input
+                          type="number"
+                          className={`md-input ${windSpeedErr ? 'invalid' : ''}`}
+                          step={1}
+                          disabled={!windSupported}
+                          value={windSpeedInput}
+                          onChange={(e) => onWindSpeedInputChange?.(e.target.value)}
+                          style={{ width: 84 }}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                        <span className="md-muted">Wind Coeff</span>
+                        <input
+                          type="number"
+                          className={`md-input ${windCoeffErr ? 'invalid' : ''}`}
+                          min={0}
+                          max={1.86}
+                          step={0.01}
+                          disabled={!windSupported}
+                          value={windCoeffInput}
+                          onChange={(e) => onWindCoeffInputChange?.(e.target.value)}
+                          style={{ width: 84 }}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                        <span className="md-muted">Drafting</span>
+                        <input
+                          type="number"
+                          className={`md-input ${draftingErr ? 'invalid' : ''}`}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          disabled={!windSupported}
+                          value={draftingInput}
+                          onChange={(e) => onDraftingInputChange?.(e.target.value)}
+                          style={{ width: 80 }}
+                        />
+                      </label>
+                    </div>
+                    {!windSupported && (
+                      <span className="md-muted" style={{ fontSize: '0.75rem' }}>
+                        Wind Resistance (0x32) requires FW &gt;= 2.1.5
+                      </span>
+                    )}
+                    {(crrErr || windCoeffErr || windSpeedErr || draftingErr) && (
+                      <span className="md-field-error">
+                        {crrErr || windCoeffErr || windSpeedErr || draftingErr}
+                      </span>
+                    )}
+                    <div className="md-row">
+                      <button
+                        type="button"
+                        className="md-btn md-btn-tonal sm"
+                        disabled={controlsDisabled || !simValid}
+                        onClick={handleApplySimulation}
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <div className="md-field-group">
@@ -439,7 +595,7 @@ export function RideView({
                     className={`md-btn sm ${
                       trainerMode === 'resistance' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={!activeDevice || busy}
+                    disabled={controlsDisabled}
                     onClick={() => void onSetBasicResistance(basicPct)}
                   >
                     Set %
@@ -455,7 +611,7 @@ export function RideView({
               <button
                 type="button"
                 className="md-btn md-btn-tonal sm"
-                disabled={!activeDevice || busy}
+                disabled={controlsDisabled}
                 onClick={() => void onMoveServo(SERVO_LIMITS.MAX_RESISTANCE)}
               >
                 800 (Max)
@@ -463,7 +619,7 @@ export function RideView({
               <button
                 type="button"
                 className="md-btn md-btn-tonal sm"
-                disabled={!activeDevice || busy}
+                disabled={controlsDisabled}
                 onClick={() => void onMoveServo(1200)}
               >
                 1200 (Mid)
@@ -471,7 +627,7 @@ export function RideView({
               <button
                 type="button"
                 className="md-btn md-btn-tonal sm"
-                disabled={!activeDevice || busy}
+                disabled={controlsDisabled}
                 onClick={() => void onMoveServo(SERVO_LIMITS.MIN_RESISTANCE)}
               >
                 1600 (Min)
@@ -479,7 +635,7 @@ export function RideView({
               <button
                 type="button"
                 className="md-btn md-btn-outlined sm"
-                disabled={!activeDevice || busy}
+                disabled={controlsDisabled}
                 onClick={() => void onMoveServo(SERVO_LIMITS.PARKED_OFF)}
               >
                 2000 (Park)

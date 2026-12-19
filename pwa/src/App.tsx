@@ -8,6 +8,8 @@ import {
   SERVO_LIMITS,
   TrainerMode,
   resistanceModeToTrainerMode,
+  supportsNegativeServoOffset,
+  supportsStandardWindSpeed,
 } from './ant/irtProtocol';
 import { ANT_CHANNEL_POWER_METER } from './ant/webusbAnt';
 import {
@@ -36,8 +38,11 @@ import {
   formatBootUptime,
 } from './ant/bootDiagnosticsInfo';
 import {
+  KPH_PER_MPS,
   convertSpeedInput,
+  displaySpeedToMps,
   formatDeciMpsSpeed,
+  mpsToDisplaySpeed,
   parseSpeedToDeciMps,
   SpeedUnit,
 } from './ant/speedUnits';
@@ -54,7 +59,9 @@ import {
   validateAverageSeconds,
   validateBasicPercent,
   validateBikeWeight,
+  validateCrr,
   validateDrag,
+  validateDraftingFactor,
   validateErgWatts,
   validateGapOffset,
   validateGradePercent,
@@ -66,6 +73,8 @@ import {
   validateServoPosition,
   validateSmoothingSteps,
   validateWheelSizeMm,
+  validateWindCoeff,
+  validateWindSpeed,
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
@@ -326,6 +335,10 @@ export function App() {
   const [resInput, setResInput] = useState('25');
   const [powerInput, setPowerInput] = useState('200');
   const [gradeInput, setGradeInput] = useState('3.0');
+  const [crrInput, setCrrInput] = useState('0.0040');
+  const [windCoeffInput, setWindCoeffInput] = useState('0.51');
+  const [windSpeedInput, setWindSpeedInput] = useState('0');
+  const [draftingInput, setDraftingInput] = useState('1.00');
 
   // Calibration & user profile form fields
   const [weightUnit, setWeightUnit] = useState<WeightUnit>(getInitialWeightUnit);
@@ -490,6 +503,7 @@ export function App() {
   const handleSpeedUnitChange = (nextUnit: SpeedUnit) => {
     if (nextUnit === speedUnit) return;
     setPmMinSpeed((prev) => convertSpeedInput(prev, speedUnit, nextUnit));
+    setWindSpeedInput((prev) => convertSpeedInput(prev, speedUnit, nextUnit));
     setSpeedUnit(nextUnit);
     try {
       window.localStorage.setItem('irt-speed-unit', nextUnit);
@@ -535,8 +549,58 @@ export function App() {
     }
   }, [ant.fecPowerAdjust, speedUnit]);
 
+  useEffect(() => {
+    setGapOffset('0');
+    setDragVal('');
+    setRrVal('');
+    setServoOffset('');
+    setGradeInput('3.0');
+    setCrrInput('0.0040');
+    setWindCoeffInput('0.51');
+    setWindSpeedInput('0');
+    setDraftingInput('1.00');
+  }, [ant.activeDevice]);
+
+  useEffect(() => {
+    if (ant.fecMagCal) {
+      setGapOffset(ant.fecMagCal.uninitialized ? '0' : String(ant.fecMagCal.gapOffset));
+    }
+  }, [ant.fecMagCal]);
+
+  useEffect(() => {
+    if (ant.fecTrackResistance) {
+      if (ant.fecTrackResistance.gradePct !== undefined) {
+        setGradeInput(ant.fecTrackResistance.gradePct.toFixed(1));
+      }
+      if (ant.fecTrackResistance.crr !== undefined) {
+        setCrrInput(ant.fecTrackResistance.crr.toFixed(4));
+      }
+    }
+  }, [ant.fecTrackResistance]);
+
+  useEffect(() => {
+    if (ant.fecWindResistance) {
+      if (ant.fecWindResistance.windCoeffKgPerM !== undefined) {
+        setWindCoeffInput(ant.fecWindResistance.windCoeffKgPerM.toFixed(2));
+      }
+      if (ant.fecWindResistance.windSpeedKmh !== undefined) {
+        const displaySpeed = mpsToDisplaySpeed(
+          ant.fecWindResistance.windSpeedKmh / KPH_PER_MPS,
+          speedUnit,
+        );
+        setWindSpeedInput(
+          speedUnit === 'kph' ? String(Math.round(displaySpeed)) : displaySpeed.toFixed(1),
+        );
+      }
+      if (ant.fecWindResistance.draftingFactor !== undefined) {
+        setDraftingInput(ant.fecWindResistance.draftingFactor.toFixed(2));
+      }
+    }
+  }, [ant.fecWindResistance, speedUnit]);
+
   const hasSettingsToBackup = Boolean(
-    ant.activeDevice && (ant.fecSettings || ant.fecUserConfig || ant.fecPowerAdjust),
+    ant.activeDevice &&
+      (ant.fecSettings || ant.fecUserConfig || ant.fecPowerAdjust || ant.fecMagCal),
   );
 
   const handleBackupSettings = () => {
@@ -548,6 +612,7 @@ export function App() {
       fecSettings: ant.fecSettings,
       fecUserConfig: ant.fecUserConfig,
       fecPowerAdjust: ant.fecPowerAdjust,
+      fecMagCal: ant.fecMagCal,
     });
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -640,16 +705,56 @@ export function App() {
         : ' · Disconnected';
 
   // Input validation (red outlines + disabled Write/Set buttons on invalid values)
+  const isSpinDownActive =
+    ant.spinDownStage !== 'idle' &&
+    ant.spinDownStage !== 'passed' &&
+    ant.spinDownStage !== 'failed';
+  const windSupported = supportsStandardWindSpeed(ant.productInfo?.swRevision);
+  const negServoOffsetSupported = supportsNegativeServoOffset(ant.productInfo?.swRevision);
+
   const servoErr = validateServoPosition(servoInput);
   const ergErr = validateErgWatts(powerInput);
   const basicErr = validateBasicPercent(resInput);
   const gradeErr = validateGradePercent(gradeInput);
+  const crrErr = validateCrr(crrInput);
+  const windCoeffErr = validateWindCoeff(windCoeffInput);
+  const windSpeedErr = validateWindSpeed(windSpeedInput, speedUnit);
+  const draftingErr = validateDraftingFactor(draftingInput);
+  const simTrackValid = gradeErr === null && crrErr === null;
+  const simWindValid = windCoeffErr === null && windSpeedErr === null && draftingErr === null;
+  const parsedWindSpeedKmh =
+    windSpeedErr === null
+      ? Math.round(displaySpeedToMps(Number(windSpeedInput), speedUnit) * KPH_PER_MPS)
+      : 0;
 
   const fecSettingsLoaded = ant.fecSettings !== null;
   const fecDragErr = fecSettingsLoaded ? validateDrag(dragVal, true) : null;
   const fecRrErr = fecSettingsLoaded ? validateRr(rrVal, true) : null;
   const fecServoOffsetErr = fecSettingsLoaded ? validateServoOffset(servoOffset, true) : null;
-  const fecSettingsValid = !fecDragErr && !fecRrErr && !fecServoOffsetErr;
+  const parsedServoOffsetNum =
+    servoOffset.trim() !== '' && Number.isFinite(Number(servoOffset))
+      ? Number(servoOffset)
+      : null;
+  const fecServoOffsetFwErr =
+    fecSettingsLoaded &&
+    !fecServoOffsetErr &&
+    parsedServoOffsetNum !== null &&
+    parsedServoOffsetNum < 0 &&
+    !negServoOffsetSupported
+      ? ant.productInfo?.swRevision
+        ? `Negative servo_offset requires FW >= 2.1.5 (connected: v${ant.productInfo.swRevision})`
+        : 'Waiting for firmware version (Page 0x51) — negative servo_offset requires FW >= 2.1.5'
+      : null;
+  const fecServoOffsetClipWarning =
+    fecSettingsLoaded &&
+    !fecServoOffsetErr &&
+    !fecServoOffsetFwErr &&
+    parsedServoOffsetNum !== null &&
+    parsedServoOffsetNum < -101
+      ? `Values below -101 clip at the 699 µs PWM floor (min user pos ≈ ${699 - parsedServoOffsetNum}).`
+      : null;
+  const fecSettingsValid =
+    !fecDragErr && !fecRrErr && !fecServoOffsetErr && !fecServoOffsetFwErr;
 
   const fecUserLoaded = ant.fecUserConfig !== null;
   const fecRiderWeightErr = fecUserLoaded ? validateRiderWeight(weightInput, weightUnit, true) : null;
@@ -686,10 +791,15 @@ export function App() {
         (entry.direction === 'TX' ||
           entry.page === AntPage.CALIBRATION_REQUEST_RESPONSE ||
           entry.page === AntPage.CALIBRATION_IN_PROGRESS ||
+          entry.page === AntPage.WIND_RESISTANCE ||
+          entry.page === AntPage.TRACK_RESISTANCE ||
+          entry.page === AntPage.FE_CAPABILITIES ||
+          entry.page === AntPage.COMMAND_STATUS ||
           entry.page === AntPage.IRT_EXTRA_INFO ||
           entry.page === AntPage.IRT_SETTINGS ||
           entry.page === AntPage.IRT_POWER_ADJUST ||
           entry.page === AntPage.IRT_DIAGNOSTICS ||
+          entry.page === AntPage.IRT_MAG_CAL ||
           entry.page === AntPage.PRODUCT_INFO ||
           entry.page === AntPage.MANUFACTURER_INFO ||
           entry.page === AntPage.BATTERY_STATUS)
@@ -728,7 +838,7 @@ export function App() {
       /^searching for fe-c roller/i.test(ant.statusMessage));
   const trimmedStatusMessage = ant.statusMessage.trim();
   const isTransientStatusMessage =
-    /^(finished calibration readout|reconnected to |paired roller |unpaired power meter |roller set to |ack:|connected to |disconnected from |scan stopped|spin-down calibration passed|spin-down calibration failed)/i.test(
+    /^(finished calibration readout|reconnected to |paired roller |unpaired power meter |roller set to |ack:|connected to |disconnected from |scan stopped|spin-down calibration passed|spin-down calibration failed|charger toggle sent|sleep command sent|pm background scan toggle sent)/i.test(
       trimmedStatusMessage,
     );
   const [dismissedStatusMsg, setDismissedStatusMsg] = useState<string | null>(null);
@@ -1326,15 +1436,42 @@ export function App() {
                           </div>
                           <div className="md-setup-tile-actions">
                             {ant.deviceConnectionState === 'connected' && (
-                              <button
-                                type="button"
-                                className="md-btn md-btn-tonal sm"
-                                onClick={() => void ant.blinkLed()}
-                                disabled={ant.busy}
-                                title="Blink the status LED on this roller to identify it"
-                              >
-                                Blink LED
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="md-btn md-btn-tonal sm"
+                                  onClick={() => void ant.blinkLed()}
+                                  disabled={ant.busy}
+                                  title="Blink the status LED on this roller to identify it"
+                                >
+                                  Blink LED
+                                </button>
+                                <button
+                                  type="button"
+                                  className="md-btn md-btn-outlined sm"
+                                  onClick={() => void ant.toggleBatteryCharger()}
+                                  disabled={ant.busy || isSpinDownActive}
+                                  title="Blind toggle (0xF0/0x67/0x15) — no-op on rollers without battery charger hardware; charger state is not reported back"
+                                >
+                                  Toggle Charger
+                                </button>
+                                <button
+                                  type="button"
+                                  className="md-btn md-btn-outlined sm"
+                                  onClick={() => {
+                                    const confirmed = window.confirm(
+                                      'Put this roller into deep sleep?\n\nAccelerometer wake is disabled on e-Motion firmware — you will need to press the physical button on the roller board to wake it back up.',
+                                    );
+                                    if (confirmed) {
+                                      void ant.putDeviceToSleep();
+                                    }
+                                  }}
+                                  disabled={ant.busy || isSpinDownActive}
+                                  title="Put the roller into deep sleep (press physical board button to wake)"
+                                >
+                                  Sleep
+                                </button>
+                              </>
                             )}
                             {ant.deviceConnectionState === 'lost' && (
                               <button
@@ -1770,6 +1907,8 @@ export function App() {
                 warmupTicks={ant.warmupTicks}
                 fecSettings={ant.fecSettings}
                 previousRr={ant.spinDownPreviousRr}
+                fecMagCal={ant.fecMagCal}
+                previousKGap={ant.spinDownPreviousKGap}
                 skipWarmup={skipWarmup}
                 stage={ant.spinDownStage}
                 activeMode={ant.spinDownMode}
@@ -1894,7 +2033,7 @@ export function App() {
                           await ant.setTargetPower(watts);
                         }}
                         onSetTrackResistance={async (gradePct) => {
-                          setTrainerMode('grade');
+                          setTrainerMode('simulation');
                           setGradeInput(String(gradePct));
                           await ant.setTrackResistance(gradePct);
                         }}
@@ -1930,19 +2069,36 @@ export function App() {
               ergWatts={Number(powerInput) || 0}
               gradePct={Number(gradeInput) || 0}
               basicPct={Number(resInput) || 0}
+              speedUnit={speedUnit}
+              crrInput={crrInput}
+              windCoeffInput={windCoeffInput}
+              windSpeedInput={windSpeedInput}
+              draftingInput={draftingInput}
+              windSupported={windSupported}
+              calibrationActive={isSpinDownActive}
               onErgWattsChange={(w) => setPowerInput(String(w))}
               onGradePctChange={(g) => setGradeInput(String(g))}
               onBasicPctChange={(p) => setResInput(String(p))}
+              onCrrInputChange={setCrrInput}
+              onWindCoeffInputChange={setWindCoeffInput}
+              onWindSpeedInputChange={setWindSpeedInput}
+              onDraftingInputChange={setDraftingInput}
               onResetRide={ant.resetRide}
               onSetTargetPower={async (w) => {
                 setTrainerMode('erg');
                 setPowerInput(String(w));
                 await ant.setTargetPower(w);
               }}
-              onSetTrackResistance={async (g) => {
-                setTrainerMode('grade');
+              onSetTrackResistance={async (g, crr) => {
+                setTrainerMode('simulation');
                 setGradeInput(String(g));
-                await ant.setTrackResistance(g);
+                if (crr !== undefined) setCrrInput(crr.toFixed(4));
+                await ant.setTrackResistance(g, crr);
+              }}
+              onSetSimulation={async (opts) => {
+                setTrainerMode('simulation');
+                setGradeInput(String(opts.gradePct));
+                await ant.setSimulation(opts);
               }}
               onSetBasicResistance={async (p) => {
                 setTrainerMode('resistance');
@@ -1963,6 +2119,7 @@ export function App() {
               fecSettings={ant.fecSettings}
               fecUserConfig={ant.fecUserConfig}
               fecPowerAdjust={ant.fecPowerAdjust}
+              fecMagCal={ant.fecMagCal}
               weightUnit={weightUnit}
               onWeightUnitChange={handleWeightUnitChange}
             />
@@ -2122,7 +2279,7 @@ export function App() {
                         ['standard', 'Standard'],
                         ['resistance', 'Basic (%)'],
                         ['erg', 'ERG (W)'],
-                        ['grade', 'Grade (%)'],
+                        ['simulation', 'Simulation'],
                       ] as const
                     ).map(([mode, label]) => {
                       const selected = trainerMode === mode;
@@ -2158,7 +2315,7 @@ export function App() {
                   {trainerMode === 'standard' && (
                     <span className="md-muted">
                       {liveRollerMode === 'standard'
-                        ? `Standard mode active (Level ${ant.extraInfo?.target ?? 0}) — default boot / ANT+ remote mode. Use Direct Servo Position above to move the magnet, or pick Basic (%), ERG (W), or Grade (%) to switch.`
+                        ? `Standard mode active (Level ${ant.extraInfo?.target ?? 0}) — default boot / ANT+ remote mode. Use Direct Servo Position above to move the magnet, or pick Basic (%), ERG (W), or Simulation to switch.`
                         : 'Standard mode (levels 0–9) is set on boot or via the ANT+ remote / BLE and cannot be selected over ANT+ FE-C. Use Direct Servo Position above or Basic (%) for static resistance.'}
                     </span>
                   )}
@@ -2225,44 +2382,285 @@ export function App() {
                     </div>
                   )}
 
-                  {trainerMode === 'grade' && (
-                    <div className="md-stack" style={{ gap: 4 }}>
-                      <div className="md-field-row">
-                        <input
-                          type="number"
-                          className={`md-input md-input-flex ${gradeErr ? 'invalid' : ''}`}
-                          aria-invalid={gradeErr ? true : undefined}
-                          min={-200}
-                          max={200}
-                          step={0.5}
-                          value={gradeInput}
-                          onChange={(e) => setGradeInput(e.target.value)}
-                          placeholder="Grade %"
-                        />
+                  {trainerMode === 'simulation' && (
+                    <div className="md-stack" style={{ gap: 10 }}>
+                      {/* Track Resistance (Page 0x33) */}
+                      <div className="md-stack" style={{ gap: 6 }}>
+                        <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                          <span className="md-field-label" style={{ margin: 0 }}>
+                            Track Resistance (Page 0x33)
+                          </span>
+                          {ant.fecTrackResistance && (
+                            <span className="md-chip sm mono">
+                              Roller:{' '}
+                              {ant.fecTrackResistance.gradePct !== undefined
+                                ? `${ant.fecTrackResistance.gradePct.toFixed(2)}%`
+                                : 'Default'}{' '}
+                              · Crr{' '}
+                              {ant.fecTrackResistance.crr !== undefined
+                                ? ant.fecTrackResistance.crr.toFixed(4)
+                                : '0.0040'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                            <span className="md-muted">Grade (%)</span>
+                            <input
+                              type="number"
+                              className={`md-input ${gradeErr ? 'invalid' : ''}`}
+                              aria-invalid={gradeErr ? true : undefined}
+                              min={-200}
+                              max={200}
+                              step={0.5}
+                              value={gradeInput}
+                              onChange={(e) => setGradeInput(e.target.value)}
+                              style={{ width: 100 }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                            <span className="md-muted">Rolling Res. (Crr)</span>
+                            <input
+                              type="number"
+                              className={`md-input ${crrErr ? 'invalid' : ''}`}
+                              aria-invalid={crrErr ? true : undefined}
+                              min={0}
+                              max={0.0127}
+                              step={0.0005}
+                              value={crrInput}
+                              onChange={(e) => setCrrInput(e.target.value)}
+                              style={{ width: 108 }}
+                            />
+                          </label>
+                        </div>
+                        <div className="md-preset-chips" role="group" aria-label="Road surface presets">
+                          {(
+                            [
+                              ['Smooth 0.0035', '0.0035'],
+                              ['Road 0.0040', '0.0040'],
+                              ['Rough/Gravel 0.0070', '0.0070'],
+                            ] as const
+                          ).map(([label, val]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className={`md-filter-chip md-preset-chip ${
+                                crrInput.trim() === val ? 'selected' : ''
+                              }`}
+                              onClick={() => setCrrInput(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {(gradeErr || crrErr) && (
+                          <span className="md-field-error">{gradeErr || crrErr}</span>
+                        )}
+                      </div>
+
+                      {/* Wind Resistance (Page 0x32) */}
+                      <div className="md-stack" style={{ gap: 6 }}>
+                        <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                          <span className="md-field-label" style={{ margin: 0 }}>
+                            Wind Resistance (Page 0x32)
+                          </span>
+                          {ant.fecWindResistance && (
+                            <span className="md-chip sm mono">
+                              Roller: Coeff{' '}
+                              {ant.fecWindResistance.windCoeffKgPerM !== undefined
+                                ? ant.fecWindResistance.windCoeffKgPerM.toFixed(2)
+                                : '0.51'}{' '}
+                              · Wind{' '}
+                              {ant.fecWindResistance.windSpeedKmh !== undefined
+                                ? `${ant.fecWindResistance.windSpeedKmh} km/h`
+                                : '0 km/h'}{' '}
+                              · Draft{' '}
+                              {ant.fecWindResistance.draftingFactor !== undefined
+                                ? ant.fecWindResistance.draftingFactor.toFixed(2)
+                                : '1.00'}
+                            </span>
+                          )}
+                        </div>
+                        {!windSupported && (
+                          <span className="md-muted" style={{ fontSize: '0.8rem' }}>
+                            Wind Resistance (0x32) requires FW &gt;= 2.1.5
+                            {ant.productInfo?.swRevision
+                              ? ` (connected: v${ant.productInfo.swRevision})`
+                              : ' (waiting for Page 0x51)'}
+                            . Track Resistance (Grade &amp; Crr) remains enabled.
+                          </span>
+                        )}
+                        <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                            <span className="md-muted">Wind Coeff (CdA·ρ, kg/m)</span>
+                            <input
+                              type="number"
+                              className={`md-input ${windSupported && windCoeffErr ? 'invalid' : ''}`}
+                              aria-invalid={windSupported && windCoeffErr ? true : undefined}
+                              min={0}
+                              max={1.86}
+                              step={0.01}
+                              disabled={!windSupported}
+                              value={windCoeffInput}
+                              onChange={(e) => setWindCoeffInput(e.target.value)}
+                              style={{ width: 112 }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                            <span className="md-muted">
+                              Wind Speed ({speedUnit}, + head / − tail)
+                            </span>
+                            <input
+                              type="number"
+                              className={`md-input ${windSupported && windSpeedErr ? 'invalid' : ''}`}
+                              aria-invalid={windSupported && windSpeedErr ? true : undefined}
+                              step={1}
+                              disabled={!windSupported}
+                              value={windSpeedInput}
+                              onChange={(e) => setWindSpeedInput(e.target.value)}
+                              style={{ width: 112 }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                            <span className="md-muted">Drafting (0–1)</span>
+                            <input
+                              type="number"
+                              className={`md-input ${windSupported && draftingErr ? 'invalid' : ''}`}
+                              aria-invalid={windSupported && draftingErr ? true : undefined}
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              disabled={!windSupported}
+                              value={draftingInput}
+                              onChange={(e) => setDraftingInput(e.target.value)}
+                              style={{ width: 96 }}
+                            />
+                          </label>
+                        </div>
+                        <div className="md-preset-chips" role="group" aria-label="Drafting presets">
+                          {(
+                            [
+                              ['Solo 1.00', '1.00'],
+                              ['Pack 0.65', '0.65'],
+                              ['Deep Draft 0.40', '0.40'],
+                            ] as const
+                          ).map(([label, val]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              disabled={!windSupported}
+                              className={`md-filter-chip md-preset-chip ${
+                                draftingInput.trim() === val ? 'selected' : ''
+                              }`}
+                              onClick={() => setDraftingInput(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {windSupported && (windCoeffErr || windSpeedErr || draftingErr) && (
+                          <span className="md-field-error">
+                            {windCoeffErr || windSpeedErr || draftingErr}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Action Buttons */}
+                      <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }}>
                         <button
                           type="button"
-                          className="md-btn md-btn-filled"
+                          className="md-btn md-btn-filled sm"
+                          disabled={
+                            !ant.activeDevice ||
+                            ant.busy ||
+                            isSpinDownActive ||
+                            !simTrackValid ||
+                            (windSupported && !simWindValid)
+                          }
                           onClick={() => {
                             servoEditingRef.current = false;
                             void ant
-                              .setTrackResistance(Number(gradeInput))
+                              .setSimulation({
+                                gradePct: Number(gradeInput),
+                                crr: Number(crrInput),
+                                ...(windSupported
+                                  ? {
+                                      windCoeffKgPerM: Number(windCoeffInput),
+                                      windSpeedKmh: parsedWindSpeedKmh,
+                                      draftingFactor: Number(draftingInput),
+                                    }
+                                  : {}),
+                              })
                               .then(scheduleServoSync, () => {});
                           }}
-                          disabled={!ant.activeDevice || ant.busy || gradeErr !== null}
                         >
-                          Set Grade ({gradeInput}%)
+                          Apply Simulation
                         </button>
+                        <button
+                          type="button"
+                          className="md-btn md-btn-tonal sm"
+                          disabled={!ant.activeDevice || ant.busy || isSpinDownActive || !simTrackValid}
+                          onClick={() => {
+                            servoEditingRef.current = false;
+                            void ant
+                              .setTrackResistance(Number(gradeInput), Number(crrInput))
+                              .then(scheduleServoSync, () => {});
+                          }}
+                        >
+                          Set Track (0x33)
+                        </button>
+                        <button
+                          type="button"
+                          className="md-btn md-btn-tonal sm"
+                          disabled={
+                            !ant.activeDevice ||
+                            ant.busy ||
+                            isSpinDownActive ||
+                            !windSupported ||
+                            !simWindValid
+                          }
+                          onClick={() => {
+                            servoEditingRef.current = false;
+                            void ant
+                              .setWindResistance({
+                                windCoeffKgPerM: Number(windCoeffInput),
+                                windSpeedKmh: parsedWindSpeedKmh,
+                                draftingFactor: Number(draftingInput),
+                              })
+                              .then(scheduleServoSync, () => {});
+                          }}
+                        >
+                          Set Wind (0x32)
+                        </button>
+                        {windSupported && (
+                          <button
+                            type="button"
+                            className="md-btn md-btn-outlined sm"
+                            disabled={!ant.activeDevice || ant.busy || isSpinDownActive}
+                            onClick={() => void ant.requestSimulationPages()}
+                          >
+                            Read Sim
+                          </button>
+                        )}
                       </div>
-                      {gradeErr && <span className="md-field-error">{gradeErr}</span>}
+                      {isSpinDownActive && (
+                        <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+                          Simulation controls are disabled while spin-down calibration is active.
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
               </section>
 
-              {/* 2. Boot & System Diagnostics (Page 0xF4) */}
+              {/* 2. Boot & System Diagnostics (Page 0xF4 / 0x36 / 0x47) */}
               <BootDiagnosticsCard
                 bootDiagnostics={ant.bootDiagnostics}
                 rebootDetectedInSession={ant.rebootDetectedInSession}
+                fecCapabilities={ant.fecCapabilities}
+                fecCommandStatus={ant.fecCommandStatus}
+                onRequestCommandStatus={() => void ant.requestCommandStatus()}
+                canRequestStatus={Boolean(ant.activeDevice) && !ant.busy && !isSpinDownActive}
               />
 
               {/* 3. Firmware & Calibration */}
@@ -2418,12 +2816,20 @@ export function App() {
                           <input
                             type="text"
                             inputMode="numeric"
-                            pattern="[0-9]*"
-                            className={`md-input ${fecServoOffsetErr ? 'invalid' : ''}`}
-                            aria-invalid={fecServoOffsetErr ? true : undefined}
+                            pattern="-?[0-9]*"
+                            className={`md-input ${
+                              fecServoOffsetErr || fecServoOffsetFwErr ? 'invalid' : ''
+                            }`}
+                            aria-invalid={
+                              fecServoOffsetErr || fecServoOffsetFwErr ? true : undefined
+                            }
                             placeholder="0"
                             value={servoOffset}
-                            onChange={(e) => setServoOffset(e.target.value.replace(/\D+/g, ''))}
+                            onChange={(e) =>
+                              setServoOffset(
+                                e.target.value.replace(/[^0-9-]/g, '').replace(/(?!^)-/g, ''),
+                              )
+                            }
                             style={{ width: '100%' }}
                           />
                           <input
@@ -2438,13 +2844,31 @@ export function App() {
                               SERVO_OFFSET_MAX,
                               0,
                             )}
-                            onChange={(e) =>
-                              setServoOffset(String(Math.round(Number(e.target.value))))
-                            }
+                            onChange={(e) => {
+                              let nextVal = Math.round(Number(e.target.value));
+                              if (nextVal === -1) {
+                                const prevVal = Number(servoOffset);
+                                nextVal = Number.isFinite(prevVal) && prevVal < -1 ? 0 : -2;
+                              }
+                              setServoOffset(String(nextVal));
+                            }}
                             aria-label="Servo offset slider"
                           />
-                          {fecServoOffsetErr && (
-                            <span className="md-field-error">{fecServoOffsetErr}</span>
+                          {(fecServoOffsetErr || fecServoOffsetFwErr) && (
+                            <span className="md-field-error">
+                              {fecServoOffsetErr || fecServoOffsetFwErr}
+                            </span>
+                          )}
+                          {fecServoOffsetClipWarning && (
+                            <span
+                              className="md-muted"
+                              style={{
+                                fontSize: '0.75rem',
+                                color: 'var(--md-ext-color-warning, var(--md-sys-color-error))',
+                              }}
+                            >
+                              {fecServoOffsetClipWarning}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -2670,12 +3094,29 @@ export function App() {
                       style={{ gridColumn: '1 / -1' }}
                       disabled={!ant.activeDevice || ant.busy}
                     >
-                      <div className="md-row" style={{ justifyContent: 'space-between' }}>
+                      <div className="md-row" style={{ justifyContent: 'space-between', gap: 8 }}>
                         <label className="md-field-label">
-                          Magnet Gap Offset (Page 0xF0 / 0x67 · {fecGapStrengthPct}% strength)
+                          Magnet Gap Offset (Page 0xF5 / 0xF0:0x67 · {fecGapStrengthPct}% strength)
                         </label>
-                        <span className="md-muted" style={{ fontSize: '0.78rem' }}>
-                          0 = 100.0% nominal, ±10 = ±1.0% (persists to flash; write-only on v2.0.x)
+                        <span className="md-muted tabular" style={{ fontSize: '0.78rem' }}>
+                          {ant.fecMagCal !== null ? (
+                            <>
+                              {ant.fecMagCal.uninitialized
+                                ? 'Uncalibrated (1.000)'
+                                : `k_gap = ${ant.fecMagCal.kGap.toFixed(3)}, gap_offset = ${ant.fecMagCal.gapOffset > 0 ? `+${ant.fecMagCal.gapOffset}` : ant.fecMagCal.gapOffset}`}
+                              {ant.fecMagCal.vPk0Mps !== undefined
+                                ? ` · v_pk0 = ${ant.fecMagCal.vPk0Mps.toFixed(3)} m/s`
+                                : ''}
+                              {ant.fecMagCal.version !== undefined
+                                ? ` · Eddy v${ant.fecMagCal.version}`
+                                : ''}
+                              {ant.fecMagCal.drumDeltaTC !== undefined
+                                ? ` · ΔT = ${ant.fecMagCal.drumDeltaTC.toFixed(1)} °C`
+                                : ''}
+                            </>
+                          ) : (
+                            'Write-only on FW <= 2.1.3 (persists to flash)'
+                          )}
                         </span>
                       </div>
                       <div className="md-field-row" style={{ alignItems: 'center' }}>
@@ -2683,8 +3124,8 @@ export function App() {
                           type="number"
                           className={`md-input ${fecGapErr ? 'invalid' : ''}`}
                           aria-invalid={fecGapErr ? true : undefined}
-                          min={-200}
-                          max={200}
+                          min={-500}
+                          max={1000}
                           step={1}
                           placeholder="0 (0.1% steps)"
                           value={gapOffset}
@@ -2698,7 +3139,14 @@ export function App() {
                           max={200}
                           step={1}
                           value={clampSliderValue(gapOffset, -200, 200, 0)}
-                          onChange={(e) => setGapOffset(String(Math.round(Number(e.target.value))))}
+                          onChange={(e) => {
+                            let nextVal = Math.round(Number(e.target.value));
+                            if (nextVal === -1) {
+                              const prevVal = Number(gapOffset);
+                              nextVal = Number.isFinite(prevVal) && prevVal < -1 ? 0 : -2;
+                            }
+                            setGapOffset(String(nextVal));
+                          }}
                           aria-label="Magnet gap offset slider (0.1% steps)"
                           style={{ flex: '1 1 200px', minWidth: 160 }}
                         />
@@ -3198,6 +3646,48 @@ export function App() {
                     <div className="md-muted">{dfuProgress.message}</div>
                   </div>
                 )}
+              </section>
+
+              {/* 4b. Advanced Debug (collapsed by default) */}
+              <section className="md-card md-span-2">
+                <details>
+                  <summary
+                    style={{
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                      fontSize: '0.95rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <WarningIcon size={18} />
+                    Advanced Debug
+                  </summary>
+                  <div className="md-stack" style={{ gap: 10, marginTop: 12 }}>
+                    <div className="md-banner info">
+                      <span className="md-banner-icon">
+                        <WarningIcon size={18} />
+                      </span>
+                      <div>
+                        <strong>Power Meter Background Scan (0xF0 / 0x65):</strong> Toggling
+                        background scan drops the roller&apos;s active Bike Power meter connection
+                        and logs discovered ANT+ IDs only to the roller&apos;s UART/RTT debug
+                        console (results are not transmitted over ANT+).
+                      </div>
+                    </div>
+                    <div className="md-row">
+                      <button
+                        type="button"
+                        className="md-btn md-btn-outlined sm"
+                        disabled={!ant.activeDevice || ant.busy || isSpinDownActive}
+                        onClick={() => void ant.toggleBgScanning()}
+                      >
+                        Toggle PM Background Scan (0xF0/0x65)
+                      </button>
+                    </div>
+                  </div>
+                </details>
               </section>
 
               {/* 5. Raw ANT+ Packet Log */}

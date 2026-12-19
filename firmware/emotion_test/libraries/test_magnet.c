@@ -296,6 +296,126 @@ static void test_magnet_position_adjust_convergence_and_deadband(CuTest* tc)
     CuAssertIntEquals(tc, TARGET_SPEED_TOO_LOW, target);
 }
 
+static void assert_page_bytes(CuTest* tc, const uint8_t actual[8], const uint8_t expected[8])
+{
+    for (int i = 0; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, (int)expected[i], (int)actual[i]);
+    }
+}
+
+static void test_magnet_encode_page_f5(CuTest* tc)
+{
+    uint8_t page[8];
+    mag_calibration_factors_t f;
+
+    // NULL out_page is a safe no-op.
+    f = magnet_get_default_factors();
+    magnet_encode_page_f5(&f, 0.0f, NULL);
+
+    // NULL p_factors fills page[0] = 0xF5 and page[1..7] = 0xFF.
+    static const uint8_t expected_null[8] = { 0xF5u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    magnet_encode_page_f5(NULL, 15.0f, page);
+    assert_page_bytes(tc, page, expected_null);
+
+    // GV-1: Default nominal (gap_offset=0, version=2, v_pk0=7.195, drum_delta_t=0.0).
+    static const uint8_t gv1[8] = { 0xF5u, 0x00u, 0x00u, 0x02u, 0x1Bu, 0x1Cu, 0x00u, 0xFFu };
+    f = magnet_get_default_factors();
+    magnet_encode_page_f5(&f, 0.0f, page);
+    assert_page_bytes(tc, page, gv1);
+
+    // GV-2: Positive + warm drum (gap_offset=+120, version=2, v_pk0=7.195, drum_delta_t=15.0).
+    static const uint8_t gv2[8] = { 0xF5u, 0x78u, 0x00u, 0x02u, 0x1Bu, 0x1Cu, 0x1Eu, 0xFFu };
+    f = magnet_get_default_factors();
+    f.gap_offset = 120;
+    magnet_encode_page_f5(&f, 15.0f, page);
+    assert_page_bytes(tc, page, gv2);
+
+    // GV-3: Negative calibrated (gap_offset=-50, version=2, v_pk0=7.195, drum_delta_t=0.0).
+    static const uint8_t gv3[8] = { 0xF5u, 0xCEu, 0xFFu, 0x02u, 0x1Bu, 0x1Cu, 0x00u, 0xFFu };
+    f = magnet_get_default_factors();
+    f.gap_offset = -50;
+    magnet_encode_page_f5(&f, 0.0f, page);
+    assert_page_bytes(tc, page, gv3);
+
+    // GV-4: Uninitialized / invalid (gap_offset=-1, version=0xFFFF, v_pk0=NaN, drum_delta_t=NaN).
+    static const uint8_t gv4[8] = { 0xF5u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    f = magnet_get_default_factors();
+    f.gap_offset = MAG_GAP_OFFSET_UNINIT;
+    f.version = 0xFFFFu;
+    f.v_pk0 = NAN;
+    magnet_encode_page_f5(&f, NAN, page);
+    assert_page_bytes(tc, page, gv4);
+
+    // version boundary: 0xFE -> 0xFE, 0xFF -> 0xFF, 0x0100 -> 0xFF.
+    f = magnet_get_default_factors();
+    f.version = 0xFEu;
+    magnet_encode_page_f5(&f, 0.0f, page);
+    CuAssertIntEquals(tc, 0xFE, (int)page[3]);
+    f.version = 0xFFu;
+    magnet_encode_page_f5(&f, 0.0f, page);
+    CuAssertIntEquals(tc, 0xFF, (int)page[3]);
+    f.version = 0x0100u;
+    magnet_encode_page_f5(&f, 0.0f, page);
+    CuAssertIntEquals(tc, 0xFF, (int)page[3]);
+
+    // drum_delta_t edge cases: negative -> 0, clamping >= 127.0f -> 254, rounding 126.75f -> 254, non-finite -> 0xFF.
+    f = magnet_get_default_factors();
+    magnet_encode_page_f5(&f, -5.0f, page);
+    CuAssertIntEquals(tc, 0, (int)page[6]);
+
+    magnet_encode_page_f5(&f, 130.0f, page);
+    CuAssertIntEquals(tc, 254, (int)page[6]);
+
+    magnet_encode_page_f5(&f, 127.0f, page);
+    CuAssertIntEquals(tc, 254, (int)page[6]);
+
+    magnet_encode_page_f5(&f, 126.75f, page);
+    CuAssertIntEquals(tc, 254, (int)page[6]);
+
+    magnet_encode_page_f5(&f, NAN, page);
+    CuAssertIntEquals(tc, 0xFF, (int)page[6]);
+
+    magnet_encode_page_f5(&f, INFINITY, page);
+    CuAssertIntEquals(tc, 0xFF, (int)page[6]);
+
+    magnet_encode_page_f5(&f, -INFINITY, page);
+    CuAssertIntEquals(tc, 0xFF, (int)page[6]);
+
+    // v_pk0 edge cases: <= 0, >= 65.535, rounded >= 65535, huge, non-finite -> 0xFFFF.
+    const float bad_vpk[] = { 0.0f, -1.0f, 0.0001f, 65.5346f, 65.535f, 1e20f, NAN, INFINITY, -INFINITY };
+    for (size_t i = 0; i < sizeof(bad_vpk) / sizeof(bad_vpk[0]); i++)
+    {
+        f = magnet_get_default_factors();
+        f.v_pk0 = bad_vpk[i];
+        magnet_encode_page_f5(&f, 0.0f, page);
+        CuAssertIntEquals(tc, 0xFF, (int)page[4]);
+        CuAssertIntEquals(tc, 0xFF, (int)page[5]);
+    }
+
+    // Valid high v_pk0 boundary: 65.534f -> 65534 (0xFE, 0xFF).
+    f = magnet_get_default_factors();
+    f.v_pk0 = 65.534f;
+    magnet_encode_page_f5(&f, 0.0f, page);
+    CuAssertIntEquals(tc, 0xFE, (int)page[4]);
+    CuAssertIntEquals(tc, 0xFF, (int)page[5]);
+
+    // magnet_fill_page_f5() integration with module state (GV-2).
+    f = magnet_get_default_factors();
+    f.gap_offset = 120;
+    magnet_init(&f);
+    magnet_set_drum_delta_t(15.0f);
+    magnet_fill_page_f5(page);
+    assert_page_bytes(tc, page, gv2);
+
+    // magnet_fill_page_f5() with NULL calibration pointer.
+    magnet_init(NULL);
+    magnet_fill_page_f5(page);
+    assert_page_bytes(tc, page, expected_null);
+
+    reset_default_magnet();
+}
+
 CuSuite* cu_getsuite_magnet(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -307,6 +427,7 @@ CuSuite* cu_getsuite_magnet(void)
     SUITE_ADD_TEST(suite, test_magnet_k_gap_multiplicative_and_sentinels);
     SUITE_ADD_TEST(suite, test_magnet_thermal_v_pk_shift);
     SUITE_ADD_TEST(suite, test_magnet_position_adjust_convergence_and_deadband);
+    SUITE_ADD_TEST(suite, test_magnet_encode_page_f5);
 
     return suite;
 }

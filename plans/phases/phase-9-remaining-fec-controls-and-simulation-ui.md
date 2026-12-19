@@ -1,12 +1,14 @@
-# Phase 9 (Future) — Remaining Live ANT+ FE-C Controls & Simulation UI
+# Phase 9 — Remaining Live ANT+ FE-C Controls, Simulation UI & Negative `servo_offset`
 
-**Status:** 📝 Planned (not yet implemented)  
+**Status:** ✅ Complete — Audited `PASS` ([Phase 9 Audit Report](../audits/phase-9-audit.md)) *(bundles [Phase 11 — Negative `servo_offset` Support](phase-11-negative-servo-offset.md))*  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** Next release after `v2.1.2` (PWA Sleep, Charger Toggle, `0x33` Crr, and `0x36`/`0x47` readbacks work on existing `v2.0.x`–`v2.1.2` rollers immediately; `0x32` Wind Resistance write & pre-command `0x32`/`0x33` readback require the small `ant_fec.c` bugfixes below)  
+**Target Firmware Version:** `v2.1.5` (follows Phase 8 `v2.1.4`; PWA Sleep, Charger Toggle, `0x33` Crr, and `0x36`/`0x47` readbacks work on existing `<= v2.1.4` rollers immediately; `0x32` Wind Resistance writes, pre-command `0x32`/`0x33` readbacks, and negative `servo_offset` Page `0xF2` writes are gated on `swRevision >= 2.1.5`)  
 **In Scope:**
-- `irt_pwa/` (Simulation mode UI in Bench & Ride, Device Power/Charger controls, FE-C `0x32`/`0x33`/`0x36`/`0x47` codecs & diagnostics, validation, Vitest suite)
-- `irt/firmware/emotion/` & `irt/firmware/emotion_test/` (targeted `ant_fec.c` fixes for Page `0x32` `WindSpeed` ANT+ spec decoding and `m_page50`/`m_page51` default initialization)
-- `irt_pwa/cli/` **and** `irt_cli/` (matching protocol encoders/decoders & pytest suites)
+- `pwa/` (Simulation mode UI in Bench & Ride, Device Power/Charger controls, FE-C `0x32`/`0x33`/`0x36`/`0x47` codecs & diagnostics, negative `servo_offset` sign-extended Page `0xF2` codec/UI/model/backup-restore & `<= v2.1.4` gates, validation, Vitest suite)
+- `firmware/emotion/` & `firmware/emotion_test/` (targeted `ant_fec.c` fixes for Page `0x32` `WindSpeed` ANT+ spec decoding and `m_page50`/`m_page51` default initialization; bundled Phase 11 sign-extended Page `0xF2` `servo_offset` decode in `libraries/irt_settings_codec.h`, `PWM_PULSE_MIN`/`PWM_PULSE_MAX` exposure in `nrf_pwm.h`, and `resistance.c` lower-bound clamp + parked-2000 preservation + version bump to `v2.1.5`)
+- `cli/` (`irt_cli` protocol encoders/decoders, `irt sim` / `irt sleep` subcommands, sign-extended `decode_irt_settings()`, and pytest suite)
+
+**Bundled Scope:** Full specification for negative `servo_offset` support lives in [phase-11-negative-servo-offset.md](phase-11-negative-servo-offset.md) (all `<= v2.1.1` / `Post-v2.1.2` version thresholds updated to `<= v2.1.4` / `v2.1.5`, and legacy split paths `irt_pwa/` / `irt_pwa/cli/` + `irt_cli/` unified under mono-repo `pwa/` and `cli/`).
 
 **Strictly Out of Scope:**
 - `0xF2` Byte 7 `SETTING_*` bitmask UI — 7 of 8 bits (`SETTING_ACL_SLEEP_ON`..`SETTING_ANT_BIKE_SPEED_ENABLED`) are never read in firmware (`ble_ant_start()` starts all channels unconditionally), and the 8th (`SETTING_ANT_TR_PAUSE_ENABLED`) is an obsolete 2015 BLE-only TrainerRoad opcode that is **not** needed for ANT+ remote center-button resistance pause (`on_button_menu()` → `toggle_resistance_mode()` handles resistance pause unconditionally). All 8 `SETTING_*` defines and the `|=` write in `ant_fec.c:727-731` belong in Phase 7 Step 7.2 cleanup.

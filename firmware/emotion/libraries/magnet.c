@@ -279,3 +279,74 @@ uint16_t magnet_position_adjust(float pm_watts, float target_watts, float speed_
 	float p_mag_new = magnet_watts_thermal(speed_mps, current_x, drum_delta_t) + (MAG_ADJUST_GAIN * err);
 	return magnet_position_thermal(speed_mps, p_mag_new, drum_delta_t, p_target);
 }
+
+void magnet_encode_page_f5(const mag_calibration_factors_t* p_factors,
+                           float drum_delta_t,
+                           uint8_t out_page[8])
+{
+	if (out_page == NULL)
+	{
+		return;
+	}
+
+	out_page[0] = 0xF5u;
+	out_page[7] = 0xFFu;
+
+	if (p_factors == NULL)
+	{
+		memset(&out_page[1], 0xFF, 6u);
+		return;
+	}
+
+	uint16_t raw_gap = (uint16_t)p_factors->gap_offset;
+	out_page[1] = (uint8_t)(raw_gap & 0xFFu);
+	out_page[2] = (uint8_t)(raw_gap >> 8u);
+
+	out_page[3] = (p_factors->version > 0xFEu) ? 0xFFu : (uint8_t)p_factors->version;
+
+	uint16_t raw_vpk = 0xFFFFu;
+	if (isfinite(p_factors->v_pk0) &&
+	    p_factors->v_pk0 > 0.0f &&
+	    p_factors->v_pk0 < 65.535f)
+	{
+		long v_mmps = lroundf(p_factors->v_pk0 * 1000.0f);
+		if (v_mmps > 0L && v_mmps < 65535L)
+		{
+			raw_vpk = (uint16_t)v_mmps;
+		}
+	}
+	out_page[4] = (uint8_t)(raw_vpk & 0xFFu);
+	out_page[5] = (uint8_t)(raw_vpk >> 8u);
+
+	uint8_t raw_dt = 0xFFu;
+	if (isfinite(drum_delta_t))
+	{
+		if (drum_delta_t <= 0.0f)
+		{
+			raw_dt = 0u;
+		}
+		else if (drum_delta_t >= 127.0f)
+		{
+			raw_dt = 254u;
+		}
+		else
+		{
+			long dt_half = lroundf(drum_delta_t * 2.0f);
+			if (dt_half < 0L)
+			{
+				dt_half = 0L;
+			}
+			else if (dt_half > 254L)
+			{
+				dt_half = 254L;
+			}
+			raw_dt = (uint8_t)dt_half;
+		}
+	}
+	out_page[6] = raw_dt;
+}
+
+void magnet_fill_page_f5(uint8_t out_page[8])
+{
+	magnet_encode_page_f5(mp_mag_calibration_factors, m_drum_delta_t, out_page);
+}

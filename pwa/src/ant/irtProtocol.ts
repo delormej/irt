@@ -1,7 +1,7 @@
 /**
  * Inside Ride (IRT) ANT+ protocol encoders & decoders.
  * Supports:
- *   - Modern FE-C rollers (deviceType 0x11, period 8192, pages 0xF0/0xF1/0xF2/0xF3/0xF4/0x37/0x30/0x31/0x33)
+ *   - Modern FE-C rollers (deviceType 0x11, period 8192, pages 0xF0/0xF1/0xF2/0xF3/0xF4/0xF5/0x37/0x30/0x31/0x32/0x33/0x36/0x47)
  *   - External ANT+ Bike Power meters on Channel 1 (deviceType 0x0B, period 8182, pages 0x10/0x11/0x12)
  */
 
@@ -29,7 +29,9 @@ export const AntPage = {
   SPECIFIC_TRAINER_DATA: 0x19,
   BASIC_RESISTANCE: 0x30,
   TARGET_POWER: 0x31,
+  WIND_RESISTANCE: 0x32,
   TRACK_RESISTANCE: 0x33,
+  FE_CAPABILITIES: 0x36,
   USER_CONFIGURATION: 0x37,
   REQUEST_DATA: 0x46,
   COMMAND_STATUS: 0x47,
@@ -41,6 +43,7 @@ export const AntPage = {
   IRT_SETTINGS: 0xf2,
   IRT_POWER_ADJUST: 0xf3,
   IRT_DIAGNOSTICS: 0xf4,
+  IRT_MAG_CAL: 0xf5,
 } as const;
 
 export const BootResetReasonBit = {
@@ -80,18 +83,53 @@ export const IrtSetParameterSubpage = {
 } as const;
 
 export const SERVO_LIMITS = {
+  PWM_PULSE_MIN: 699,
+  PWM_PULSE_MAX: 2107,
   MAX_RESISTANCE: 800,
   MIN_RESISTANCE: 1600,
   PARKED_OFF: 2000,
 } as const;
 
-export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'grade';
+export const MIN_WIND_SPEC_FW = '2.1.5';
+export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
+
+function parseSemverParts(version: string | undefined): [number, number, number] | null {
+  if (!version) return null;
+  const trimmed = version.trim();
+  if (!/^\d+\.\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const parts = trimmed.split('.').map(Number);
+  return [parts[0], parts[1], parts[2] ?? 0];
+}
+
+/**
+ * Strict semver comparison (`swRevision >= minVersion`).
+ * Fails closed (`false`) when `swRevision` is missing, empty, or malformed.
+ */
+export function isFirmwareAtLeast(swRevision: string | undefined, minVersion: string): boolean {
+  const actual = parseSemverParts(swRevision);
+  const min = parseSemverParts(minVersion);
+  if (!actual || !min) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (actual[i] !== min[i]) return actual[i] > min[i];
+  }
+  return true;
+}
+
+export function supportsStandardWindSpeed(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_WIND_SPEC_FW);
+}
+
+export function supportsNegativeServoOffset(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_NEG_SERVO_OFFSET_FW);
+}
+
+export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'simulation';
 
 export const RESISTANCE_MODE_LABELS: Record<number, string> = {
   0: 'Basic / %',
   1: 'Standard / Servo',
   2: 'ERG',
-  3: 'Sim / Grade',
+  3: 'Simulation',
 };
 
 /**
@@ -100,7 +138,7 @@ export const RESISTANCE_MODE_LABELS: Record<number, string> = {
  *   0 = RESISTANCE_SET_PERCENT  (Basic / %)
  *   1 = RESISTANCE_SET_STANDARD (Standard levels 0–9; boot default)
  *   2 = RESISTANCE_SET_ERG      (ERG / Target Power)
- *   3 = RESISTANCE_SET_SIM      (Sim / Grade)
+ *   3 = RESISTANCE_SET_SIM      (Simulation)
  */
 export function resistanceModeToTrainerMode(mode?: number): TrainerMode | null {
   switch (mode) {
@@ -111,7 +149,7 @@ export function resistanceModeToTrainerMode(mode?: number): TrainerMode | null {
     case 2:
       return 'erg';
     case 3:
-      return 'grade';
+      return 'simulation';
     default:
       return null;
   }
@@ -164,6 +202,42 @@ export interface FecPowerAdjustSettings {
   averageSeconds: number;
   servoSmoothingSteps: number;
   minAdjustSpeedMps: number;
+}
+
+export interface FecMagCal {
+  gapOffset: number;
+  kGap: number;
+  uninitialized: boolean;
+  version?: number;
+  vPk0Mps?: number;
+  drumDeltaTC?: number;
+}
+
+export interface FecWindResistance {
+  windCoeffKgPerM?: number;
+  windSpeedKmh?: number;
+  draftingFactor?: number;
+}
+
+export interface FecTrackResistance {
+  gradePct?: number;
+  crr?: number;
+}
+
+export interface FecCapabilities {
+  maxResistanceN?: number;
+  basicResistanceSupported: boolean;
+  targetPowerSupported: boolean;
+  simulationSupported: boolean;
+  rawCapabilities: number;
+}
+
+export interface FecCommandStatus {
+  lastCommandId: number;
+  sequence: number;
+  status: number;
+  statusLabel: string;
+  data: [number, number, number, number];
 }
 
 export interface BootDiagnostics {
@@ -247,6 +321,15 @@ function readU16LE(b: ArrayLike<number>, offset: number): number {
   return (b[offset] | (b[offset + 1] << 8)) & 0xffff;
 }
 
+/**
+ * Read a 15-bit little-endian two's complement signed integer from bits 14..0
+ * (bit 15 is used as the Page 0xF2 persist flag on RX / sign extension on TX).
+ */
+function readS15LE(b: ArrayLike<number>, offset: number): number {
+  const raw = readU16LE(b, offset) & 0x7fff;
+  return (raw & 0x4000) !== 0 ? raw - 0x8000 : raw;
+}
+
 export function decodeIrtExtraInfo(data: ArrayLike<number>): IrtExtraInfo {
   const page = data[0];
   if (page !== AntPage.IRT_EXTRA_INFO) {
@@ -301,8 +384,101 @@ export function decodeFecIrtSettings(data: ArrayLike<number>): FecIrtSettings {
   return {
     drag: readU16LE(data, 1) / 1_000_000,
     rr: readU16LE(data, 3) / 1_000,
-    servoOffset: readU16LE(data, 5) & 0x7fff,
+    servoOffset: readS15LE(data, 5),
     settingsFlags: data[7],
+  };
+}
+
+const COMMAND_STATUS_LABELS: Record<number, string> = {
+  0: 'Pass',
+  1: 'Fail',
+  2: 'Not Supported',
+  3: 'Rejected',
+  4: 'Pending',
+  0xff: 'Uninitialized',
+};
+
+/**
+ * Decode ANT+ FE-C Page 0x32 (Wind Resistance).
+ * Uses standard ANT+ FE-C offset-127 wind speed encoding (0..254 => -127..+127 km/h, 0xFF => invalid).
+ */
+export function decodeWindResistance(data: ArrayLike<number>): FecWindResistance {
+  if (data.length < 8) {
+    throw new Error(`Wind resistance payload too short (${data.length} < 8)`);
+  }
+  if (data[0] !== AntPage.WIND_RESISTANCE) {
+    throw new Error(`Unexpected wind resistance page 0x${data[0].toString(16)}`);
+  }
+  const rawCoeff = data[5] & 0xff;
+  const rawSpeed = data[6] & 0xff;
+  const rawDraft = data[7] & 0xff;
+  return {
+    windCoeffKgPerM: rawCoeff <= 186 ? Number((rawCoeff * 0.01).toFixed(2)) : undefined,
+    windSpeedKmh: rawSpeed === 0xff ? undefined : rawSpeed - 127,
+    draftingFactor: rawDraft <= 100 ? Number((rawDraft * 0.01).toFixed(2)) : undefined,
+  };
+}
+
+/**
+ * Decode ANT+ FE-C Page 0x33 (Track Resistance).
+ */
+export function decodeTrackResistance(data: ArrayLike<number>): FecTrackResistance {
+  if (data.length < 8) {
+    throw new Error(`Track resistance payload too short (${data.length} < 8)`);
+  }
+  if (data[0] !== AntPage.TRACK_RESISTANCE) {
+    throw new Error(`Unexpected track resistance page 0x${data[0].toString(16)}`);
+  }
+  const rawGrade = readU16LE(data, 5);
+  const rawCrr = data[7] & 0xff;
+  return {
+    gradePct:
+      rawGrade === 0xffff || rawGrade > 40000
+        ? undefined
+        : Number((rawGrade * 0.01 - 200.0).toFixed(2)),
+    crr: rawCrr === 0xff ? undefined : Number((rawCrr * 0.00005).toFixed(5)),
+  };
+}
+
+/**
+ * Decode ANT+ FE-C Page 0x36 (FE Capabilities).
+ * Ignores reserved bytes 1..4 so both <= v2.1.4 (0x00) and v2.1.5+ (0xFF) decode identically.
+ */
+export function decodeFeCapabilities(data: ArrayLike<number>): FecCapabilities {
+  if (data.length < 8) {
+    throw new Error(`FE capabilities payload too short (${data.length} < 8)`);
+  }
+  if (data[0] !== AntPage.FE_CAPABILITIES) {
+    throw new Error(`Unexpected FE capabilities page 0x${data[0].toString(16)}`);
+  }
+  const rawMax = readU16LE(data, 5);
+  const rawCapabilities = data[7] & 0xff;
+  return {
+    maxResistanceN: rawMax === 0xffff ? undefined : rawMax,
+    basicResistanceSupported: (rawCapabilities & 0x01) !== 0,
+    targetPowerSupported: (rawCapabilities & 0x02) !== 0,
+    simulationSupported: (rawCapabilities & 0x04) !== 0,
+    rawCapabilities,
+  };
+}
+
+/**
+ * Decode ANT+ FE-C Page 0x47 (Command Status).
+ */
+export function decodeCommandStatus(data: ArrayLike<number>): FecCommandStatus {
+  if (data.length < 8) {
+    throw new Error(`Command status payload too short (${data.length} < 8)`);
+  }
+  if (data[0] !== AntPage.COMMAND_STATUS) {
+    throw new Error(`Unexpected command status page 0x${data[0].toString(16)}`);
+  }
+  const status = data[3] & 0xff;
+  return {
+    lastCommandId: data[1] & 0xff,
+    sequence: data[2] & 0xff,
+    status,
+    statusLabel: COMMAND_STATUS_LABELS[status] ?? `Unknown (${status})`,
+    data: [data[4] & 0xff, data[5] & 0xff, data[6] & 0xff, data[7] & 0xff],
   };
 }
 
@@ -330,6 +506,34 @@ export function decodeFecPowerAdjust(data: ArrayLike<number>): FecPowerAdjustSet
     averageSeconds: data[4],
     servoSmoothingSteps: data[5],
     minAdjustSpeedMps: data[6],
+  };
+}
+
+export function decodeFecMagCal(data: ArrayLike<number>): FecMagCal {
+  if (data.length < 8) {
+    throw new Error(`Magnet calibration payload too short (${data.length} < 8)`);
+  }
+  const page = data[0];
+  if (page !== AntPage.IRT_MAG_CAL) {
+    throw new Error(`Unexpected magnet calibration page 0x${page.toString(16)}`);
+  }
+  const rawGap = readU16LE(data, 1);
+  const gapOffset = rawGap >= 0x8000 ? rawGap - 0x10000 : rawGap;
+  const uninitialized = gapOffset === -1;
+  const kGap =
+    gapOffset === 0 || gapOffset === -1
+      ? 1.0
+      : Math.min(2.5, Math.max(0.25, 1.0 + gapOffset / 1000.0));
+  const rawVersion = data[3] & 0xff;
+  const rawV = readU16LE(data, 4);
+  const rawDeltaT = data[6] & 0xff;
+  return {
+    gapOffset,
+    kGap,
+    uninitialized,
+    version: rawVersion === 0xff ? undefined : rawVersion,
+    vPk0Mps: rawV === 0xffff ? undefined : rawV / 1000,
+    drumDeltaTC: rawDeltaT === 0xff ? undefined : rawDeltaT * 0.5,
   };
 }
 
@@ -677,8 +881,11 @@ export function encodeTargetPower(watts: number): Uint8Array {
 }
 
 export function encodeTrackResistance(gradePct: number, crr = 0.004): Uint8Array {
-  if (gradePct < -200 || gradePct > 200) {
+  if (!Number.isFinite(gradePct) || gradePct < -200 || gradePct > 200) {
     throw new RangeError(`Grade must be -200..200%, got ${gradePct}`);
+  }
+  if (!Number.isFinite(crr) || crr < 0 || crr > 0.0127) {
+    throw new RangeError(`Crr must be 0..0.0127, got ${crr}`);
   }
   const simGrade = Math.round(gradePct * 100) + 20000;
   const simCrr = Math.round(crr / 0.00005) & 0xff;
@@ -692,6 +899,90 @@ export function encodeTrackResistance(gradePct: number, crr = 0.004): Uint8Array
     (simGrade >> 8) & 0xff,
     simCrr,
   ]);
+}
+
+/**
+ * Encode ANT+ FE-C Page 0x32 (Wind Resistance) using standard offset-127 wind speed.
+ * Omitted fields encode as 0xFF (use trainer default).
+ */
+export function encodeWindResistance(opts: {
+  windCoeffKgPerM?: number;
+  windSpeedKmh?: number;
+  draftingFactor?: number;
+}): Uint8Array {
+  let rawCoeff = 0xff;
+  if (opts.windCoeffKgPerM !== undefined) {
+    if (!Number.isFinite(opts.windCoeffKgPerM) || opts.windCoeffKgPerM < 0 || opts.windCoeffKgPerM > 1.86) {
+      throw new RangeError(`Wind coefficient must be 0..1.86 kg/m, got ${opts.windCoeffKgPerM}`);
+    }
+    rawCoeff = Math.round(opts.windCoeffKgPerM * 100) & 0xff;
+  }
+
+  let rawSpeed = 0xff;
+  if (opts.windSpeedKmh !== undefined) {
+    if (!Number.isFinite(opts.windSpeedKmh) || opts.windSpeedKmh < -127 || opts.windSpeedKmh > 127) {
+      throw new RangeError(`Wind speed must be -127..+127 km/h, got ${opts.windSpeedKmh}`);
+    }
+    rawSpeed = (Math.round(opts.windSpeedKmh) + 127) & 0xff;
+  }
+
+  let rawDraft = 0xff;
+  if (opts.draftingFactor !== undefined) {
+    if (!Number.isFinite(opts.draftingFactor) || opts.draftingFactor < 0 || opts.draftingFactor > 1.0) {
+      throw new RangeError(`Drafting factor must be 0..1.00, got ${opts.draftingFactor}`);
+    }
+    rawDraft = Math.round(opts.draftingFactor * 100) & 0xff;
+  }
+
+  return new Uint8Array([
+    AntPage.WIND_RESISTANCE,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    rawCoeff,
+    rawSpeed,
+    rawDraft,
+  ]);
+}
+
+/**
+ * Encode IRT vendor Page 0xF0 / 0x67 / Subpage 27 (0x1B) — Put roller into deep sleep.
+ */
+export function encodeDeviceSleep(): Uint8Array {
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.SLEEP,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode IRT vendor Page 0xF0 / 0x67 / Subpage 21 (0x15) — Toggle battery charger (blind toggle).
+ */
+export function encodeToggleCharger(): Uint8Array {
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.CHARGER,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode IRT vendor Page 0xF0 / 0x65 — Toggle Power Meter background scanning (debug command).
+ */
+export function encodeToggleBgScan(): Uint8Array {
+  return encodeIrtSpecificCommand(IrtCommand.TOGGLE_BG_SCAN);
 }
 
 export function encodeRequestDataPage(pageNumber: number, subpage = 0xff): Uint8Array {
@@ -716,6 +1007,9 @@ export function encodeRequestDataPage(pageNumber: number, subpage = 0xff): Uint8
 export function encodeFecWriteGapOffset(gapOffset: number): Uint8Array {
   if (!Number.isFinite(gapOffset) || !Number.isInteger(gapOffset) || gapOffset < -750 || gapOffset > 1500) {
     throw new RangeError(`Gap offset must be a whole number in -750..1500, got ${gapOffset}`);
+  }
+  if (gapOffset === -1) {
+    throw new RangeError('-1 is reserved (uninitialized flash sentinel)');
   }
   const raw = gapOffset & 0xffff;
   return new Uint8Array([
@@ -752,7 +1046,20 @@ export function encodeFecWriteIrtSettings(opts: {
     buf[4] = (r >> 8) & 0xff;
   }
   if (opts.servoOffset !== undefined) {
-    const o = Math.round(opts.servoOffset) & 0x7fff;
+    if (
+      !Number.isFinite(opts.servoOffset) ||
+      !Number.isInteger(opts.servoOffset) ||
+      opts.servoOffset < -500 ||
+      opts.servoOffset > 500
+    ) {
+      throw new RangeError(
+        `Servo offset must be a whole number in -500..500, got ${opts.servoOffset}`,
+      );
+    }
+    if (opts.servoOffset === -1) {
+      throw new RangeError('-1 is reserved (omit/uninitialized sentinel); use -2 or 0');
+    }
+    const o = opts.servoOffset & 0x7fff;
     buf[5] = o & 0xff;
     buf[6] = (o >> 8) & 0x7f;
   }

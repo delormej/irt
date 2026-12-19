@@ -1258,12 +1258,21 @@ static void on_set_parameter(uint8_t* buffer)
 			break;
 
 		case IRT_MSG_SUBPAGE_GAP_OFFSET:
-			memcpy(&mp_user_profile->ca_mag_factors.gap_offset, &buffer[IRT_MSG_PAGE2_DATA_INDEX], sizeof(uint16_t));
+		{
+			int16_t raw_offset = 0;
+			memcpy(&raw_offset, &buffer[IRT_MSG_PAGE2_DATA_INDEX], sizeof(raw_offset));
+			if (raw_offset == (int16_t)MAG_GAP_OFFSET_UNINIT)
+			{
+				raw_offset = 0;
+			}
+			mp_user_profile->ca_mag_factors.gap_offset = raw_offset;
+			mp_user_profile->ca_mag_factors.version    = MAG_CAL_VERSION;
 			LOG("[MAIN] on_set_parameter ca_gap_offset:%i\r\n", mp_user_profile->ca_mag_factors.gap_offset);
 			magnet_init(&mp_user_profile->ca_mag_factors);
 			// Schedule update to the user profile.
 			user_profile_store();
 			break;
+		}
 
 		default:
 			LOG("[MAIN] on_set_parameter: Invalid setting, skipping. \r\n");

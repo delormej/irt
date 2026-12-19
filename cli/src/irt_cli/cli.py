@@ -16,18 +16,26 @@ from .protocol import (
     PAGE_COMMAND_STATUS,
     PAGE_GENERAL_FE_DATA,
     PAGE_IRT_EXTRA_INFO,
+    PAGE_IRT_MAG_CAL,
     PAGE_SPECIFIC_TRAINER_DATA,
     IrtExtraInfo,
+    IrtMagCal,
     decode_command_status,
     decode_general_fe_data,
     decode_irt_extra_info,
+    decode_irt_mag_cal,
     decode_specific_trainer_data,
     encode_basic_resistance,
     encode_blink_led,
+    encode_device_sleep,
     encode_irt_specific_command,
     encode_request_data_page,
+    encode_set_gap_offset,
     encode_set_servo_position,
     encode_target_power,
+    encode_toggle_charger,
+    encode_track_resistance,
+    encode_wind_resistance,
 )
 
 DEVICE_TYPE_NAMES = {
@@ -66,6 +74,19 @@ def _format_extra(info: IrtExtraInfo) -> str:
         f"servo_position={info.servo_position}  target={info.target}  "
         f"mode={info.resistance_mode}  flywheel_revs={info.flywheel_revs}  "
         f"temp={info.temperature}  pm_connected={pm}"
+    )
+
+
+def _format_mag_cal(cal: IrtMagCal) -> str:
+    gap_str = f"+{cal.gap_offset}" if cal.gap_offset > 0 else str(cal.gap_offset)
+    uninit = "yes" if cal.uninitialized else "no"
+    ver = str(cal.version) if cal.version is not None else "n/a"
+    v_pk0 = f"{cal.v_pk0_mps:.3f} m/s" if cal.v_pk0_mps is not None else "n/a"
+    delta_t = f"{cal.drum_delta_t_c:.1f} C" if cal.drum_delta_t_c is not None else "n/a"
+    return (
+        f"gap_offset={gap_str}  k_gap={cal.k_gap:.3f}  "
+        f"uninitialized={uninit}  version={ver}  "
+        f"v_pk0_mps={v_pk0}  drum_delta_t_c={delta_t}"
     )
 
 
@@ -198,6 +219,184 @@ def _cmd_simple_ack(args: argparse.Namespace, label: str, payload: list[int]) ->
     return 0
 
 
+def _cmd_sleep(args: argparse.Namespace) -> int:
+    payload = encode_device_sleep()
+    tracking = threading.Event()
+
+    def _on_page(_data: list[int]) -> None:
+        tracking.set()
+
+    with IrtFecClient(device_id=args.device_id, on_page=_on_page) as client:
+        if not tracking.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting to lock onto channel.",
+                file=sys.stderr,
+            )
+            return 1
+        hex_payload = " ".join(f"{b:02X}" for b in payload)
+        print(f"Sending device_sleep -> [{hex_payload}]")
+        try:
+            client.send_acknowledged(payload, retries=2)
+        except AntStickError:
+            raise
+        except RuntimeError:
+            # Firmware enters sd_power_system_off() immediately on RX, so the
+            # ACK transfer may fail/timeout even though the roller powered down.
+            pass
+    print(
+        "Sleep command sent. Roller is powering down "
+        "(press physical board button to wake)."
+    )
+    return 0
+
+
+def _cmd_charger(args: argparse.Namespace) -> int:
+    rc = _cmd_simple_ack(args, "toggle_charger", encode_toggle_charger())
+    if rc == 0:
+        print(
+            "Charger toggle sent (blind toggle — no-op without battery charger hardware)."
+        )
+    return rc
+
+
+def _cmd_sim(args: argparse.Namespace) -> int:
+    has_wind = any(v is not None for v in (args.wind_coeff, args.wind_speed, args.drafting))
+    has_track = any(v is not None for v in (args.grade, args.crr))
+    if not has_wind and not has_track:
+        raise ValueError(
+            "Specify at least one simulation parameter "
+            "(--grade, --crr, --wind-speed, --wind-coeff, or --drafting)."
+        )
+
+    # Validate and encode payloads before opening USB hardware.
+    wind_payload = (
+        encode_wind_resistance(
+            wind_coeff_kg_per_m=args.wind_coeff,
+            wind_speed_kmh=args.wind_speed,
+            drafting_factor=args.drafting,
+        )
+        if has_wind
+        else None
+    )
+    track_payload = (
+        encode_track_resistance(grade_pct=args.grade, crr=args.crr)
+        if has_track
+        else None
+    )
+
+    tracking = threading.Event()
+
+    def _on_page(_data: list[int]) -> None:
+        tracking.set()
+
+    with IrtFecClient(device_id=args.device_id, on_page=_on_page) as client:
+        if not tracking.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting to lock onto channel.",
+                file=sys.stderr,
+            )
+            return 1
+
+        if wind_payload is not None:
+            hex_wind = " ".join(f"{b:02X}" for b in wind_payload)
+            print(f"Sending wind_resistance (0x32) -> [{hex_wind}]")
+            client.send_acknowledged(wind_payload)
+            print("Acknowledged by device.")
+
+        if wind_payload is not None and track_payload is not None:
+            time.sleep(0.15)
+
+        if track_payload is not None:
+            hex_track = " ".join(f"{b:02X}" for b in track_payload)
+            print(f"Sending track_resistance (0x33) -> [{hex_track}]")
+            client.send_acknowledged(track_payload)
+            print("Acknowledged by device.")
+
+    return 0
+
+
+def _cmd_mag_cal(args: argparse.Namespace) -> int:
+    write_payload: list[int] | None = None
+    if args.set is not None:
+        # Validate gap_offset before opening USB hardware.
+        write_payload = encode_set_gap_offset(args.set)
+
+    tracking = threading.Event()
+    accept_mag_cal = threading.Event()
+    got_mag_cal = threading.Event()
+    latest_cal: list[IrtMagCal] = []
+
+    def _on_page(data: list[int]) -> None:
+        tracking.set()
+        if data[0] == PAGE_IRT_MAG_CAL and accept_mag_cal.is_set():
+            latest_cal.append(decode_irt_mag_cal(data))
+            got_mag_cal.set()
+
+    target_desc = f"device_id={args.device_id}" if args.device_id else "first matching FE-C roller"
+    print(f"Connecting to {target_desc} via FE-C (0x11)...")
+
+    with IrtFecClient(device_id=args.device_id, on_page=_on_page) as client:
+        if not tracking.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting to lock onto channel.",
+                file=sys.stderr,
+            )
+            return 1
+
+        if write_payload is not None:
+            hex_payload = " ".join(f"{b:02X}" for b in write_payload)
+            print(f"Sending set_gap_offset({args.set}) -> [{hex_payload}]")
+            client.send_acknowledged(write_payload)
+            print("Acknowledged by device.")
+
+            if args.no_verify:
+                return 0
+
+            time.sleep(0.4)
+            accept_mag_cal.set()
+            try:
+                client.send_acknowledged(
+                    encode_request_data_page(PAGE_IRT_MAG_CAL), retries=2
+                )
+            except RuntimeError:
+                pass
+
+            if not got_mag_cal.wait(timeout=args.timeout):
+                print(
+                    f"Warning: timed out after {args.timeout:.1f}s waiting for magnet "
+                    "calibration readback (page 0xF5). Page 0xF5 requires FW >= 2.1.4 "
+                    "(FW <= 2.1.3 is write-only).",
+                    file=sys.stderr,
+                )
+                return 0
+
+            cal = latest_cal[-1]
+            print(f"[MAG 0x{PAGE_IRT_MAG_CAL:02X}] {_format_mag_cal(cal)}")
+            if cal.gap_offset != args.set:
+                print(
+                    f"Warning: readback gap_offset={cal.gap_offset} does not match "
+                    f"requested {args.set}.",
+                    file=sys.stderr,
+                )
+                return 1
+            return 0
+
+        accept_mag_cal.set()
+        client.send_acknowledged(encode_request_data_page(PAGE_IRT_MAG_CAL))
+        if not got_mag_cal.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting for magnet calibration "
+                "(page 0xF5). Page 0xF5 requires FW >= 2.1.4 "
+                "(FW <= 2.1.3 is write-only).",
+                file=sys.stderr,
+            )
+            return 1
+
+        cal = latest_cal[-1]
+        print(f"[MAG 0x{PAGE_IRT_MAG_CAL:02X}] {_format_mag_cal(cal)}")
+        return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="irt",
@@ -227,6 +426,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit right after ACK without waiting for updated servo telemetry",
     )
 
+    p_mag_cal = sub.add_parser(
+        "mag-cal",
+        help="Read (page 0xF5) or write (0xF0/0x67) magnet calibration gap_offset",
+    )
+    _add_conn_args(p_mag_cal)
+    p_mag_cal.add_argument(
+        "--set",
+        type=int,
+        default=None,
+        metavar="OFFSET",
+        help="Write magnet gap_offset in 0.1%% steps (-750..1500, -1 reserved)",
+    )
+    p_mag_cal.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="With --set, exit right after ACK without requesting page 0xF5 readback",
+    )
+
     p_blink = sub.add_parser("blink", help="Blink the IRT device LED")
     _add_conn_args(p_blink)
 
@@ -237,6 +454,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_pwr = sub.add_parser("power", help="Set FE-C ERG target power in watts")
     p_pwr.add_argument("watts", type=float, help="Target power in watts (0..4000)")
     _add_conn_args(p_pwr)
+
+    p_sim = sub.add_parser(
+        "sim",
+        help="Set FE-C simulation parameters (track 0x33 and/or wind 0x32)",
+    )
+    p_sim.add_argument("--grade", type=float, default=None, help="Simulated road grade in percent (-200..200)")
+    p_sim.add_argument("--crr", type=float, default=None, help="Rolling resistance coefficient Crr (0..0.0127)")
+    p_sim.add_argument("--wind-speed", type=float, default=None, help="Wind speed in km/h (-127..127; + headwind)")
+    p_sim.add_argument("--wind-coeff", type=float, default=None, help="Wind resistance coefficient CdA*rho in kg/m (0..1.86)")
+    p_sim.add_argument("--drafting", type=float, default=None, help="Drafting factor (0.00..1.00)")
+    _add_conn_args(p_sim)
+
+    p_sleep = sub.add_parser(
+        "sleep",
+        help="Put the IRT roller into deep sleep (press physical board button to wake)",
+    )
+    _add_conn_args(p_sleep)
+
+    p_charger = sub.add_parser(
+        "charger",
+        help="Toggle the IRT battery charger (blind toggle; no-op without charger hardware)",
+    )
+    _add_conn_args(p_charger)
 
     p_dfu = sub.add_parser("dfu", help="Flash firmware (.zip or .bin) over Nordic Legacy BLE DFU")
     p_dfu.add_argument("file", help="Path to Nordic DFU .zip package or raw .bin file")
@@ -308,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_status(args)
         if args.command == "servo":
             return _cmd_servo(args)
+        if args.command == "mag-cal":
+            return _cmd_mag_cal(args)
         if args.command == "blink":
             return _cmd_simple_ack(args, "blink_led", encode_blink_led())
         if args.command == "resistance":
@@ -322,6 +564,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"target_power({args.watts}W)",
                 encode_target_power(args.watts),
             )
+        if args.command == "sim":
+            return _cmd_sim(args)
+        if args.command == "sleep":
+            return _cmd_sleep(args)
+        if args.command == "charger":
+            return _cmd_charger(args)
         if args.command == "dfu":
             pkg = load_dfu_package(args.file)
             if args.reboot:

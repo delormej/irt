@@ -81,4 +81,12 @@ uint16_t magnet_position_adjust(float pm_watts, float target_watts, float speed_
                                 uint16_t current_x, float drum_delta_t, float accel_mps2,
                                 target_power_e* p_target);
 
+/**@brief	Encodes ANT+ manufacturer page 0xF5 (magnet calibration readback). */
+void magnet_encode_page_f5(const mag_calibration_factors_t* p_factors,
+                           float drum_delta_t,
+                           uint8_t out_page[8]);
+
+/**@brief	Fills ANT+ page 0xF5 from the active magnet calibration and drum temperature. */
+void magnet_fill_page_f5(uint8_t out_page[8]);
+
 #endif /* MAGNET_H_ */

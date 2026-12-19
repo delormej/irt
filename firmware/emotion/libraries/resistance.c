@@ -28,8 +28,6 @@
 
 #define MIN_THRESHOLD_MOVE		2		// Minimum threshold for a servo move (in servo positions)
 
-#define ACTUAL_SERVO_POS(POS)	((POS) + mp_user_profile->servo_offset)
-
 #define PM_OFFSET_GAIN				0.5f
 #define MAX_PM_UPDATE_ACCEL_MPS2	0.6f
 #define MIN_PM_AVG_SPAN_S			1.0f
@@ -146,6 +144,19 @@ irt_resistance_state_t* resistance_init(uint32_t servo_pin_number,
 	return &m_resistance_state;
 }
 
+static uint16_t clamp_user_servo_pos(int32_t user_pos)
+{
+	if (user_pos < 0)
+	{
+		return 0u;
+	}
+	if (user_pos > (int32_t)MAGNET_POSITION_OFF)
+	{
+		return MAGNET_POSITION_OFF;
+	}
+	return (uint16_t)user_pos;
+}
+
 /**@brief		Gets the current user friendly magnet position, 
  * 				integrating any servo offset.
  */
@@ -153,9 +164,11 @@ uint16_t resistance_servo_position()
 {
 	uint16_t raw_servo_position = pwm_get_servo_position();
 	if (raw_servo_position > 0 && raw_servo_position != MAGNET_POSITION_OFF)
-		return raw_servo_position - mp_user_profile->servo_offset;
-	else
-		return MAGNET_POSITION_OFF;
+	{
+		return clamp_user_servo_pos(
+			(int32_t)raw_servo_position - (int32_t)mp_user_profile->servo_offset);
+	}
+	return MAGNET_POSITION_OFF;
 }
 	
 /**@brief		Gets the current resistance state object.
@@ -194,23 +207,46 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 	 * Adjusted offset for the 2,000 - 1,000 range is -301, but since testing was done at -50,
 	 * the new baseline offset is 351 for a servo that is factory calibrated to 1,451.
 	*/
-	if (servo_pos != MAGNET_POSITION_MIN_RESISTANCE &&
-		(servo_pos + mp_user_profile->servo_offset) > MAGNET_POSITION_OFF)
+	if (servo_pos == MAGNET_POSITION_OFF)
 	{
-		// Don't go beyond max magnet position, even after adjusting for servo offset.
-		servo_pos = MAGNET_POSITION_OFF;
+		// Keep MAGNET_POSITION_OFF (2000) pinned as physical park regardless of servo_offset.
 		actual_servo_pos = MAGNET_POSITION_OFF;
 	}
 	else
 	{
-		if (servo_pos < MAGNET_POSITION_MAX_RESISTANCE)
-		{
-			// Adjust to the maximum resistance position.
-			servo_pos = MAGNET_POSITION_MAX_RESISTANCE;
-		}
+		int32_t offset = (int32_t)mp_user_profile->servo_offset;
+		int32_t actual = (int32_t)servo_pos + offset;
 
-		// Adjust to the actual position based on servo offset.
-		actual_servo_pos = ACTUAL_SERVO_POS(servo_pos);
+		if (servo_pos != MAGNET_POSITION_MIN_RESISTANCE &&
+			actual > (int32_t)MAGNET_POSITION_OFF)
+		{
+			// Don't go beyond max magnet position, even after adjusting for servo offset.
+			servo_pos = MAGNET_POSITION_OFF;
+			actual_servo_pos = MAGNET_POSITION_OFF;
+		}
+		else
+		{
+			if (servo_pos < MAGNET_POSITION_MAX_RESISTANCE)
+			{
+				// Adjust to the maximum resistance position.
+				servo_pos = MAGNET_POSITION_MAX_RESISTANCE;
+			}
+
+			// Adjust to the actual position based on servo offset and clamp to hardware PWM limits.
+			actual = (int32_t)servo_pos + offset;
+			if (actual < (int32_t)PWM_PULSE_MIN)
+			{
+				actual = (int32_t)PWM_PULSE_MIN;
+				servo_pos = clamp_user_servo_pos(actual - offset);
+			}
+			else if (actual > (int32_t)PWM_PULSE_MAX)
+			{
+				actual = (int32_t)PWM_PULSE_MAX;
+				servo_pos = clamp_user_servo_pos(actual - offset);
+			}
+
+			actual_servo_pos = (uint16_t)actual;
+		}
 	}
 
 	// Check if we actually need to move.

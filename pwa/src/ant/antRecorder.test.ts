@@ -423,4 +423,99 @@ describe('AntSessionRecorder', () => {
       },
     });
   });
+
+  it('decodes Page 0xF5 magnet calibration packets for trainer and ignores them for power_meter', () => {
+    // GV-2: gap_offset=+120, version=2, v_pk0=7.195, drum_delta_t=15.0
+    const gv2 = new Uint8Array([0xf5, 0x78, 0x00, 0x02, 0x1b, 0x1c, 0x1e, 0xff]);
+    const trainerDecoded = decodeAntPacketForLog(gv2, DeviceType.FEC, 'trainer');
+    expect(trainerDecoded).toEqual({
+      gapOffset: 120,
+      kGap: 1.12,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 15.0,
+    });
+
+    const pmDecoded = decodeAntPacketForLog(gv2, DeviceType.BIKE_POWER, 'power_meter');
+    expect(pmDecoded).toBeUndefined();
+  });
+
+  it('persists fecMagCal in session start and meta records', async () => {
+    const recorder = new AntSessionRecorder();
+    const startMs = 1_700_000_000_000;
+    const initialMagCal = {
+      gapOffset: 0,
+      kGap: 1.0,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 0.0,
+    };
+    const updatedMagCal = {
+      gapOffset: 120,
+      kGap: 1.12,
+      uninitialized: false,
+      version: 2,
+      vPk0Mps: 7.195,
+      drumDeltaTC: 15.0,
+    };
+
+    await recorder.start(emptyMeta({ fecMagCal: initialMagCal }), {
+      preferStream: false,
+      nowMs: startMs,
+    });
+    recorder.recordMeta(emptyMeta({ fecMagCal: updatedMagCal }), startMs + 500);
+
+    const res = await recorder.stop(startMs + 1000);
+    const records = res.jsonlContent!
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+
+    expect(records[0].fecMagCal).toEqual(initialMagCal);
+    expect(records[1].fecMagCal).toEqual(updatedMagCal);
+  });
+
+  it('decodes Pages 0x32 (Wind), 0x33 (Track), 0x36 (FE Capabilities), and 0x47 (Command Status) in decodeAntPacketForLog', () => {
+    // GV-2 Wind Resistance
+    const wind = new Uint8Array([0x32, 0xff, 0xff, 0xff, 0xff, 0x00, 0x93, 0x41]);
+    expect(decodeAntPacketForLog(wind, DeviceType.FEC, 'trainer')).toEqual({
+      windCoeffKgPerM: 0,
+      windSpeedKmh: 20,
+      draftingFactor: 0.65,
+    });
+    expect(decodeAntPacketForLog(wind, DeviceType.BIKE_POWER, 'power_meter')).toBeUndefined();
+
+    // GV-5 Track Resistance
+    const track = new Uint8Array([0x33, 0xff, 0xff, 0xff, 0xff, 0x4c, 0x4f, 0x50]);
+    const decTrack = decodeAntPacketForLog(track, DeviceType.FEC, 'trainer');
+    expect(decTrack?.gradePct).toBeCloseTo(3.0, 2);
+    expect(decTrack?.crr).toBeCloseTo(0.004, 5);
+    expect(decodeAntPacketForLog(track, DeviceType.BIKE_POWER, 'power_meter')).toBeUndefined();
+
+    // GV-8 FE Capabilities (both v2.1.5 and <=2.1.4)
+    const capNew = new Uint8Array([0x36, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07]);
+    const capOld = new Uint8Array([0x36, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x07]);
+    for (const cap of [capNew, capOld]) {
+      expect(decodeAntPacketForLog(cap, DeviceType.FEC, 'trainer')).toEqual({
+        basicResistanceSupported: true,
+        targetPowerSupported: true,
+        simulationSupported: true,
+        rawCapabilities: 0x07,
+      });
+    }
+    expect(decodeAntPacketForLog(capNew, DeviceType.BIKE_POWER, 'power_meter')).toBeUndefined();
+
+    // GV-9 Command Status
+    const cmdStatus = new Uint8Array([0x47, 0x33, 0x00, 0x00, 0xff, 0x4c, 0x4f, 0x50]);
+    expect(decodeAntPacketForLog(cmdStatus, DeviceType.FEC, 'trainer')).toEqual({
+      lastCommandId: 0x33,
+      sequence: 0,
+      status: 0,
+      statusLabel: 'Pass',
+      data: [0xff, 0x4c, 0x4f, 0x50],
+    });
+    expect(decodeAntPacketForLog(cmdStatus, DeviceType.BIKE_POWER, 'power_meter')).toBeUndefined();
+  });
 });

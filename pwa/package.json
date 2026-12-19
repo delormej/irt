@@ -1,7 +1,7 @@
 {
   "name": "irt-pwa",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Inside Ride (IRT) ANT+ WebUSB Bench & Calibration PWA for Desktop and Android",
   "type": "module",
   "scripts": {

@@ -1,12 +1,12 @@
-# Phase 11 (Future) — Negative `servo_offset` Support
+# Phase 11 — Negative `servo_offset` Support *(Bundled into Phase 9 / `v2.1.5`)*
 
-**Status:** 📝 Planned (not yet implemented)  
+**Status:** ✅ Complete — Bundled into [Phase 9](phase-9-remaining-fec-controls-and-simulation-ui.md) (`v2.1.5`, Audited `PASS`: [Phase 9 Audit Report](../audits/phase-9-audit.md))  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** Next release after `v2.1.2` (parameterized as `MIN_NEG_SERVO_OFFSET_FW` — do not bump `emotion/Makefile` until cutting the release)  
+**Target Firmware Version:** `v2.1.5` (`MIN_NEG_SERVO_OFFSET_FW = '2.1.5'`; legacy firmware threshold is `<= v2.1.4`)  
 **In Scope:**
-- `irt/firmware/emotion/` & `irt/firmware/emotion_test/`
-- `irt_pwa/` (web app, model, validation, backup/restore, Vitest suite)
-- `irt_pwa/cli/` **and** `irt_cli/` (both Python CLI packages & pytest suites)
+- `firmware/emotion/` & `firmware/emotion_test/`
+- `pwa/` (web app, model, validation, backup/restore, Vitest suite)
+- `cli/` (`irt_cli` Python package & pytest suite)
 
 **Strictly Out of Scope:**
 - `irt_client/` (legacy Electron app)

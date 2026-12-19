@@ -4,6 +4,7 @@
 
 import {
   FecIrtSettings,
+  FecMagCal,
   FecPowerAdjustSettings,
   FecUserConfig,
   ManufacturerInfo,
@@ -23,6 +24,7 @@ export interface IrtSettingsBackup {
     irtSettings?: FecIrtSettings;
     userConfig?: FecUserConfig;
     powerAdjust?: FecPowerAdjustSettings;
+    magCal?: FecMagCal;
   };
 }
 
@@ -33,6 +35,7 @@ export function buildSettingsBackup(params: {
   fecSettings: FecIrtSettings | null;
   fecUserConfig: FecUserConfig | null;
   fecPowerAdjust: FecPowerAdjustSettings | null;
+  fecMagCal?: FecMagCal | null;
 }): IrtSettingsBackup {
   return {
     schemaVersion: 1,
@@ -47,6 +50,7 @@ export function buildSettingsBackup(params: {
       ...(params.fecSettings ? { irtSettings: params.fecSettings } : {}),
       ...(params.fecUserConfig ? { userConfig: params.fecUserConfig } : {}),
       ...(params.fecPowerAdjust ? { powerAdjust: params.fecPowerAdjust } : {}),
+      ...(params.fecMagCal ? { magCal: params.fecMagCal } : {}),
     },
   };
 }
@@ -78,7 +82,8 @@ export function parseSettingsBackup(jsonText: string): IrtSettingsBackup {
     backup.fec !== undefined &&
     (backup.fec.irtSettings !== undefined ||
       backup.fec.userConfig !== undefined ||
-      backup.fec.powerAdjust !== undefined);
+      backup.fec.powerAdjust !== undefined ||
+      backup.fec.magCal !== undefined);
 
   if (!hasFec) {
     throw new Error('Backup file contains no FE-C calibration settings.');
@@ -112,6 +117,15 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
     lines.push(
       `Power Adjust (0xF3): PM=${pmDesc}, Adj=${p.adjustSeconds}s, Avg=${p.averageSeconds}s, Smooth=${p.servoSmoothingSteps}, MinSpd=${p.minAdjustSpeedMps}`,
     );
+  }
+  const m = backup.fec.magCal;
+  if (m) {
+    if (m.uninitialized) {
+      lines.push('Mag Cal (0xF5): Uncalibrated (k_gap=1.000)');
+    } else {
+      const sign = m.gapOffset > 0 ? '+' : '';
+      lines.push(`Mag Cal (0xF5): gap_offset=${sign}${m.gapOffset} (k_gap=${m.kGap.toFixed(3)})`);
+    }
   }
 
   return lines.join('\n');

@@ -17,6 +17,7 @@ import {
   BootDiagnostics,
   DeviceType,
   FecIrtSettings,
+  FecMagCal,
   FecPowerAdjustSettings,
   FecUserConfig,
   ManufacturerInfo,
@@ -24,15 +25,20 @@ import {
   decodeBatteryStatus,
   decodeBikePowerData,
   decodeBootDiagnostics,
+  decodeCommandStatus,
+  decodeFeCapabilities,
   decodeFecCalibrationProgress,
   decodeFecCalibrationResponse,
   decodeFecIrtSettings,
+  decodeFecMagCal,
   decodeFecPowerAdjust,
   decodeFecUserConfig,
   decodeIrtExtraInfo,
   decodeManufacturerInfo,
   decodeProductInfo,
+  decodeTrackResistance,
   decodeTrainerTelemetry,
+  decodeWindResistance,
   detectMidSessionReboot,
 } from './irtProtocol';
 import { PacketLogEntry } from './webusbAnt';
@@ -54,6 +60,7 @@ export interface SessionMetadata {
   fecSettings: FecIrtSettings | null;
   fecUserConfig: FecUserConfig | null;
   fecPowerAdjust: FecPowerAdjustSettings | null;
+  fecMagCal?: FecMagCal | null;
   bootDiagnostics?: BootDiagnostics | null;
 }
 
@@ -70,6 +77,7 @@ export interface SessionStartRecord {
   fecSettings?: FecIrtSettings;
   fecUserConfig?: FecUserConfig;
   fecPowerAdjust?: FecPowerAdjustSettings;
+  fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
 }
 
@@ -86,6 +94,7 @@ export interface SessionMetaRecord {
   fecSettings?: FecIrtSettings;
   fecUserConfig?: FecUserConfig;
   fecPowerAdjust?: FecPowerAdjustSettings;
+  fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
 }
 
@@ -223,6 +232,37 @@ export function decodeAntPacketForLog(
     if (page === AntPage.IRT_DIAGNOSTICS && source !== 'power_meter') {
       return stripUndefined(decodeBootDiagnostics(data) as unknown as Record<string, unknown>);
     }
+    if (page === AntPage.IRT_MAG_CAL && source !== 'power_meter') {
+      return stripUndefined(decodeFecMagCal(data) as unknown as Record<string, unknown>);
+    }
+    if (
+      page === AntPage.WIND_RESISTANCE &&
+      source !== 'power_meter' &&
+      deviceType !== DeviceType.BIKE_POWER
+    ) {
+      return stripUndefined(decodeWindResistance(data) as unknown as Record<string, unknown>);
+    }
+    if (
+      page === AntPage.TRACK_RESISTANCE &&
+      source !== 'power_meter' &&
+      deviceType !== DeviceType.BIKE_POWER
+    ) {
+      return stripUndefined(decodeTrackResistance(data) as unknown as Record<string, unknown>);
+    }
+    if (
+      page === AntPage.FE_CAPABILITIES &&
+      source !== 'power_meter' &&
+      deviceType !== DeviceType.BIKE_POWER
+    ) {
+      return stripUndefined(decodeFeCapabilities(data) as unknown as Record<string, unknown>);
+    }
+    if (
+      page === AntPage.COMMAND_STATUS &&
+      source !== 'power_meter' &&
+      deviceType !== DeviceType.BIKE_POWER
+    ) {
+      return stripUndefined(decodeCommandStatus(data) as unknown as Record<string, unknown>);
+    }
     if (
       page === AntPage.CALIBRATION_IN_PROGRESS &&
       source !== 'power_meter' &&
@@ -265,6 +305,7 @@ function packOptionalMeta(meta: SessionMetadata) {
     ...(meta.fecSettings ? { fecSettings: meta.fecSettings } : {}),
     ...(meta.fecUserConfig ? { fecUserConfig: meta.fecUserConfig } : {}),
     ...(meta.fecPowerAdjust ? { fecPowerAdjust: meta.fecPowerAdjust } : {}),
+    ...(meta.fecMagCal ? { fecMagCal: meta.fecMagCal } : {}),
     ...(meta.bootDiagnostics ? { bootDiagnostics: meta.bootDiagnostics } : {}),
   };
 }

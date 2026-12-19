@@ -17,11 +17,18 @@ import {
   DeviceType,
   FecCalibrationProgress,
   FecCalibrationResponse,
+  FecCapabilities,
+  FecCommandStatus,
   FecIrtSettings,
+  FecMagCal,
   FecPowerAdjustSettings,
+  FecTrackResistance,
   FecUserConfig,
+  FecWindResistance,
   IrtCalibrationMode,
   IrtExtraInfo,
+  MIN_NEG_SERVO_OFFSET_FW,
+  MIN_WIND_SPEC_FW,
   ManufacturerInfo,
   ProductInfo,
   SpinDownUiStage,
@@ -30,19 +37,25 @@ import {
   decodeBatteryStatus,
   decodeBikePowerData,
   decodeBootDiagnostics,
+  decodeCommandStatus,
+  decodeFeCapabilities,
   decodeFecCalibrationProgress,
   decodeFecCalibrationResponse,
   decodeFecIrtSettings,
+  decodeFecMagCal,
   decodeFecPowerAdjust,
   decodeFecUserConfig,
   decodeIrtExtraInfo,
   decodeManufacturerInfo,
   decodeProductInfo,
+  decodeTrackResistance,
   decodeTrainerTelemetry,
+  decodeWindResistance,
   deriveSpinDownUiStage,
   detectMidSessionReboot,
   encodeBasicResistance,
   encodeBlinkLed,
+  encodeDeviceSleep,
   encodeFecCalibrationRequest,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
@@ -53,7 +66,12 @@ import {
   encodeSetDfuMode,
   encodeSetServoPosition,
   encodeTargetPower,
+  encodeToggleBgScan,
+  encodeToggleCharger,
   encodeTrackResistance,
+  encodeWindResistance,
+  supportsNegativeServoOffset,
+  supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
 import { IrtSettingsBackup } from '../ant/settingsBackup';
 import {
@@ -107,6 +125,24 @@ export function inferSpinDownModeFromProgress(progress: FecCalibrationProgress):
 }
 
 /**
+ * Determine which calibration data page should be re-requested after receiving a
+ * Page 0x01 Calibration Response:
+ *   - Mag-OFF pass -> Page 0xF2 (IRT Settings, carrying updated F_rr)
+ *   - Mag-ON pass  -> Page 0xF5 (Magnet Calibration, carrying updated gap_offset / k_gap)
+ *   - Failure      -> null
+ */
+export function getPostSpinDownRefreshPage(
+  response: FecCalibrationResponse,
+  mode: SpinDownMode | null,
+  lastProgress: FecCalibrationProgress | null,
+): number | null {
+  if (!response.spinDownSuccess) return null;
+  const effectiveMode: SpinDownMode =
+    mode ?? (lastProgress ? inferSpinDownModeFromProgress(lastProgress) : 'mag_off');
+  return effectiveMode === 'mag_on' ? AntPage.IRT_MAG_CAL : AntPage.IRT_SETTINGS;
+}
+
+/**
  * Determine whether Page 0xF2 (IRT Settings, carrying updated F_rr) should be re-requested
  * after receiving a Page 0x01 Calibration Response.
  */
@@ -115,11 +151,164 @@ export function shouldRefreshSettingsAfterSpinDown(
   mode: SpinDownMode | null,
   lastProgress: FecCalibrationProgress | null,
 ): boolean {
-  if (!response.spinDownSuccess) return false;
-  if (mode === 'mag_on') return false;
-  if (mode === 'mag_off') return true;
-  if (!lastProgress) return true;
-  return inferSpinDownModeFromProgress(lastProgress) === 'mag_off';
+  return getPostSpinDownRefreshPage(response, mode, lastProgress) === AntPage.IRT_SETTINGS;
+}
+
+/**
+ * Fail-closed guard for Page 0xF2 `servo_offset` writes.
+ * Rejects reserved `-1`, out-of-range values, and any negative offset unless the
+ * connected roller reports firmware >= 2.1.5.
+ */
+export function assertCanWriteServoOffset(
+  servoOffset: number | undefined,
+  swRevision?: string,
+): void {
+  if (servoOffset === undefined) return;
+  if (
+    !Number.isFinite(servoOffset) ||
+    !Number.isInteger(servoOffset) ||
+    servoOffset < -500 ||
+    servoOffset > 500
+  ) {
+    throw new RangeError(
+      `Servo offset must be a whole number in -500..500, got ${servoOffset}`,
+    );
+  }
+  if (servoOffset === -1) {
+    throw new RangeError('-1 is reserved (omit/uninitialized sentinel); use -2 or 0');
+  }
+  if (servoOffset < 0 && !supportsNegativeServoOffset(swRevision)) {
+    if (!swRevision) {
+      throw new Error(
+        `Cannot write negative servo_offset before firmware version (Page 0x51) is read (requires FW >= ${MIN_NEG_SERVO_OFFSET_FW}).`,
+      );
+    }
+    throw new Error(
+      `Negative servo_offset requires firmware >= ${MIN_NEG_SERVO_OFFSET_FW} (connected: v${swRevision}).`,
+    );
+  }
+}
+
+/**
+ * Fail-closed guard for ANT+ FE-C Page 0x32 (Wind Resistance) writes.
+ * Firmware <= 2.1.4 used a non-standard signed windSpeed byte; offset-127 requires >= 2.1.5.
+ */
+export function assertCanWriteWindResistance(swRevision?: string): void {
+  if (!supportsStandardWindSpeed(swRevision)) {
+    if (!swRevision) {
+      throw new Error(
+        `Wind Resistance (0x32) requires firmware >= ${MIN_WIND_SPEC_FW} (waiting for Page 0x51 firmware version).`,
+      );
+    }
+    throw new Error(
+      `Wind Resistance (0x32) requires firmware >= ${MIN_WIND_SPEC_FW} (connected: v${swRevision}).`,
+    );
+  }
+}
+
+/**
+ * Auto-requesting Page 0x32/0x33 on boot is safe only on firmware >= 2.1.5 where
+ * m_page50/m_page51 are initialized to valid page headers + 0xFF defaults.
+ */
+export function shouldAutoRequestSimulationPages(swRevision?: string): boolean {
+  return supportsStandardWindSpeed(swRevision);
+}
+
+/**
+ * Classify errors thrown right after sending Device Sleep (0xF0/0x67/0x1B).
+ * Firmware enters `sd_power_system_off()` immediately on RX, so ACK timeout /
+ * transfer failure / channel close is the normal success outcome.
+ */
+export function isExpectedSleepDisconnectError(err: unknown): boolean {
+  if (err instanceof RangeError || err instanceof TypeError) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/stick (?:is )?not connected/i.test(msg)) return false;
+  return /timed? ?out|ack|transfer|channel|closed|disconnect|usb|abort|not open|no response/i.test(msg);
+}
+
+export interface SettingsRestoreStep {
+  payload: Uint8Array;
+  note: string;
+}
+
+export interface SettingsRestorePlan {
+  steps: SettingsRestoreStep[];
+  skippedMagCalForRamOnly: boolean;
+}
+
+/**
+ * Pre-validate and build ordered ANT+ write steps for restoring an FE-C JSON settings backup.
+ * Validates `backup.fec.irtSettings.servoOffset` against the connected target firmware AND
+ * `backup.fec.magCal` before step 1 so invalid/unsupported backups fail before touching flash/RAM.
+ */
+export function planSettingsBackupRestore(
+  backup: IrtSettingsBackup,
+  persist: boolean,
+  currentSettingsFlags = 0x00,
+  targetSwRevision?: string,
+): SettingsRestorePlan {
+  if (backup.fec.irtSettings) {
+    assertCanWriteServoOffset(backup.fec.irtSettings.servoOffset, targetSwRevision);
+  }
+
+  let magCalPayload: Uint8Array | null = null;
+  if (
+    backup.fec.magCal &&
+    !backup.fec.magCal.uninitialized &&
+    backup.fec.magCal.gapOffset !== -1
+  ) {
+    magCalPayload = encodeFecWriteGapOffset(backup.fec.magCal.gapOffset);
+  }
+
+  const steps: SettingsRestoreStep[] = [];
+  if (backup.fec.irtSettings) {
+    const s = backup.fec.irtSettings;
+    steps.push({
+      payload: encodeFecWriteIrtSettings({
+        drag: s.drag,
+        rr: s.rr,
+        servoOffset: s.servoOffset,
+        settingsFlags: currentSettingsFlags,
+        persist,
+      }),
+      note: 'Restore 0xF2 IRT Settings',
+    });
+  }
+  if (backup.fec.userConfig) {
+    const u = backup.fec.userConfig;
+    steps.push({
+      payload: encodeFecWriteUserConfig({
+        userWeightKg: u.userWeightKg,
+        bikeWeightKg: u.bikeWeightKg,
+        wheelSizeMm: u.wheelSizeMm,
+      }),
+      note: 'Restore 0x37 User Config',
+    });
+  }
+  if (backup.fec.powerAdjust) {
+    const p = backup.fec.powerAdjust;
+    steps.push({
+      payload: encodeFecWritePowerAdjust({
+        ...p,
+        persist,
+      }),
+      note: 'Restore 0xF3 Power Adjust',
+    });
+  }
+
+  let skippedMagCalForRamOnly = false;
+  if (magCalPayload) {
+    if (persist) {
+      steps.push({
+        payload: magCalPayload,
+        note: 'Restore Magnet Gap Offset (0xF0:0x67)',
+      });
+    } else {
+      skippedMagCalForRamOnly = true;
+    }
+  }
+
+  return { steps, skippedMagCalForRamOnly };
 }
 
 /**
@@ -416,6 +605,11 @@ export function useAntDevice() {
   const [fecSettings, setFecSettings] = useState<FecIrtSettings | null>(null);
   const [fecUserConfig, setFecUserConfig] = useState<FecUserConfig | null>(null);
   const [fecPowerAdjust, setFecPowerAdjust] = useState<FecPowerAdjustSettings | null>(null);
+  const [fecMagCal, setFecMagCal] = useState<FecMagCal | null>(null);
+  const [fecWindResistance, setFecWindResistance] = useState<FecWindResistance | null>(null);
+  const [fecTrackResistance, setFecTrackResistance] = useState<FecTrackResistance | null>(null);
+  const [fecCapabilities, setFecCapabilities] = useState<FecCapabilities | null>(null);
+  const [fecCommandStatus, setFecCommandStatus] = useState<FecCommandStatus | null>(null);
   const [bootDiagnostics, setBootDiagnostics] = useState<BootDiagnostics | null>(null);
   const [rebootDetectedInSession, setRebootDetectedInSession] = useState(false);
   const [spinDownMode, setSpinDownMode] = useState<SpinDownMode | null>(null);
@@ -424,6 +618,7 @@ export function useAntDevice() {
   const [spinDownResponse, setSpinDownResponse] = useState<FecCalibrationResponse | null>(null);
   const [spinDownRefreshingSettings, setSpinDownRefreshingSettings] = useState(false);
   const [spinDownPreviousRr, setSpinDownPreviousRr] = useState<number | null>(null);
+  const [spinDownPreviousKGap, setSpinDownPreviousKGap] = useState<number | null>(null);
   const [warmupTicks, setWarmupTicks] = useState(0);
   const [packetLogs, setPacketLogs] = useState<PacketLogEntry[]>([]);
   const [logPaused, setLogPaused] = useState(false);
@@ -435,6 +630,11 @@ export function useAntDevice() {
   const fecSettingsRef = useRef<FecIrtSettings | null>(null);
   const fecUserConfigRef = useRef<FecUserConfig | null>(null);
   const fecPowerAdjustRef = useRef<FecPowerAdjustSettings | null>(null);
+  const fecMagCalRef = useRef<FecMagCal | null>(null);
+  const fecWindResistanceRef = useRef<FecWindResistance | null>(null);
+  const fecTrackResistanceRef = useRef<FecTrackResistance | null>(null);
+  const fecCapabilitiesRef = useRef<FecCapabilities | null>(null);
+  const fecCommandStatusRef = useRef<FecCommandStatus | null>(null);
   const bootDiagnosticsRef = useRef<BootDiagnostics | null>(null);
   const spinDownModeRef = useRef<SpinDownMode | null>(null);
   const spinDownRequestedRef = useRef(false);
@@ -442,9 +642,11 @@ export function useAntDevice() {
   const spinDownResponseRef = useRef<FecCalibrationResponse | null>(null);
   const spinDownRespHandledRef = useRef(false);
   const spinDownPreviousRrRef = useRef<number | null>(null);
+  const spinDownPreviousKGapRef = useRef<number | null>(null);
   const warmupTrackerRef = useRef<WarmupTrackerState>(createInitialWarmupTrackerState());
   const spinDownRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spinDownRefreshFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinDownRefreshTargetPageRef = useRef<number | null>(null);
 
   const getSessionMetadata = useCallback(
     (): SessionMetadata => ({
@@ -456,6 +658,7 @@ export function useAntDevice() {
       fecSettings: fecSettingsRef.current,
       fecUserConfig: fecUserConfigRef.current,
       fecPowerAdjust: fecPowerAdjustRef.current,
+      fecMagCal: fecMagCalRef.current,
       bootDiagnostics: bootDiagnosticsRef.current,
     }),
     [],
@@ -508,6 +711,26 @@ export function useAntDevice() {
   useEffect(() => {
     fecPowerAdjustRef.current = fecPowerAdjust;
   }, [fecPowerAdjust]);
+
+  useEffect(() => {
+    fecMagCalRef.current = fecMagCal;
+  }, [fecMagCal]);
+
+  useEffect(() => {
+    fecWindResistanceRef.current = fecWindResistance;
+  }, [fecWindResistance]);
+
+  useEffect(() => {
+    fecTrackResistanceRef.current = fecTrackResistance;
+  }, [fecTrackResistance]);
+
+  useEffect(() => {
+    fecCapabilitiesRef.current = fecCapabilities;
+  }, [fecCapabilities]);
+
+  useEffect(() => {
+    fecCommandStatusRef.current = fecCommandStatus;
+  }, [fecCommandStatus]);
 
   useEffect(() => {
     bootDiagnosticsRef.current = bootDiagnostics;
@@ -589,6 +812,7 @@ export function useAntDevice() {
       clearTimeout(spinDownRefreshFallbackTimerRef.current);
       spinDownRefreshFallbackTimerRef.current = null;
     }
+    spinDownRefreshTargetPageRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -618,6 +842,8 @@ export function useAntDevice() {
     spinDownRespHandledRef.current = false;
     spinDownPreviousRrRef.current = null;
     setSpinDownPreviousRr(null);
+    spinDownPreviousKGapRef.current = null;
+    setSpinDownPreviousKGap(null);
     setSpinDownRefreshingSettings(false);
   }, [clearSpinDownRefreshTimers]);
 
@@ -784,6 +1010,10 @@ export function useAntDevice() {
       }
 
       const page = data[0];
+      // Ignore zero-initialized frames (e.g. uninitialized 0x32/0x33 buffers on FW <= 2.1.4).
+      if (page === 0x00) {
+        return;
+      }
       if (dev.deviceType === DeviceType.FEC && page === AntPage.CALIBRATION_IN_PROGRESS) {
         const decoded = decodeFecCalibrationProgress(data);
         if (decoded.spinDownPending && spinDownResponseRef.current !== null) {
@@ -794,6 +1024,8 @@ export function useAntDevice() {
           spinDownRespHandledRef.current = false;
           spinDownPreviousRrRef.current = null;
           setSpinDownPreviousRr(null);
+          spinDownPreviousKGapRef.current = null;
+          setSpinDownPreviousKGap(null);
           setSpinDownRefreshingSettings(false);
         }
         if (decoded.spinDownPending && spinDownModeRef.current === null) {
@@ -804,6 +1036,10 @@ export function useAntDevice() {
             const prevRr = fecSettingsRef.current?.rr ?? null;
             spinDownPreviousRrRef.current = prevRr;
             setSpinDownPreviousRr(prevRr);
+          } else if (inferred === 'mag_on' && spinDownPreviousKGapRef.current === null) {
+            const prevKGap = fecMagCalRef.current?.kGap ?? null;
+            spinDownPreviousKGapRef.current = prevKGap;
+            setSpinDownPreviousKGap(prevKGap);
           }
         }
         spinDownProgressRef.current = decoded;
@@ -836,31 +1072,36 @@ export function useAntDevice() {
           const timeLabel =
             decoded.spinDownTimeMs !== undefined ? ` (${decoded.spinDownTimeMs} ms)` : '';
           setStatusMessage(`Spin-down calibration passed${timeLabel}.`);
-          if (shouldRefreshSettingsAfterSpinDown(decoded, activeMode, lastProgress)) {
+          const refreshPage = getPostSpinDownRefreshPage(decoded, activeMode, lastProgress);
+          if (refreshPage !== null) {
             clearSpinDownRefreshTimers();
+            spinDownRefreshTargetPageRef.current = refreshPage;
             setSpinDownRefreshingSettings(true);
             const targetDev = dev;
+            const refreshNote =
+              refreshPage === AntPage.IRT_MAG_CAL
+                ? 'Refresh 0xF5 after Mag-ON Spin-Down'
+                : 'Refresh 0xF2 after Mag-OFF Spin-Down';
             spinDownRefreshTimerRef.current = setTimeout(() => {
               spinDownRefreshTimerRef.current = null;
               if (activeDeviceRef.current !== targetDev || !stickRef.current?.isConnected) {
+                spinDownRefreshTargetPageRef.current = null;
                 setSpinDownRefreshingSettings(false);
                 return;
               }
               spinDownRefreshFallbackTimerRef.current = setTimeout(() => {
                 spinDownRefreshFallbackTimerRef.current = null;
+                spinDownRefreshTargetPageRef.current = null;
                 setSpinDownRefreshingSettings(false);
               }, 3000);
               void stickRef.current
-                .sendAcknowledged(
-                  encodeRequestDataPage(AntPage.IRT_SETTINGS),
-                  3,
-                  'Refresh 0xF2 after Mag-OFF Spin-Down',
-                )
+                .sendAcknowledged(encodeRequestDataPage(refreshPage), 3, refreshNote)
                 .catch(() => {
                   if (spinDownRefreshFallbackTimerRef.current !== null) {
                     clearTimeout(spinDownRefreshFallbackTimerRef.current);
                     spinDownRefreshFallbackTimerRef.current = null;
                   }
+                  spinDownRefreshTargetPageRef.current = null;
                   setSpinDownRefreshingSettings(false);
                 });
             }, 850);
@@ -905,11 +1146,15 @@ export function useAntDevice() {
         const decoded = decodeFecIrtSettings(data);
         fecSettingsRef.current = decoded;
         setFecSettings(decoded);
-        if (spinDownRefreshTimerRef.current === null) {
+        if (
+          spinDownRefreshTimerRef.current === null &&
+          spinDownRefreshTargetPageRef.current === AntPage.IRT_SETTINGS
+        ) {
           if (spinDownRefreshFallbackTimerRef.current !== null) {
             clearTimeout(spinDownRefreshFallbackTimerRef.current);
             spinDownRefreshFallbackTimerRef.current = null;
           }
+          spinDownRefreshTargetPageRef.current = null;
           setSpinDownRefreshingSettings(false);
         }
         recorderRef.current.recordMeta(getSessionMetadata());
@@ -947,6 +1192,53 @@ export function useAntDevice() {
         if (metaChanged) {
           recorderRef.current.recordMeta(getSessionMetadata());
         }
+        return;
+      }
+
+      if (page === AntPage.IRT_MAG_CAL) {
+        const decoded = decodeFecMagCal(data);
+        fecMagCalRef.current = decoded;
+        setFecMagCal(decoded);
+        if (
+          spinDownRefreshTimerRef.current === null &&
+          spinDownRefreshTargetPageRef.current === AntPage.IRT_MAG_CAL
+        ) {
+          if (spinDownRefreshFallbackTimerRef.current !== null) {
+            clearTimeout(spinDownRefreshFallbackTimerRef.current);
+            spinDownRefreshFallbackTimerRef.current = null;
+          }
+          spinDownRefreshTargetPageRef.current = null;
+          setSpinDownRefreshingSettings(false);
+        }
+        recorderRef.current.recordMeta(getSessionMetadata());
+        return;
+      }
+
+      if (page === AntPage.WIND_RESISTANCE) {
+        const decoded = decodeWindResistance(data);
+        fecWindResistanceRef.current = decoded;
+        setFecWindResistance(decoded);
+        return;
+      }
+
+      if (page === AntPage.TRACK_RESISTANCE) {
+        const decoded = decodeTrackResistance(data);
+        fecTrackResistanceRef.current = decoded;
+        setFecTrackResistance(decoded);
+        return;
+      }
+
+      if (page === AntPage.FE_CAPABILITIES) {
+        const decoded = decodeFeCapabilities(data);
+        fecCapabilitiesRef.current = decoded;
+        setFecCapabilities(decoded);
+        return;
+      }
+
+      if (page === AntPage.COMMAND_STATUS) {
+        const decoded = decodeCommandStatus(data);
+        fecCommandStatusRef.current = decoded;
+        setFecCommandStatus(decoded);
         return;
       }
 
@@ -1055,6 +1347,16 @@ export function useAntDevice() {
     setFecUserConfig(null);
     fecPowerAdjustRef.current = null;
     setFecPowerAdjust(null);
+    fecMagCalRef.current = null;
+    setFecMagCal(null);
+    fecWindResistanceRef.current = null;
+    setFecWindResistance(null);
+    fecTrackResistanceRef.current = null;
+    setFecTrackResistance(null);
+    fecCapabilitiesRef.current = null;
+    setFecCapabilities(null);
+    fecCommandStatusRef.current = null;
+    setFecCommandStatus(null);
     bootDiagnosticsRef.current = null;
     setBootDiagnostics(null);
     setRebootDetectedInSession(false);
@@ -1311,6 +1613,11 @@ export function useAntDevice() {
         fecSettingsRef.current = null;
         fecUserConfigRef.current = null;
         fecPowerAdjustRef.current = null;
+        fecMagCalRef.current = null;
+        fecWindResistanceRef.current = null;
+        fecTrackResistanceRef.current = null;
+        fecCapabilitiesRef.current = null;
+        fecCommandStatusRef.current = null;
         bootDiagnosticsRef.current = null;
         setProductInfo(null);
         setManufacturerInfo(null);
@@ -1318,6 +1625,11 @@ export function useAntDevice() {
         setFecSettings(null);
         setFecUserConfig(null);
         setFecPowerAdjust(null);
+        setFecMagCal(null);
+        setFecWindResistance(null);
+        setFecTrackResistance(null);
+        setFecCapabilities(null);
+        setFecCommandStatus(null);
         setBootDiagnostics(null);
         setRebootDetectedInSession(false);
         resetSpinDownState();
@@ -1476,9 +1788,177 @@ export function useAntDevice() {
 
   const setTrackResistance = useCallback(
     (gradePct: number, crr = 0.004) =>
-      sendPayload(encodeTrackResistance(gradePct, crr), `Track Grade ${gradePct}%`),
+      sendPayload(
+        encodeTrackResistance(gradePct, crr),
+        `Track Grade ${gradePct}% (Crr ${crr.toFixed(4)})`,
+      ),
     [sendPayload],
   );
+
+  const setWindResistance = useCallback(
+    async (opts: {
+      windCoeffKgPerM?: number;
+      windSpeedKmh?: number;
+      draftingFactor?: number;
+    }) => {
+      try {
+        assertCanWriteWindResistance(productInfoRef.current?.swRevision);
+        const payload = encodeWindResistance(opts);
+        const speedLabel =
+          opts.windSpeedKmh !== undefined ? `${opts.windSpeedKmh} km/h` : 'default';
+        await sendPayload(payload, `Wind Resistance (${speedLabel})`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        throw err;
+      }
+    },
+    [sendPayload],
+  );
+
+  const setSimulation = useCallback(
+    async (opts: {
+      gradePct: number;
+      crr?: number;
+      windCoeffKgPerM?: number;
+      windSpeedKmh?: number;
+      draftingFactor?: number;
+    }) => {
+      const stick = stickRef.current;
+      if (!stick) {
+        const err = new Error('ANT+ stick not connected');
+        setError(err.message);
+        throw err;
+      }
+      setError(null);
+      setBusy(true);
+      try {
+        const hasWind =
+          opts.windCoeffKgPerM !== undefined ||
+          opts.windSpeedKmh !== undefined ||
+          opts.draftingFactor !== undefined;
+        const sendWind = hasWind && supportsStandardWindSpeed(productInfoRef.current?.swRevision);
+        const windPayload = sendWind
+          ? encodeWindResistance({
+              windCoeffKgPerM: opts.windCoeffKgPerM,
+              windSpeedKmh: opts.windSpeedKmh,
+              draftingFactor: opts.draftingFactor,
+            })
+          : null;
+        const trackPayload = encodeTrackResistance(opts.gradePct, opts.crr);
+
+        if (windPayload) {
+          await stick.sendAcknowledged(windPayload, 5, 'Set Wind Resistance (0x32)');
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        await stick.sendAcknowledged(
+          trackPayload,
+          5,
+          `Set Track Resistance (${opts.gradePct}%, Crr ${(opts.crr ?? 0.004).toFixed(4)})`,
+        );
+        setStatusMessage(
+          windPayload
+            ? `ACK: Simulation (${opts.gradePct}% grade, wind applied)`
+            : `ACK: Track Grade ${opts.gradePct}%`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(`Simulation command failed: ${msg}`);
+        throw err;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const putDeviceToSleep = useCallback(async () => {
+    const stick = stickRef.current;
+    if (!stick || !activeDeviceRef.current) {
+      throw new Error('ANT+ stick or roller not connected');
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      try {
+        await stick.sendAcknowledged(encodeDeviceSleep(), 2, 'Put Device to Sleep (0xF0:0x67:0x1B)');
+      } catch (err) {
+        if (!isExpectedSleepDisconnectError(err)) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setError(`Put Device to Sleep failed: ${msg}`);
+          throw err;
+        }
+      }
+
+      activeDeviceRef.current = null;
+      connectedAtMsRef.current = null;
+      lastRxMsRef.current = null;
+      channelClosedRef.current = false;
+      autoReadCalDoneRef.current = false;
+      pmAutoConnectAttemptedRef.current = false;
+      deviceConnectionStateRef.current = 'disconnected';
+      setDeviceConnectionState('disconnected');
+      await stick.closeChannel(ANT_CHANNEL_TRAINER).catch(() => {});
+      setActiveDevice(null);
+      clearRollerData();
+      setStatusMessage(
+        'Sleep command sent — roller powering down (press board button to wake).',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [clearRollerData]);
+
+  const toggleBatteryCharger = useCallback(async () => {
+    await sendPayload(encodeToggleCharger(), 'Toggle Battery Charger (0xF0:0x67:0x15)');
+    setStatusMessage(
+      'Charger toggle sent (blind toggle — no-op without battery charger hardware).',
+    );
+  }, [sendPayload]);
+
+  const toggleBgScanning = useCallback(async () => {
+    await sendPayload(encodeToggleBgScan(), 'Toggle PM Background Scan (0xF0:0x65)');
+    setStatusMessage(
+      'PM background scan toggle sent (logs discovered IDs to UART/RTT).',
+    );
+  }, [sendPayload]);
+
+  const requestCommandStatus = useCallback(
+    () => sendPayload(encodeRequestDataPage(AntPage.COMMAND_STATUS), 'Request Command Status (0x47)'),
+    [sendPayload],
+  );
+
+  const requestSimulationPages = useCallback(async () => {
+    const stick = stickRef.current;
+    if (!stick) {
+      const err = new Error('ANT+ stick not connected');
+      setError(err.message);
+      throw err;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      assertCanWriteWindResistance(productInfoRef.current?.swRevision);
+      await stick.sendAcknowledged(
+        encodeRequestDataPage(AntPage.WIND_RESISTANCE),
+        3,
+        'Req 0x32 Wind Resistance',
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      await stick.sendAcknowledged(
+        encodeRequestDataPage(AntPage.TRACK_RESISTANCE),
+        3,
+        'Req 0x33 Track Resistance',
+      );
+      setStatusMessage('ACK: Requested Simulation pages (0x32 & 0x33)');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`Request Simulation pages failed: ${msg}`);
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   const startMagOffSpinDown = useCallback(
     async (opts?: { skipWarmup?: boolean }) => {
@@ -1494,6 +1974,8 @@ export function useAntDevice() {
       const prevRr = fecSettingsRef.current?.rr ?? null;
       spinDownPreviousRrRef.current = prevRr;
       setSpinDownPreviousRr(prevRr);
+      spinDownPreviousKGapRef.current = null;
+      setSpinDownPreviousKGap(null);
       setSpinDownRefreshingSettings(false);
       spinDownRequestedRef.current = true;
       setSpinDownRequested(true);
@@ -1528,6 +2010,9 @@ export function useAntDevice() {
       spinDownRespHandledRef.current = false;
       spinDownPreviousRrRef.current = null;
       setSpinDownPreviousRr(null);
+      const prevKGap = fecMagCalRef.current?.kGap ?? null;
+      spinDownPreviousKGapRef.current = prevKGap;
+      setSpinDownPreviousKGap(prevKGap);
       setSpinDownRefreshingSettings(false);
       spinDownRequestedRef.current = true;
       setSpinDownRequested(true);
@@ -1544,6 +2029,8 @@ export function useAntDevice() {
         setSpinDownRequested(false);
         spinDownModeRef.current = null;
         setSpinDownMode(null);
+        spinDownPreviousKGapRef.current = null;
+        setSpinDownPreviousKGap(null);
         throw err;
       }
     },
@@ -1560,6 +2047,8 @@ export function useAntDevice() {
       setSpinDownMode(null);
       spinDownPreviousRrRef.current = null;
       setSpinDownPreviousRr(null);
+      spinDownPreviousKGapRef.current = null;
+      setSpinDownPreviousKGap(null);
     }
     recorderRef.current.recordMarker('spindown_abort');
   }, [sendPayload]);
@@ -1579,9 +2068,19 @@ export function useAntDevice() {
     fecSettingsRef.current = null;
     fecUserConfigRef.current = null;
     fecPowerAdjustRef.current = null;
+    fecMagCalRef.current = null;
+    fecWindResistanceRef.current = null;
+    fecTrackResistanceRef.current = null;
+    fecCapabilitiesRef.current = null;
+    fecCommandStatusRef.current = null;
     setFecSettings(null);
     setFecUserConfig(null);
     setFecPowerAdjust(null);
+    setFecMagCal(null);
+    setFecWindResistance(null);
+    setFecTrackResistance(null);
+    setFecCapabilities(null);
+    setFecCommandStatus(null);
     setStatusMessage('Reading firmware info & calibration…');
 
     const tryReq = async (payload: Uint8Array, note: string) => {
@@ -1602,6 +2101,12 @@ export function useAntDevice() {
       await tryReq(encodeRequestDataPage(AntPage.USER_CONFIGURATION), 'Req 0x37 User Config');
       await tryReq(encodeRequestDataPage(AntPage.IRT_POWER_ADJUST), 'Req 0xF3 Power Adjust');
       await tryReq(encodeRequestDataPage(AntPage.IRT_DIAGNOSTICS), 'Req 0xF4 Diagnostics');
+      await tryReq(encodeRequestDataPage(AntPage.IRT_MAG_CAL), 'Req 0xF5 Magnet Cal');
+      await tryReq(encodeRequestDataPage(AntPage.FE_CAPABILITIES), 'Req 0x36 FE Capabilities');
+      if (shouldAutoRequestSimulationPages(productInfoRef.current?.swRevision)) {
+        await tryReq(encodeRequestDataPage(AntPage.WIND_RESISTANCE), 'Req 0x32 Wind Resistance');
+        await tryReq(encodeRequestDataPage(AntPage.TRACK_RESISTANCE), 'Req 0x33 Track Resistance');
+      }
       if (activeDeviceRef.current === dev) {
         setStatusMessage('Finished calibration readout.');
       }
@@ -1699,6 +2204,7 @@ export function useAntDevice() {
       persist: boolean;
     }) => {
       try {
+        assertCanWriteServoOffset(opts.servoOffset, productInfoRef.current?.swRevision);
         // Echo existing settingsFlags (or 0x00) so emotion firmware's |= write never mutates bits.
         const payload = encodeFecWriteIrtSettings({
           ...opts,
@@ -1722,6 +2228,10 @@ export function useAntDevice() {
       try {
         const payload = encodeFecWriteGapOffset(gapOffset);
         await sendPayload(payload, `Write Magnet Gap Offset (${gapOffset} × 0.1%)`);
+        await new Promise((r) => setTimeout(r, 400));
+        await stickRef.current
+          ?.sendAcknowledged(encodeRequestDataPage(AntPage.IRT_MAG_CAL), 2, 'Verify 0xF5')
+          .catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -1889,50 +2399,33 @@ export function useAntDevice() {
       };
 
       try {
-        let count = 0;
-        if (backup.fec.irtSettings) {
-          const s = backup.fec.irtSettings;
-          await sendStep(
-            encodeFecWriteIrtSettings({
-              drag: s.drag,
-              rr: s.rr,
-              servoOffset: s.servoOffset,
-              settingsFlags: fecSettingsRef.current?.settingsFlags ?? 0x00,
-              persist,
-            }),
-            'Restore 0xF2 IRT Settings',
-          );
-          count++;
-        }
-        if (backup.fec.userConfig) {
-          const u = backup.fec.userConfig;
-          await sendStep(
-            encodeFecWriteUserConfig({
-              userWeightKg: u.userWeightKg,
-              bikeWeightKg: u.bikeWeightKg,
-              wheelSizeMm: u.wheelSizeMm,
-            }),
-            'Restore 0x37 User Config',
-          );
-          count++;
-        }
-        if (backup.fec.powerAdjust) {
-          const p = backup.fec.powerAdjust;
-          await sendStep(
-            encodeFecWritePowerAdjust({
-              ...p,
-              persist,
-            }),
-            'Restore 0xF3 Power Adjust',
-          );
-          count++;
+        const plan = planSettingsBackupRestore(
+          backup,
+          persist,
+          fecSettingsRef.current?.settingsFlags ?? 0x00,
+          productInfoRef.current?.swRevision,
+        );
+
+        for (const step of plan.steps) {
+          await sendStep(step.payload, step.note);
         }
 
+        const count = plan.steps.length;
         if (count === 0) {
+          if (plan.skippedMagCalForRamOnly) {
+            setStatusMessage(
+              'Skipped Mag Cal: gap_offset always persists to flash (enable Persist to Flash to restore).',
+            );
+            setBusy(false);
+            return;
+          }
           throw new Error('No applicable settings found in backup file.');
         }
 
-        setStatusMessage(`Restored ${count} settings group(s). Re-reading to verify…`);
+        const skipSuffix = plan.skippedMagCalForRamOnly
+          ? ' (skipped Mag Cal: gap_offset always persists to flash)'
+          : '';
+        setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(`Restore failed: ${msg}`);
@@ -1988,6 +2481,11 @@ export function useAntDevice() {
     fecSettings,
     fecUserConfig,
     fecPowerAdjust,
+    fecMagCal,
+    fecWindResistance,
+    fecTrackResistance,
+    fecCapabilities,
+    fecCommandStatus,
     bootDiagnostics,
     rebootDetectedInSession,
     spinDownStage,
@@ -1996,6 +2494,7 @@ export function useAntDevice() {
     spinDownResponse,
     spinDownRefreshingSettings,
     spinDownPreviousRr,
+    spinDownPreviousKGap,
     warmupTicks,
     packetLogs,
     logPaused,
@@ -2020,6 +2519,13 @@ export function useAntDevice() {
     setBasicResistance,
     setTargetPower,
     setTrackResistance,
+    setWindResistance,
+    setSimulation,
+    putDeviceToSleep,
+    toggleBatteryCharger,
+    toggleBgScanning,
+    requestCommandStatus,
+    requestSimulationPages,
     startMagOffSpinDown,
     startMagOnKGapSpinDown,
     abortSpinDown,

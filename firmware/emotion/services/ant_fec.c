@@ -20,6 +20,8 @@
 #include "ant_bike_power.h"
 #include "fec_req_queue.h"
 #include "boot_diag.h"
+#include "magnet.h"
+#include "irt_settings_codec.h"
 #include "calibration.h"
 #include "wahoo.h" // need a couple of defines from here.
 #include "debug.h"
@@ -83,18 +85,40 @@ static fec_req_queue_t m_request_queue;
 static ant_ble_evt_handlers_t* mp_evt_handlers;
 static user_profile_t* mp_user_profile;
 
+#define FEC_PAGE50_DEFAULT_INIT {                      \
+    .DataPageNumber = WIND_RESISTANCE_PAGE,            \
+    .Reserved = { 0xFFu, 0xFFu, 0xFFu, 0xFFu },        \
+    .WindResistanceCoeff = 0xFFu,                      \
+    .WindSpeed = 0xFFu,                                \
+    .DraftingFactor = 0xFFu                            \
+}
+
+#define FEC_PAGE51_DEFAULT_INIT {                      \
+    .DataPageNumber = TRACK_RESISTANCE_PAGE,           \
+    .Reserved = { 0xFFu, 0xFFu, 0xFFu, 0xFFu },        \
+    .GradeLSB = 0xFFu,                                 \
+    .GradeMSB = 0xFFu,                                 \
+    .CoeffRollingResistance = 0xFFu                    \
+}
+
+#define FEC_PAGE71_DEFAULT_INIT {                      \
+    .DataPageNumber = COMMAND_STATUS_PAGE,             \
+    .LastReceivedCommandID = 0xFFu,                    \
+    .Sequence = 0xFFu,                                 \
+    .CommandStatus = FE_COMMAND_UNINITIALIZED,         \
+    .Data = { 0xFFu, 0xFFu, 0xFFu, 0xFFu }             \
+}
+
+static const FEC_Page50 m_page50_default = FEC_PAGE50_DEFAULT_INIT;
+static const FEC_Page51 m_page51_default = FEC_PAGE51_DEFAULT_INIT;
+static const FEC_Page71 m_last_command_default = FEC_PAGE71_DEFAULT_INIT;
+
 // Hold on to these pages to respond with when requested.
-static FEC_Page50 m_page50;
-static FEC_Page51 m_page51;
+static FEC_Page50 m_page50 = FEC_PAGE50_DEFAULT_INIT;
+static FEC_Page51 m_page51 = FEC_PAGE51_DEFAULT_INIT;
 
 // Manages state for the last command received.
-static FEC_Page71 m_last_command = {           
-    .DataPageNumber = COMMAND_STATUS_PAGE,
-    .LastReceivedCommandID = 0xFF,
-    .Sequence = 0xFF,
-    .CommandStatus = FE_COMMAND_UNINITIALIZED,
-    .Data = { 0xFF, 0xFF, 0xFF, 0xFF } 
-    };
+static FEC_Page71 m_last_command = FEC_PAGE71_DEFAULT_INIT;
 
 /**@brief	Converts speed in mps as float into a dword.
  */
@@ -147,38 +171,12 @@ static uint16_t calc_wheel_circ(uint8_t diameter_cm, uint8_t diameter_offset_mm)
  */
 static void wind_resistance_get(FEC_Page50* p_page, resistance_wind_t* p_wind)
 {
-    // Transported as 0.01 kg/m, range: 0.00 - 0.168.
-    if (m_page50.WindResistanceCoeff > 0 && m_page50.WindResistanceCoeff <= 186) 
-    {
-        p_wind->wind_coefficient = m_page50.WindResistanceCoeff / 100.0f;
-    }
-    else
-    {
-        // Out of range, use default value.
-        FE_LOG("[FE] wind_coefficient out of range: %i\r\n", 
-            m_page50.WindResistanceCoeff);
-        p_wind->wind_coefficient = 0.51f;
-    }
-    
-    // NOTE: Message is in km/h, but we process in meters per second.  
-    // Conversion is currently in main.c, but that should change.   
-    // Cast to a SIGNED int8_t -127 - +127. 
-    p_wind->wind_speed_km = (int8_t) m_page50.WindSpeed;
-    
-    // Range 0.00 - 1.00.
-    if (m_page50.DraftingFactor <= 100)
-    {
-        p_wind->drafting_factor = m_page50.DraftingFactor / 100.0f;
-    }
-    else
-    {
-        // Out of range, use default value.
-        FE_LOG("[FE] drafting factor out of range: %i\r\n", 
-            m_page50.DraftingFactor);
-        
-        // Default is 1.0 (no drafting factor).
-        p_wind->drafting_factor = 1.0f;
-    } 
+    irt_fec_decode_wind_resistance(p_page->WindResistanceCoeff,
+                                   p_page->WindSpeed,
+                                   p_page->DraftingFactor,
+                                   &p_wind->wind_coefficient,
+                                   &p_wind->wind_speed_km,
+                                   &p_wind->drafting_factor);
 }
 
 /**@brief   Helper method that parses simulation track grade.
@@ -188,12 +186,7 @@ static void wind_resistance_get(FEC_Page50* p_page, resistance_wind_t* p_wind)
  */
 static float track_grade_get(uint8_t* buffer)
 {
-    // Simulated Grade (%) = (Raw Grade Value x 0.01%) – 200.00%
-    uint16_t raw_grade = uint16_decode(buffer);
-    float grade = (raw_grade * 0.01f) - 200.0f;    
-    
-    // Internally we store as 0.06 for example, so move the decimal. 
-    return grade / 100.0f;
+    return irt_fec_decode_track_grade(buffer[0], buffer[1]);
 }
 
 /**@brief   Helper method to parse the coefficient of rolling resistance. 
@@ -295,8 +288,9 @@ static uint32_t SpecificTrainerDataPage_Send(irt_context_t* context)
 
 static uint32_t FECapabilitiesDataPage_Send()
 {
-    static FEC_Page54 page = { 
+    static FEC_Page54 page = {
         .DataPageNumber = FE_CAPABILITIES_PAGE,
+        .Reserved = { 0xFFu, 0xFFu, 0xFFu, 0xFFu },
         .FECapabilities = FE_CAPABILITIES_BIT_FIELD
     };
     
@@ -404,6 +398,7 @@ static uint32_t UserConfigurationPage_Send()
 static uint32_t IRTSettingsPage_Send() {
     uint16_t drag = (uint16_t) (mp_user_profile->ca_drag * 1000000.0f);
     uint16_t rr = (uint16_t) (mp_user_profile->ca_rr * 1000.0f);
+    uint16_t servo_offset_u16 = (uint16_t)mp_user_profile->servo_offset;
 
     FEC_IRTSettingsPage page = {
         .DataPageNumber = ANT_IRT_PAGE_SETTINGS,
@@ -411,8 +406,8 @@ static uint32_t IRTSettingsPage_Send() {
         .DragMSB = HIGH_BYTE(drag),
         .RRLSB = LOW_BYTE(rr),
         .RRMSB = HIGH_BYTE(rr),
-        .ServoOffsetLSB = LOW_BYTE(mp_user_profile->servo_offset),
-        .ServoOffsetMSB = HIGH_BYTE(mp_user_profile->servo_offset),
+        .ServoOffsetLSB = LOW_BYTE(servo_offset_u16),
+        .ServoOffsetMSB = HIGH_BYTE(servo_offset_u16),
         .Settings = (uint8_t)mp_user_profile->settings // truncated to 1 byte.
     };
     
@@ -456,6 +451,15 @@ static uint32_t IRTDiagnosticsPage_Send(void)
 {
     uint8_t tx_buffer[TX_BUFFER_SIZE];
     boot_diag_fill_page_f4(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
+/**@brief	Sends manufacturer specific page containing magnet calibration factors (0xF5).
+ */
+static uint32_t IRTMagCalPage_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    magnet_fill_page_f5(tx_buffer);
     return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }
 
@@ -710,15 +714,13 @@ static void HandleIRTSettingsPage(uint8_t* buffer) {
         }
     }
     
-    // Read flag persist changes to flash, stored in the MSB of byte 6 (ServoOffsetMSB).
-    persist = (page.ServoOffsetMSB & 0x80);
-
-    // Most significant bit is a persistance flag.
-    servo_offset = ((page.ServoOffsetMSB & 0x7F) << 8) | page.ServoOffsetLSB;
-    
-    // Invalid servo offset can be 0x7FFF *or* 0xFFFF, so mask out MSbit.
-    if ( (servo_offset & 0x7FFF) != 0x7FFF /*not invalid*/ && 
-        mp_user_profile->servo_offset != servo_offset) 
+    // Decode signed 15-bit servo_offset and bit-15 persist flag.
+    // persist is always populated even when servo_offset carries the omit sentinel.
+    if (irt_settings_decode_servo_offset(page.ServoOffsetLSB,
+                                         page.ServoOffsetMSB,
+                                         &persist,
+                                         &servo_offset) &&
+        mp_user_profile->servo_offset != servo_offset)
     {
         mp_user_profile->servo_offset = servo_offset;
         dirty = true;
@@ -864,6 +866,10 @@ static bool dequeue_request(void)
             err_code = IRTDiagnosticsPage_Send();
             break;
 
+        case ANT_IRT_PAGE_MAG_CAL:
+            err_code = IRTMagCalPage_Send();
+            break;
+
         default:
             FE_LOG("[FE] dequeue_request, unrecognized page:%i.\r\n",
                 page_number);
@@ -889,6 +895,11 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
 
 	// Assign callback for when resistance message is processed.	
     mp_evt_handlers = evt_handlers;
+
+    // Reset cached simulation and command-status pages to valid defaults.
+    m_page50 = m_page50_default;
+    m_page51 = m_page51_default;
+    m_last_command = m_last_command_default;
 
     // Initialize the request queue and enqueue 2 immediate boot diagnostic broadcasts.
     fec_req_queue_init(&m_request_queue);

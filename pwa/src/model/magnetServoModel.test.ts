@@ -69,11 +69,21 @@ describe('magnetServoModel', () => {
     expect(tooHigh.userPos).toBe(MODEL_CONSTANTS.SERVO_MIN_RESISTANCE);
   });
 
-  it('applies servoOffset mechanical trim and clamps parked ceiling at 2000', () => {
+  it('applies servoOffset mechanical trim, pins park 2000 (Option A), and clamps PWM to [699, 2107]', () => {
+    expect(MODEL_CONSTANTS.PWM_PULSE_MIN).toBe(699);
+    expect(MODEL_CONSTANTS.PWM_PULSE_MAX).toBe(2107);
     expect(actualServoPosition(1100, 351)).toBe(1451);
     expect(actualServoPosition(1600, 351)).toBe(1951);
     expect(actualServoPosition(1800, 351)).toBe(2000);
     expect(actualServoPosition(750, 100)).toBe(900); // clamped to 800 + 100
+    expect(actualServoPosition(1600, 600)).toBe(2107); // clamped to PWM_PULSE_MAX
+
+    // Negative servo_offset (v2.1.5+): park 2000 stays pinned, active positions clamp to 699 us
+    expect(actualServoPosition(2000, -150)).toBe(2000);
+    expect(actualServoPosition(1600, -150)).toBe(1450);
+    expect(actualServoPosition(1100, -150)).toBe(950);
+    expect(actualServoPosition(800, -150)).toBe(699);
+    expect(actualServoPosition(800, -900)).toBe(699);
   });
 
   it('maps basic resistance percent cleanly between 800 and 1600', () => {

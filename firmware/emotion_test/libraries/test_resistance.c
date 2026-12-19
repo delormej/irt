@@ -41,12 +41,14 @@ static float    s_speed_window_mps = 9.0f;
 static float    s_speed_window_accel = 0.0f;
 static float    s_last_speed_req_span_s = 0.0f;
 static float    s_last_speed_req_age_s = 0.0f;
+static uint32_t s_app_error_count = 0u;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
     (void)error_code;
     (void)line_num;
     (void)p_file_name;
+    s_app_error_count++;
 }
 
 uint32_t app_timer_create(app_timer_id_t * p_timer_id,
@@ -86,6 +88,10 @@ void pwm_init(uint32_t pwm_pin_output_number)
 
 uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 {
+    if (pulse_width_us < PWM_PULSE_MIN || pulse_width_us > PWM_PULSE_MAX)
+    {
+        return NRF_ERROR_INVALID_PARAM;
+    }
     s_pwm_pos = pulse_width_us;
     s_pwm_last_smooth = smooth_steps;
     s_pwm_set_count++;
@@ -242,6 +248,7 @@ static void setup_fixture(int16_t servo_offset, bool pm_paired)
     s_timer_start_count = 0;
     s_timer_stop_count  = 0;
     s_pwm_moving    = false;
+    s_app_error_count = 0u;
 
     magnet_init(&s_profile.ca_mag_factors);
     power_init(&s_profile);
@@ -904,6 +911,122 @@ static void test_erg_adjust_pct_rounding(CuTest* tc)
     CuAssertIntEquals(tc, 143, resistance_state_get()->erg_watts);
 }
 
+// 19. Negative servo_offset (-50): normal moves, round-trip readback, and Option A fixed park at 2000.
+static void test_negative_servo_offset_normal_and_park(CuTest* tc)
+{
+    setup_fixture(-50, false);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    resistance_position_set(1600u, 0u);
+    CuAssertIntEquals(tc, 1550, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 1600, (int)resistance_servo_position());
+
+    resistance_position_set(1100u, 0u);
+    CuAssertIntEquals(tc, 1050, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 1100, (int)resistance_servo_position());
+
+    resistance_position_set(800u, 0u);
+    CuAssertIntEquals(tc, 750, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 800, (int)resistance_servo_position());
+
+    // Returning to park (2000) stays pinned at physical 2000 (not 1950).
+    resistance_position_set(MAGNET_POSITION_OFF, 0u);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+}
+
+// 20. Negative servo_offset (-150): clamps PWM at 699 us and back-calculates logical servo_pos
+//     so repeated requests at 800 do not oscillate or re-trigger m_servo_ramping.
+static void test_negative_servo_offset_pwm_clamp_no_oscillation(CuTest* tc)
+{
+    setup_fixture(-150, true);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+
+    resistance_position_set(1100u, 0u);
+    CuAssertIntEquals(tc, 950, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 1100, (int)resistance_servo_position());
+
+    resistance_position_set(800u, 0u);
+    CuAssertIntEquals(tc, (int)PWM_PULSE_MIN, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 849, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    // Drain post-ramp PM average reset once.
+    s_pwm_moving = false;
+    resistance_poll();
+    uint32_t resets_after_settle = s_pm_reset_count;
+    uint32_t sets_after_clamp = s_pwm_set_count;
+
+    // Repeated commands to 800 must NOT re-issue PWM commands or re-arm m_servo_ramping.
+    resistance_position_set(800u, 0u);
+    resistance_position_set(800u, 4u);
+    CuAssertIntEquals(tc, (int)sets_after_clamp, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, (int)PWM_PULSE_MIN, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 849, (int)resistance_servo_position());
+
+    resistance_poll();
+    CuAssertIntEquals(tc, (int)resets_after_settle, (int)s_pm_reset_count);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+}
+
+// 21. Negative servo_offset (-150): ERG smoothing bypass still applies only when easing resistance.
+static void test_negative_servo_offset_erg_smoothing_bypass(CuTest* tc)
+{
+    setup_fixture(-150, false);
+    s_speed_mps = 9.0f;
+
+    resistance_erg_set(150);
+    uint16_t pos_150 = resistance_servo_position();
+    CuAssertIntEquals(tc, 4, (int)s_pwm_last_smooth);
+
+    resistance_erg_set(250);
+    uint16_t pos_250 = resistance_servo_position();
+    CuAssertTrue(tc, pos_250 < pos_150);
+    CuAssertIntEquals(tc, 4, (int)s_pwm_last_smooth);
+
+    resistance_erg_set(150);
+    CuAssertTrue(tc, resistance_servo_position() > pos_250);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+}
+
+// 22. Extreme negative servo_offset (-900): int32_t math prevents uint16_t underflow and clamps at 699 us.
+static void test_extreme_negative_servo_offset_no_underflow(CuTest* tc)
+{
+    setup_fixture(-900, false);
+
+    resistance_position_set(800u, 0u);
+    CuAssertIntEquals(tc, (int)PWM_PULSE_MIN, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 1599, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    uint32_t sets_after_clamp = s_pwm_set_count;
+    resistance_position_set(800u, 0u);
+    CuAssertIntEquals(tc, (int)sets_after_clamp, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+}
+
+// 23. resistance_servo_position() clamps readback to [0, MAGNET_POSITION_OFF].
+static void test_resistance_servo_position_clamping(CuTest* tc)
+{
+    setup_fixture(-100, false);
+    s_pwm_pos = 1950u; // 1950 - (-100) = 2050 -> clamps to 2000
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    setup_fixture(800, false);
+    s_pwm_pos = 700u; // 700 - 800 = -100 -> clamps to 0 (no uint16_t underflow)
+    CuAssertIntEquals(tc, 0, (int)resistance_servo_position());
+
+    setup_fixture(-150, false);
+    s_pwm_pos = MAGNET_POSITION_OFF;
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    s_pwm_pos = 0u;
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -925,5 +1048,10 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_pm_matched_window_speed_and_accel);
     SUITE_ADD_TEST(suite, test_resistance_calibration_hold);
     SUITE_ADD_TEST(suite, test_erg_adjust_pct_rounding);
+    SUITE_ADD_TEST(suite, test_negative_servo_offset_normal_and_park);
+    SUITE_ADD_TEST(suite, test_negative_servo_offset_pwm_clamp_no_oscillation);
+    SUITE_ADD_TEST(suite, test_negative_servo_offset_erg_smoothing_bypass);
+    SUITE_ADD_TEST(suite, test_extreme_negative_servo_offset_no_underflow);
+    SUITE_ADD_TEST(suite, test_resistance_servo_position_clamping);
     return suite;
 }

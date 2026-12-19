@@ -40,19 +40,19 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
     whereFound: 'FE-C IRT Settings (0xF2)',
     source: 'manual',
     sourceDetail: 'Set manually at factory or when servicing the servo',
-    defaultUnit: '0–500 (whole number, default 0)',
+    defaultUnit: '-200–500 (whole number, -1 reserved, default 0)',
     description:
-      'Fine-tunes the mechanical starting position of the magnet arm so that servo commands align accurately with the magnet travel range.',
+      'Fine-tunes the mechanical starting position of the magnet arm so that servo commands align accurately with the magnet travel range. Negative offsets require FW >= 2.1.5; value -1 is reserved as the omit/uninitialized sentinel. Values below -101 clip at the 699 µs PWM floor at maximum resistance.',
   },
   {
     id: 'gap_offset',
     name: 'Magnet Gap Offset',
-    whereFound: 'FE-C Magnet Gap Offset (0xF0 / 0x67)',
+    whereFound: 'FE-C Magnet Cal (Read 0xF5 / Write 0xF0:0x67)',
     source: 'calibration',
     sourceDetail: 'Measured by magnet calibration or factory setup',
-    defaultUnit: '0 = 100% strength (0.1% per step)',
+    defaultUnit: '0 = 100% strength (0.1% per step; -500..+1000, -1 reserved)',
     description:
-      'Scales total magnet resistance up or down to account for small differences in the physical gap between the magnet and the aluminum drum. Each 1-unit step changes strength by 0.1%.',
+      'Scales total magnet resistance up or down to account for small differences in the physical gap between the magnet and the aluminum drum. Each 1-unit step changes strength by 0.1%. Value -1 (0xFFFF) is reserved as the erased-flash uninitialized sentinel (treated as 1.000 nominal).',
   },
   {
     id: 'user_bike_weight',

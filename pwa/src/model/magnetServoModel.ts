@@ -15,6 +15,8 @@ export const MPS_TO_MPH = 2.23693629;
 export const MPS_TO_KPH = 3.6;
 
 export const MODEL_CONSTANTS = {
+  PWM_PULSE_MIN: SERVO_LIMITS.PWM_PULSE_MIN, // 699 us physical PWM floor
+  PWM_PULSE_MAX: SERVO_LIMITS.PWM_PULSE_MAX, // 2107 us physical PWM ceiling
   SERVO_MAX_RESISTANCE: SERVO_LIMITS.MAX_RESISTANCE, // 800 (closest to drum = max braking)
   SERVO_MIN_RESISTANCE: SERVO_LIMITS.MIN_RESISTANCE, // 1600 (zero engagement threshold)
   SERVO_PARKED_OFF: SERVO_LIMITS.PARKED_OFF, // 2000 (parked well away from drum)
@@ -211,18 +213,24 @@ export function magnetResistanceWatts(
 
 /**
  * Actual hardware PWM servo command sent to the actuator: userPos + servoOffset.
- * Matches `resistance_position_set` clamping in firmware `resistance.c`.
+ * Matches `resistance_position_set` clamping in firmware `resistance.c`:
+ *   - Physical park (2000) stays pinned at 2000 regardless of servoOffset (Option A).
+ *   - Active positions clamp to [PWM_PULSE_MIN (699), PWM_PULSE_MAX (2107)].
  */
 export function actualServoPosition(userPos: number, servoOffset = 0): number {
-  const roundedOffset = Math.round(servoOffset);
+  const user = Math.round(userPos);
+  const offset = Math.round(servoOffset);
+  if (user === MODEL_CONSTANTS.SERVO_PARKED_OFF) {
+    return MODEL_CONSTANTS.SERVO_PARKED_OFF;
+  }
   if (
-    userPos !== MODEL_CONSTANTS.SERVO_MIN_RESISTANCE &&
-    userPos + roundedOffset > MODEL_CONSTANTS.SERVO_PARKED_OFF
+    user !== MODEL_CONSTANTS.SERVO_MIN_RESISTANCE &&
+    user + offset > MODEL_CONSTANTS.SERVO_PARKED_OFF
   ) {
     return MODEL_CONSTANTS.SERVO_PARKED_OFF;
   }
-  const clampedUser = Math.max(MODEL_CONSTANTS.SERVO_MAX_RESISTANCE, Math.round(userPos));
-  return clampedUser + roundedOffset;
+  const clampedUser = Math.max(MODEL_CONSTANTS.SERVO_MAX_RESISTANCE, user);
+  return clamp(clampedUser + offset, MODEL_CONSTANTS.PWM_PULSE_MIN, MODEL_CONSTANTS.PWM_PULSE_MAX);
 }
 
 /**

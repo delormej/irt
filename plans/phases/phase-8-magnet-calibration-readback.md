@@ -1,12 +1,13 @@
-# Phase 8 (Future) — Magnet Calibration Readback (Page `0xF5`)
+# Phase 8 — Magnet Calibration Readback (Page `0xF5`)
 
-**Status:** 📝 Planned (not yet implemented)  
+**Status:** ✅ Complete (Audited `PASS` — [Audit Report](../audits/phase-8-audit.md))  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** Next release after `v2.1.2` (can ship independently or bundled alongside Phase 9 or Phase 11 — do not bump `emotion/Makefile` until cutting the release)  
-**In Scope:**
-- `irt/firmware/emotion/` & `irt/firmware/emotion_test/`
-- `irt_pwa/` (protocol codec, `useAntDevice`, Bench UI, `SpinDownCalibrationCard`, `ServoModelExplorerView`, `SettingsReferenceCard`, JSON backup/restore, `antRecorder` session metadata, Vitest suite)
-- `irt_pwa/cli/` **and** `irt_cli/` (both Python CLI packages & pytest suites)
+**Target Firmware Version:** `v2.1.4` (bumped in `firmware/emotion/Makefile` & documented in `firmware/CHANGELOG.txt`; `.bin` `41,960 B` / `+320 B`, `0 B` RAM delta, `808 B` free RAM, zero `__aeabi_d*`)  
+**Locked §8.3 Decisions:** Byte 6 = Option A (live `drum_delta_t` in `0.5 °C` steps), Directionality = Option A (read-only `0xF5`, writes remain `0xF0/0x67/0x20`), PWA `validateGapOffset()` = `[-500, +1000]` rejecting `-1` (slider visually clamped to `-200..200`).  
+**In Scope (post-Phase 7 mono-repo layout):**
+- `firmware/emotion/` & `firmware/emotion_test/`
+- `pwa/` (protocol codec, `useAntDevice`, Bench UI, `SpinDownCalibrationCard`, `ServoModelExplorerView`, `SettingsReferenceCard`, JSON backup/restore, `antRecorder` session metadata, Vitest suite)
+- `cli/` (`irt_cli` protocol codec, `irt mag-cal` subcommand & pytest suite)
 
 **Strictly Out of Scope:**
 - `irt_client/` (legacy Electron app)

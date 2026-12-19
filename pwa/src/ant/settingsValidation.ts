@@ -1,4 +1,11 @@
-import { formatDeciMpsSpeed, parseSpeedToDeciMps, SpeedUnit } from './speedUnits';
+import {
+  KPH_PER_MPS,
+  MPH_PER_MPS,
+  displaySpeedToMps,
+  formatDeciMpsSpeed,
+  parseSpeedToDeciMps,
+  SpeedUnit,
+} from './speedUnits';
 import { formatWeightFromKg, parseWeightToKg, WeightUnit } from './weightUnits';
 
 export interface RangeSpec {
@@ -50,24 +57,35 @@ export function validateRr(raw: string, allowEmpty = false): string | null {
   });
 }
 
-export const SERVO_OFFSET_MIN_FEC = 0;
+export const SERVO_OFFSET_MIN_FEC = -200;
 export const SERVO_OFFSET_MAX = 500;
 
 export function validateServoOffset(raw: string, allowEmpty = false): string | null {
-  return validateNumberField(raw, {
+  const err = validateNumberField(raw, {
     min: SERVO_OFFSET_MIN_FEC,
     max: SERVO_OFFSET_MAX,
     integer: true,
     allowEmpty,
   });
+  if (err) return err;
+  const trimmed = raw.trim();
+  if (trimmed && Number(trimmed) === -1) {
+    return '-1 is reserved; use -2 or 0';
+  }
+  return null;
 }
 
 export function validateGapOffset(raw: string): string | null {
-  return validateNumberField(raw, {
-    min: -200,
-    max: 200,
+  const err = validateNumberField(raw, {
+    min: -500,
+    max: 1000,
     integer: true,
   });
+  if (err) return err;
+  if (Number(raw.trim()) === -1) {
+    return '-1 is reserved; use -2 or 0';
+  }
+  return null;
 }
 
 export function validateWheelSizeMm(raw: string, allowEmpty = false): string | null {
@@ -192,5 +210,53 @@ export function validateGradePercent(raw: string): string | null {
     min: -200,
     max: 200,
     unit: '%',
+  });
+}
+
+export function validateCrr(raw: string): string | null {
+  return validateNumberField(raw, {
+    min: 0,
+    max: 0.0127,
+  });
+}
+
+export function validateWindCoeff(raw: string): string | null {
+  return validateNumberField(raw, {
+    min: 0,
+    max: 1.86,
+    unit: 'kg/m',
+  });
+}
+
+export function validateWindSpeedKmh(raw: string): string | null {
+  return validateNumberField(raw, {
+    min: -127,
+    max: 127,
+    unit: 'km/h',
+  });
+}
+
+export function validateWindSpeed(raw: string, unit: SpeedUnit): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return 'Required';
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return 'Enter a valid number';
+  }
+  const kmh = displaySpeedToMps(num, unit) * KPH_PER_MPS;
+  if (kmh < -127 || kmh > 127) {
+    const maxDisplay =
+      unit === 'mph' ? ((127 / KPH_PER_MPS) * MPH_PER_MPS).toFixed(1) : '127';
+    return `Must be -${maxDisplay}–${maxDisplay} ${unit}`;
+  }
+  return null;
+}
+
+export function validateDraftingFactor(raw: string): string | null {
+  return validateNumberField(raw, {
+    min: 0,
+    max: 1,
   });
 }

@@ -12,6 +12,8 @@
 #include "user_profile.h"
 #include "calibration.h"
 #include "boot_diag.h"
+#include "magnet.h"
+#include "irt_settings_codec.h"
 #include "ant_fec.h"
 
 // ---------------------------------------------------------------------------
@@ -23,6 +25,9 @@ NRF_FICR_Type *NRF_FICR = &s_ficr;
 
 static user_profile_t s_profile;
 static uint32_t s_store_calls = 0u;
+static uint8_t s_last_tx[8];
+static uint32_t s_tx_calls = 0u;
+static uint32_t s_f5_tx_calls = 0u;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
@@ -74,7 +79,16 @@ uint32_t sd_ant_channel_open(uint8_t ucChannel)
 
 uint32_t sd_ant_broadcast_message_tx(uint8_t ucChannel, uint8_t ucSize, uint8_t *pucMesg)
 {
-    (void)ucChannel; (void)ucSize; (void)pucMesg;
+    (void)ucChannel;
+    if (pucMesg != NULL && ucSize >= 8u)
+    {
+        memcpy(s_last_tx, pucMesg, 8u);
+        s_tx_calls++;
+        if (pucMesg[0] == ANT_IRT_PAGE_MAG_CAL)
+        {
+            s_f5_tx_calls++;
+        }
+    }
     return NRF_SUCCESS;
 }
 
@@ -92,6 +106,7 @@ uint16_t ant_bp_power_meter_id_get(void)
 void boot_diag_fill_page_f4(uint8_t out_page[8])
 {
     memset(out_page, 0, 8u);
+    out_page[0] = ANT_IRT_PAGE_DIAGNOSTICS;
 }
 
 uint8_t resistance_pct_get(uint16_t position)
@@ -161,18 +176,32 @@ calibration_rx_action_e calibration_decode_irt_command(const uint8_t buf[8], boo
 // ---------------------------------------------------------------------------
 
 static ant_ble_evt_handlers_t s_handlers;
+static rc_evt_t s_last_rc_evt;
+static uint32_t s_rc_evt_calls = 0u;
+
+static void stub_on_set_resistance(rc_evt_t evt)
+{
+    s_last_rc_evt = evt;
+    s_rc_evt_calls++;
+}
 
 static void setup_fixture(void)
 {
     memset(&s_profile, 0, sizeof(s_profile));
     memset(&s_handlers, 0, sizeof(s_handlers));
+    memset(&s_last_rc_evt, 0, sizeof(s_last_rc_evt));
+    memset(s_last_tx, 0, sizeof(s_last_tx));
     s_store_calls = 0u;
+    s_tx_calls = 0u;
+    s_f5_tx_calls = 0u;
+    s_rc_evt_calls = 0u;
     s_profile.settings = 0x0080u;
+    s_handlers.on_set_resistance = stub_on_set_resistance;
 
     ant_fec_tx_init(&s_handlers);
 }
 
-static void send_page_f2(const uint8_t payload[8])
+static void send_rx_page(const uint8_t payload[8])
 {
     ant_evt_t evt;
     memset(&evt, 0, sizeof(evt));
@@ -183,6 +212,38 @@ static void send_page_f2(const uint8_t payload[8])
     memcpy(p_msg->ANT_MESSAGE_aucPayload, payload, 8u);
 
     ant_fec_rx_handle(&evt);
+}
+
+static void send_page_f2(const uint8_t payload[8])
+{
+    send_rx_page(payload);
+}
+
+static void drain_boot_diag(irt_context_t* p_ctx)
+{
+    ant_fec_tx_send(p_ctx);
+    ant_fec_tx_send(p_ctx);
+    ant_fec_tx_send(p_ctx);
+}
+
+static void request_data_page(uint8_t page_num)
+{
+    const uint8_t req[8] = {
+        ANT_PAGE_REQUEST_DATA,
+        0xFFu, 0xFFu, 0xFFu, 0xFFu,
+        0x81u,
+        page_num,
+        0x01u
+    };
+    send_rx_page(req);
+}
+
+static void assert_tx_bytes(CuTest* tc, const uint8_t expected[8])
+{
+    for (int i = 0; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, (int)expected[i], (int)s_last_tx[i]);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +300,350 @@ static void test_page_f2_updates_valid_fields_without_mutating_settings(CuTest* 
     CuAssertIntEquals(tc, 0x0080, (int)s_profile.settings);
 }
 
+static void test_page_46_requests_page_f5(CuTest* tc)
+{
+    setup_fixture();
+
+    // Configure magnet module to GV-2: gap_offset=+120, version=2, v_pk0=7.195, drum_delta_t=15.0.
+    mag_calibration_factors_t factors = magnet_get_default_factors();
+    factors.gap_offset = 120;
+    magnet_init(&factors);
+    magnet_set_drum_delta_t(15.0f);
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+
+    // Drain the 2 boot 0xF4 diagnostic broadcasts queued by ant_fec_tx_init().
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, ANT_IRT_PAGE_DIAGNOSTICS, (int)s_last_tx[0]);
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, ANT_IRT_PAGE_DIAGNOSTICS, (int)s_last_tx[0]);
+
+    // Verify 0xF5 is NOT transmitted periodically across a full 130-message superframe.
+    for (int i = 0; i < 130; i++)
+    {
+        ant_fec_tx_send(&ctx);
+    }
+    CuAssertIntEquals(tc, 0, (int)s_f5_tx_calls);
+
+    // Inject Page 0x46 (Request Data Page) asking for Page 0xF5 once.
+    const uint8_t req_f5[8] = {
+        ANT_PAGE_REQUEST_DATA,
+        0xFFu, 0xFFu, 0xFFu, 0xFFu,
+        0x81u,
+        ANT_IRT_PAGE_MAG_CAL,
+        0x01u
+    };
+    send_rx_page(req_f5);
+
+    // Next TX tick must transmit exact GV-2 payload.
+    static const uint8_t gv2[8] = { 0xF5u, 0x78u, 0x00u, 0x02u, 0x1Bu, 0x1Cu, 0x1Eu, 0xFFu };
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 1, (int)s_f5_tx_calls);
+    for (int i = 0; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, (int)gv2[i], (int)s_last_tx[i]);
+    }
+
+    // Subsequent tick resumes normal periodic telemetry (no extra 0xF5).
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 1, (int)s_f5_tx_calls);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_IRT_PAGE_MAG_CAL);
+}
+
+static void test_irt_settings_decode_servo_offset(CuTest* tc)
+{
+    bool persist = false;
+    int16_t offset = 999;
+
+    // GV-11: -150 RAM (persist=0) and Flash (persist=1)
+    CuAssertTrue(tc, irt_settings_decode_servo_offset(0x6Au, 0x7Fu, &persist, &offset));
+    CuAssertTrue(tc, !persist);
+    CuAssertIntEquals(tc, -150, (int)offset);
+
+    CuAssertTrue(tc, irt_settings_decode_servo_offset(0x6Au, 0xFFu, &persist, &offset));
+    CuAssertTrue(tc, persist);
+    CuAssertIntEquals(tc, -150, (int)offset);
+
+    // GV-12: Signed 15-bit boundaries (persist=1)
+    static const struct {
+        uint8_t lsb;
+        uint8_t msb;
+        bool    expect_persist;
+        int16_t expect_offset;
+    } valid_cases[] = {
+        { 0xFEu, 0xFFu, true,  -2   },
+        { 0x9Bu, 0xFFu, true,  -101 },
+        { 0x38u, 0xFFu, true,  -200 },
+        { 0x0Cu, 0xFEu, true,  -500 },
+        { 0xF4u, 0x81u, true,   500 },
+        { 0x00u, 0x00u, false,  0   },
+        { 0x00u, 0x80u, true,   0   },
+        { 0x5Fu, 0x81u, true,   351 }
+    };
+    for (size_t i = 0; i < sizeof(valid_cases) / sizeof(valid_cases[0]); i++)
+    {
+        persist = !valid_cases[i].expect_persist;
+        offset = 1234;
+        CuAssertTrue(tc, irt_settings_decode_servo_offset(
+            valid_cases[i].lsb, valid_cases[i].msb, &persist, &offset));
+        CuAssertIntEquals(tc, (int)valid_cases[i].expect_persist, (int)persist);
+        CuAssertIntEquals(tc, (int)valid_cases[i].expect_offset, (int)offset);
+    }
+
+    // GV-13: Reserved omit sentinel (-1): returns false, preserves p_persist, leaves offset untouched.
+    offset = 77;
+    persist = true;
+    CuAssertTrue(tc, !irt_settings_decode_servo_offset(0xFFu, 0x7Fu, &persist, &offset));
+    CuAssertTrue(tc, !persist);
+    CuAssertIntEquals(tc, 77, (int)offset);
+
+    persist = false;
+    CuAssertTrue(tc, !irt_settings_decode_servo_offset(0xFFu, 0xFFu, &persist, &offset));
+    CuAssertTrue(tc, persist);
+    CuAssertIntEquals(tc, 77, (int)offset);
+
+    // Out-of-range values: -501, +501, -16384, +16383 (both persist=0 and persist=1).
+    static const struct {
+        uint8_t lsb;
+        uint8_t msb;
+        bool    expect_persist;
+    } invalid_cases[] = {
+        { 0x0Bu, 0x7Eu, false }, // -501, persist=0
+        { 0x0Bu, 0xFEu, true  }, // -501, persist=1
+        { 0xF5u, 0x01u, false }, // +501, persist=0
+        { 0xF5u, 0x81u, true  }, // +501, persist=1
+        { 0x00u, 0x40u, false }, // -16384, persist=0
+        { 0x00u, 0xC0u, true  }, // -16384, persist=1
+        { 0xFFu, 0x3Fu, false }, // +16383, persist=0
+        { 0xFFu, 0xBFu, true  }  // +16383, persist=1
+    };
+    for (size_t i = 0; i < sizeof(invalid_cases) / sizeof(invalid_cases[0]); i++)
+    {
+        persist = !invalid_cases[i].expect_persist;
+        offset = -42;
+        CuAssertTrue(tc, !irt_settings_decode_servo_offset(
+            invalid_cases[i].lsb, invalid_cases[i].msb, &persist, &offset));
+        CuAssertIntEquals(tc, (int)invalid_cases[i].expect_persist, (int)persist);
+        CuAssertIntEquals(tc, -42, (int)offset);
+    }
+
+    // NULL output pointers are handled safely.
+    CuAssertTrue(tc, irt_settings_decode_servo_offset(0x6Au, 0xFFu, NULL, NULL));
+    CuAssertTrue(tc, !irt_settings_decode_servo_offset(0xFFu, 0xFFu, NULL, NULL));
+}
+
+static void test_fec_decode_wind_and_track(CuTest* tc)
+{
+    float coeff = -1.0f;
+    int8_t speed_km = 99;
+    float drafting = -1.0f;
+
+    // GV-1: Nominal solo (0.51, 0 km/h, 1.00)
+    irt_fec_decode_wind_resistance(0x33u, 0x7Fu, 0x64u, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 0.51, coeff, 1e-5);
+    CuAssertIntEquals(tc, 0, (int)speed_km);
+    CuAssertDblEquals(tc, 1.00, drafting, 1e-5);
+
+    // GV-2: Zero coeff + headwind + pack (0.00, +20 km/h, 0.65)
+    irt_fec_decode_wind_resistance(0x00u, 0x93u, 0x41u, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 0.00, coeff, 1e-6);
+    CuAssertIntEquals(tc, 20, (int)speed_km);
+    CuAssertDblEquals(tc, 0.65, drafting, 1e-5);
+
+    // GV-3: Max coeff + tailwind + zero draft (1.86, -20 km/h, 0.00)
+    irt_fec_decode_wind_resistance(0xBAu, 0x6Bu, 0x00u, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 1.86, coeff, 1e-5);
+    CuAssertIntEquals(tc, -20, (int)speed_km);
+    CuAssertDblEquals(tc, 0.00, drafting, 1e-6);
+
+    // GV-4: Extremes & out-of-range defaults
+    irt_fec_decode_wind_resistance(0xBBu, 0x00u, 0x65u, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 0.51, coeff, 1e-5);
+    CuAssertIntEquals(tc, -127, (int)speed_km);
+    CuAssertDblEquals(tc, 1.00, drafting, 1e-5);
+
+    irt_fec_decode_wind_resistance(0xFFu, 0xFEu, 0xFFu, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 0.51, coeff, 1e-5);
+    CuAssertIntEquals(tc, 127, (int)speed_km);
+    CuAssertDblEquals(tc, 1.00, drafting, 1e-5);
+
+    irt_fec_decode_wind_resistance(0xFFu, 0xFFu, 0xFFu, &coeff, &speed_km, &drafting);
+    CuAssertDblEquals(tc, 0.51, coeff, 1e-5);
+    CuAssertIntEquals(tc, 0, (int)speed_km);
+    CuAssertDblEquals(tc, 1.00, drafting, 1e-5);
+
+    // GV-5..GV-7: Track grade boundaries & invalid sentinel
+    CuAssertDblEquals(tc, 0.03, irt_fec_decode_track_grade(0x4Cu, 0x4Fu), 1e-5);   // +3.00%
+    CuAssertDblEquals(tc, -0.055, irt_fec_decode_track_grade(0xFAu, 0x4Bu), 1e-5); // -5.50%
+    CuAssertDblEquals(tc, 0.0, irt_fec_decode_track_grade(0x20u, 0x4Eu), 1e-6);    // 0.00%
+    CuAssertDblEquals(tc, -2.0, irt_fec_decode_track_grade(0x00u, 0x00u), 1e-5);   // -200.00%
+    CuAssertDblEquals(tc, 2.0, irt_fec_decode_track_grade(0x40u, 0x9Cu), 1e-5);    // +200.00%
+    CuAssertDblEquals(tc, 0.0, irt_fec_decode_track_grade(0x41u, 0x9Cu), 1e-6);    // 40001 -> 0.0f
+    CuAssertDblEquals(tc, 0.0, irt_fec_decode_track_grade(0xFFu, 0xFFu), 1e-6);    // 0xFFFF -> 0.0f
+}
+
+static void test_page_46_uninitialized_sim_and_capabilities(CuTest* tc)
+{
+    setup_fixture();
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    drain_boot_diag(&ctx);
+
+    // GV-4 boot default for Page 0x32 (Wind Resistance)
+    static const uint8_t gv4_default[8] = { 0x32u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    request_data_page(WIND_RESISTANCE_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv4_default);
+
+    // GV-7 boot default for Page 0x33 (Track Resistance)
+    ant_fec_tx_send(&ctx);
+    static const uint8_t gv7_default[8] = { 0x33u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    request_data_page(TRACK_RESISTANCE_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv7_default);
+
+    // GV-8 (v2.1.5) for Page 0x36 (FE Capabilities)
+    ant_fec_tx_send(&ctx);
+    static const uint8_t gv8_v215[8] = { 0x36u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x07u };
+    request_data_page(FE_CAPABILITIES_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv8_v215);
+
+    // GV-9 Init for Page 0x47 (Command Status)
+    ant_fec_tx_send(&ctx);
+    static const uint8_t gv9_init[8] = { 0x47u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    request_data_page(COMMAND_STATUS_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv9_init);
+}
+
+static void test_page_32_wind_resistance_rx_and_tx(CuTest* tc)
+{
+    setup_fixture();
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    drain_boot_diag(&ctx);
+
+    // Inject GV-2: windCoeff=0.00, windSpeed=+20 km/h, drafting=0.65
+    static const uint8_t gv2[8] = { 0x32u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x00u, 0x93u, 0x41u };
+    send_rx_page(gv2);
+
+    CuAssertIntEquals(tc, 1, (int)s_rc_evt_calls);
+    CuAssertIntEquals(tc, WIND_RESISTANCE_PAGE, (int)s_last_rc_evt.operation);
+    CuAssertDblEquals(tc, 0.00, s_last_rc_evt.wind.wind_coefficient, 1e-6);
+    CuAssertIntEquals(tc, 20, (int)s_last_rc_evt.wind.wind_speed_km);
+    CuAssertDblEquals(tc, 0.65, s_last_rc_evt.wind.drafting_factor, 1e-5);
+
+    // Request Page 0x32 via 0x46 -> exact echo of GV-2
+    request_data_page(WIND_RESISTANCE_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv2);
+
+    // Request Page 0x47 via 0x46 -> PASS status with seq=0 and GV-2 bytes
+    ant_fec_tx_send(&ctx);
+    static const uint8_t expected_status[8] = { 0x47u, 0x32u, 0x00u, 0x00u, 0xFFu, 0x00u, 0x93u, 0x41u };
+    request_data_page(COMMAND_STATUS_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, expected_status);
+
+    // Inject GV-3: windCoeff=1.86, windSpeed=-20 km/h, drafting=0.00
+    static const uint8_t gv3[8] = { 0x32u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xBAu, 0x6Bu, 0x00u };
+    send_rx_page(gv3);
+    CuAssertIntEquals(tc, 2, (int)s_rc_evt_calls);
+    CuAssertDblEquals(tc, 1.86, s_last_rc_evt.wind.wind_coefficient, 1e-5);
+    CuAssertIntEquals(tc, -20, (int)s_last_rc_evt.wind.wind_speed_km);
+    CuAssertDblEquals(tc, 0.00, s_last_rc_evt.wind.drafting_factor, 1e-6);
+}
+
+static void test_page_33_track_resistance_rx_and_tx(CuTest* tc)
+{
+    setup_fixture();
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    drain_boot_diag(&ctx);
+
+    // Inject GV-5: grade=+3.00% (0.03), crr=0.00400
+    static const uint8_t gv5[8] = { 0x33u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x4Cu, 0x4Fu, 0x50u };
+    send_rx_page(gv5);
+
+    CuAssertIntEquals(tc, 1, (int)s_rc_evt_calls);
+    CuAssertIntEquals(tc, TRACK_RESISTANCE_PAGE, (int)s_last_rc_evt.operation);
+    CuAssertDblEquals(tc, 0.03, s_last_rc_evt.track.grade, 1e-5);
+    CuAssertDblEquals(tc, 0.004, s_last_rc_evt.track.crr, 1e-6);
+
+    // Request Page 0x33 via 0x46 -> exact echo of GV-5
+    request_data_page(TRACK_RESISTANCE_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv5);
+
+    // Request Page 0x47 via 0x46 -> exact GV-9 PASS payload
+    ant_fec_tx_send(&ctx);
+    static const uint8_t gv9_pass[8] = { 0x47u, 0x33u, 0x00u, 0x00u, 0xFFu, 0x4Cu, 0x4Fu, 0x50u };
+    request_data_page(COMMAND_STATUS_PAGE);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv9_pass);
+
+    // Inject GV-6: grade=-5.50% (-0.055), crr=0.00700
+    static const uint8_t gv6[8] = { 0x33u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFAu, 0x4Bu, 0x8Cu };
+    send_rx_page(gv6);
+    CuAssertIntEquals(tc, 2, (int)s_rc_evt_calls);
+    CuAssertDblEquals(tc, -0.055, s_last_rc_evt.track.grade, 1e-5);
+    CuAssertDblEquals(tc, 0.007, s_last_rc_evt.track.crr, 1e-6);
+
+    // Inject GV-7: invalid 0xFFFF / 0xFF -> defaults grade=0.0f, crr=0.004f
+    static const uint8_t gv7[8] = { 0x33u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu };
+    send_rx_page(gv7);
+    CuAssertIntEquals(tc, 3, (int)s_rc_evt_calls);
+    CuAssertDblEquals(tc, 0.0, s_last_rc_evt.track.grade, 1e-6);
+    CuAssertDblEquals(tc, 0.004, s_last_rc_evt.track.crr, 1e-6);
+}
+
+static void test_page_f2_negative_servo_offset_rx_and_tx(CuTest* tc)
+{
+    setup_fixture();
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    drain_boot_diag(&ctx);
+
+    // GV-11 RAM RX: servo_offset = -150, persist = 0 -> updates RAM, no flash store.
+    static const uint8_t gv11_ram[8] = { 0xF2u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x6Au, 0x7Fu, 0x00u };
+    send_page_f2(gv11_ram);
+    CuAssertIntEquals(tc, -150, (int)s_profile.servo_offset);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+
+    // GV-11 Flash RX: servo_offset = -150, persist = 1 -> updates and persists once.
+    s_profile.servo_offset = 0;
+    static const uint8_t gv11_flash[8] = { 0xF2u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x6Au, 0xFFu, 0x00u };
+    send_page_f2(gv11_flash);
+    CuAssertIntEquals(tc, -150, (int)s_profile.servo_offset);
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+
+    // Drag + RR update with GV-13 omit sentinel (0xFFFF, persist=1):
+    // must preserve servo_offset == -150 AND still call user_profile_store()!
+    static const uint8_t drag_rr_only[8] = { 0xF2u, 0x70u, 0x3Du, 0xAAu, 0x3Au, 0xFFu, 0xFFu, 0x00u };
+    send_page_f2(drag_rr_only);
+    CuAssertIntEquals(tc, -150, (int)s_profile.servo_offset);
+    CuAssertIntEquals(tc, 2, (int)s_store_calls);
+
+    // Out-of-range offset (-501, persist=1) must be ignored without storing.
+    static const uint8_t oor_offset[8] = { 0xF2u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x0Bu, 0xFEu, 0x00u };
+    send_page_f2(oor_offset);
+    CuAssertIntEquals(tc, -150, (int)s_profile.servo_offset);
+    CuAssertIntEquals(tc, 2, (int)s_store_calls);
+
+    // Request Page 0xF2 via 0x46 -> assert exact GV-11 Device TX bytes.
+    s_profile.settings = 0x00u;
+    static const uint8_t gv11_tx[8] = { 0xF2u, 0x70u, 0x3Du, 0xAAu, 0x3Au, 0x6Au, 0xFFu, 0x00u };
+    request_data_page(ANT_IRT_PAGE_SETTINGS);
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, gv11_tx);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -247,6 +652,13 @@ int main(void)
     SUITE_ADD_TEST(suite, test_user_profile_abi_108_bytes);
     SUITE_ADD_TEST(suite, test_page_f2_ignores_byte7_and_does_not_store);
     SUITE_ADD_TEST(suite, test_page_f2_updates_valid_fields_without_mutating_settings);
+    SUITE_ADD_TEST(suite, test_page_46_requests_page_f5);
+    SUITE_ADD_TEST(suite, test_irt_settings_decode_servo_offset);
+    SUITE_ADD_TEST(suite, test_fec_decode_wind_and_track);
+    SUITE_ADD_TEST(suite, test_page_46_uninitialized_sim_and_capabilities);
+    SUITE_ADD_TEST(suite, test_page_32_wind_resistance_rx_and_tx);
+    SUITE_ADD_TEST(suite, test_page_33_track_resistance_rx_and_tx);
+    SUITE_ADD_TEST(suite, test_page_f2_negative_servo_offset_rx_and_tx);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

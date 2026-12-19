@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   FecIrtSettings,
+  FecMagCal,
   FecPowerAdjustSettings,
   FecUserConfig,
   IrtExtraInfo,
@@ -99,6 +100,7 @@ export interface ServoModelExplorerViewProps {
   fecSettings: FecIrtSettings | null;
   fecUserConfig: FecUserConfig | null;
   fecPowerAdjust: FecPowerAdjustSettings | null;
+  fecMagCal?: FecMagCal | null;
   weightUnit: WeightUnit;
   onWeightUnitChange: (unit: WeightUnit) => void;
 }
@@ -1664,6 +1666,7 @@ export function ServoModelExplorerView({
   fecSettings,
   fecUserConfig,
   fecPowerAdjust,
+  fecMagCal,
   weightUnit,
   onWeightUnitChange,
 }: ServoModelExplorerViewProps) {
@@ -1679,15 +1682,22 @@ export function ServoModelExplorerView({
   const [showLiveOverlay, setShowLiveOverlay] = useState<boolean>(true);
   const [loadedBanner, setLoadedBanner] = useState<string | null>(null);
 
-  const hasConnectedSettings = Boolean(fecSettings || fecUserConfig || fecPowerAdjust);
+  const hasConnectedSettings = Boolean(
+    fecSettings || fecUserConfig || fecPowerAdjust || fecMagCal,
+  );
 
   const handleLoadConnectedSettings = () => {
+    let clampedOffsetWarning: string | null = null;
+    if (fecSettings && (fecSettings.servoOffset < -200 || fecSettings.servoOffset > 450)) {
+      const clamped = clamp(fecSettings.servoOffset, -200, 450);
+      clampedOffsetWarning = ` Warning: roller reported out-of-range servo_offset (${fecSettings.servoOffset}); clamped to ${clamped} in the explorer.`;
+    }
     setSettings((prev) => {
       const next = { ...prev };
       if (fecSettings) {
         if (fecSettings.drag > 0) next.drag = fecSettings.drag;
         if (fecSettings.rr > 0) next.rr = fecSettings.rr;
-        next.servoOffset = fecSettings.servoOffset;
+        next.servoOffset = clamp(fecSettings.servoOffset, -200, 450);
       }
       if (fecUserConfig) {
         next.totalWeightKg = clamp(fecUserConfig.userWeightKg + fecUserConfig.bikeWeightKg, 20, 250);
@@ -1698,9 +1708,14 @@ export function ServoModelExplorerView({
         next.smoothingSteps = fecPowerAdjust.servoSmoothingSteps;
         next.minAdjustSpeedMps = fecPowerAdjust.minAdjustSpeedMps / 10;
       }
+      if (fecMagCal) {
+        next.gapOffset = fecMagCal.uninitialized ? 0 : fecMagCal.gapOffset;
+      }
       return next;
     });
-    setLoadedBanner('Loaded calibration & profile values from the connected roller.');
+    setLoadedBanner(
+      `Loaded calibration & profile values from the connected roller.${clampedOffsetWarning ?? ''}`,
+    );
   };
 
   const handleResetDefaults = () => {
@@ -2271,7 +2286,7 @@ export function ServoModelExplorerView({
               min={-200}
               max={200}
               step={5}
-              value={settings.gapOffset}
+              value={clamp(settings.gapOffset, -200, 200)}
               onChange={(e) =>
                 setSettings((prev) => ({ ...prev, gapOffset: Number(e.target.value) }))
               }
@@ -2312,6 +2327,18 @@ export function ServoModelExplorerView({
               <code>Actual = User + Offset</code>) so user position <code>1600</code> aligns right
               where the magnet disc clears the outer rim of the flywheel.
             </span>
+            {settings.servoOffset < -101 && (
+              <span
+                className="md-muted"
+                style={{
+                  fontSize: '0.78rem',
+                  color: 'var(--md-ext-color-warning, var(--md-sys-color-error))',
+                }}
+              >
+                Max resistance clips at 699 µs (min user pos ≈ {699 - settings.servoOffset} before
+                hitting the PWM floor).
+              </span>
+            )}
           </div>
 
           {/* Rider + Bike Weight */}

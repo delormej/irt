@@ -4,14 +4,20 @@ import {
   CALIBRATION_WARMUP_TICKS,
   DEVICE_RX_TIMEOUT_MS,
   advanceWarmupTracker,
+  assertCanWriteServoOffset,
+  assertCanWriteWindResistance,
   buildMagOffSpinDownPayload,
   buildMoveServoPayloads,
   buildRollerPowerMeterPairingOpts,
   createInitialWarmupTrackerState,
   evaluateConnectionState,
+  getPostSpinDownRefreshPage,
   inferSpinDownModeFromProgress,
+  isExpectedSleepDisconnectError,
   mergeBikePowerTelemetry,
+  planSettingsBackupRestore,
   resolveAutoConnectPowerMeterId,
+  shouldAutoRequestSimulationPages,
   shouldRefreshSettingsAfterSpinDown,
 } from './useAntDevice';
 import {
@@ -158,6 +164,29 @@ describe('Spin-down calibration hook helpers', () => {
     expect(shouldRefreshSettingsAfterSpinDown(pass, 'mag_on', magOnProg)).toBe(false);
     expect(shouldRefreshSettingsAfterSpinDown(pass, null, magOffProg)).toBe(true);
     expect(shouldRefreshSettingsAfterSpinDown(pass, null, magOnProg)).toBe(false);
+  });
+
+  it('selects post-spindown refresh page 0xF2 for Mag-OFF pass, 0xF5 for Mag-ON pass, and null on failure', () => {
+    const pass = decodeFecCalibrationResponse([0x01, 0x80, 0xff, 0x5a, 0xff, 0xff, 0x58, 0x16]);
+    const fail = decodeFecCalibrationResponse([0x01, 0x00, 0xff, 0x5a, 0xff, 0xff, 0xff, 0xff]);
+    const magOffProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x58, 0x16,
+    ]); // 5720 ms
+    const magOnV211Prog = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x26, 0x07,
+    ]); // 1830 ms
+    const magOnV210Prog = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x38, 0x09,
+    ]); // 2360 ms
+
+    expect(getPostSpinDownRefreshPage(pass, 'mag_off', magOffProg)).toBe(AntPage.IRT_SETTINGS);
+    expect(getPostSpinDownRefreshPage(pass, 'mag_on', magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOnV210Prog)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOffProg)).toBe(AntPage.IRT_SETTINGS);
+    expect(getPostSpinDownRefreshPage(pass, null, null)).toBe(AntPage.IRT_SETTINGS);
+    expect(getPostSpinDownRefreshPage(fail, 'mag_off', magOffProg)).toBeNull();
+    expect(getPostSpinDownRefreshPage(fail, 'mag_on', magOnV211Prog)).toBeNull();
   });
 
   it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 4000 ms => mag_on)', () => {
@@ -358,6 +387,173 @@ describe('resolveAutoConnectPowerMeterId', () => {
         alreadyAttempted: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe('planSettingsBackupRestore', () => {
+  const baseBackup = {
+    schemaVersion: 1 as const,
+    exportedAt: '2026-12-19T00:00:00.000Z',
+    deviceId: 28476,
+    profile: 'fec' as const,
+  };
+
+  it('includes magnet gap offset step when persist is true and calibrated', () => {
+    const plan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0 },
+          magCal: { gapOffset: 120, kGap: 1.12, uninitialized: false, version: 2, vPk0Mps: 7.195 },
+        },
+      },
+      true,
+      0x00,
+    );
+    expect(plan.steps).toHaveLength(2);
+    expect(plan.steps[1].note).toBe('Restore Magnet Gap Offset (0xF0:0x67)');
+    expect(Array.from(plan.steps[1].payload)).toEqual([
+      0xf0, 0x67, 0x20, 0x78, 0x00, 0xff, 0xff, 0xff,
+    ]);
+    expect(plan.skippedMagCalForRamOnly).toBe(false);
+  });
+
+  it('skips magnet gap offset cleanly with status note when persist is false, including magCal-only backup', () => {
+    const plan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          magCal: { gapOffset: -50, kGap: 0.95, uninitialized: false, version: 2 },
+        },
+      },
+      false,
+      0x00,
+    );
+    expect(plan.steps).toHaveLength(0);
+    expect(plan.skippedMagCalForRamOnly).toBe(true);
+  });
+
+  it('pre-validates invalid magCal gapOffset before returning any restore steps', () => {
+    expect(() =>
+      planSettingsBackupRestore(
+        {
+          ...baseBackup,
+          fec: {
+            irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0 },
+            magCal: { gapOffset: 2000, kGap: 2.5, uninitialized: false },
+          },
+        },
+        true,
+        0x00,
+      ),
+    ).toThrow(RangeError);
+  });
+
+  it('skips uninitialized or -1 magCal entries silently without writing', () => {
+    const plan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0 },
+          magCal: { gapOffset: -1, kGap: 1.0, uninitialized: true },
+        },
+      },
+      true,
+      0x00,
+    );
+    expect(plan.steps).toHaveLength(1);
+    expect(plan.steps[0].note).toBe('Restore 0xF2 IRT Settings');
+    expect(plan.skippedMagCalForRamOnly).toBe(false);
+  });
+
+  it('blocks negative servoOffset in backup restore when target FW is <= 2.1.4 or unknown (even if backup.firmware is 2.1.5)', () => {
+    const negBackup = {
+      ...baseBackup,
+      firmware: '2.1.5',
+      fec: {
+        irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: -150, settingsFlags: 0 },
+        userConfig: { userWeightKg: 75, bikeWeightKg: 9 },
+      },
+    };
+    expect(() => planSettingsBackupRestore(negBackup, true, 0x00, '2.1.4')).toThrow();
+    expect(() => planSettingsBackupRestore(negBackup, true, 0x00, undefined)).toThrow();
+
+    // Allowed when connected target FW >= 2.1.5
+    const plan = planSettingsBackupRestore(negBackup, true, 0x00, '2.1.5');
+    expect(plan.steps).toHaveLength(2);
+    expect(Array.from(plan.steps[0].payload)).toEqual([
+      0xf2, 0x70, 0x3d, 0xaa, 0x3a, 0x6a, 0xff, 0x00,
+    ]);
+
+    // Reserved -1 sentinel always rejected even on 2.1.5
+    expect(() =>
+      planSettingsBackupRestore(
+        {
+          ...baseBackup,
+          fec: {
+            irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: -1, settingsFlags: 0 },
+          },
+        },
+        true,
+        0x00,
+        '2.1.5',
+      ),
+    ).toThrow();
+
+    // Non-negative servoOffset remains allowed on <= 2.1.4
+    const posPlan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 50, settingsFlags: 0 },
+        },
+      },
+      true,
+      0x00,
+      '2.1.4',
+    );
+    expect(posPlan.steps).toHaveLength(1);
+  });
+});
+
+describe('Phase 9 version gates & sleep disconnect helpers', () => {
+  it('assertCanWriteServoOffset enforces fail-closed v2.1.5 gate and -1 sentinel check', () => {
+    expect(() => assertCanWriteServoOffset(undefined, undefined)).not.toThrow();
+    expect(() => assertCanWriteServoOffset(undefined, '2.1.4')).not.toThrow();
+    expect(() => assertCanWriteServoOffset(0, '2.1.4')).not.toThrow();
+    expect(() => assertCanWriteServoOffset(100, undefined)).not.toThrow();
+
+    expect(() => assertCanWriteServoOffset(-2, undefined)).toThrow();
+    expect(() => assertCanWriteServoOffset(-150, '2.1.4')).toThrow();
+    expect(() => assertCanWriteServoOffset(-1, '2.1.5')).toThrow();
+    expect(() => assertCanWriteServoOffset(-501, '2.1.5')).toThrow();
+    expect(() => assertCanWriteServoOffset(501, '2.1.5')).toThrow();
+
+    expect(() => assertCanWriteServoOffset(-150, '2.1.5')).not.toThrow();
+    expect(() => assertCanWriteServoOffset(-2, '2.2.0')).not.toThrow();
+  });
+
+  it('assertCanWriteWindResistance & shouldAutoRequestSimulationPages gate on FW >= 2.1.5', () => {
+    expect(() => assertCanWriteWindResistance(undefined)).toThrow();
+    expect(() => assertCanWriteWindResistance('2.1.4')).toThrow();
+    expect(() => assertCanWriteWindResistance('2.1.5')).not.toThrow();
+    expect(() => assertCanWriteWindResistance('2.2')).not.toThrow();
+
+    expect(shouldAutoRequestSimulationPages(undefined)).toBe(false);
+    expect(shouldAutoRequestSimulationPages('2.1.4')).toBe(false);
+    expect(shouldAutoRequestSimulationPages('2.1.5')).toBe(true);
+    expect(shouldAutoRequestSimulationPages('2.2')).toBe(true);
+  });
+
+  it('isExpectedSleepDisconnectError classifies post-sleep ACK timeout / channel loss cleanly', () => {
+    expect(isExpectedSleepDisconnectError(new Error('ACK timeout after 2 retries'))).toBe(true);
+    expect(isExpectedSleepDisconnectError(new Error('Timed out waiting for response'))).toBe(true);
+    expect(isExpectedSleepDisconnectError(new Error('ANT+ transfer failed (EVENT_TRANSFER_TX_FAILED)'))).toBe(true);
+    expect(isExpectedSleepDisconnectError(new Error('Channel closed'))).toBe(true);
+    expect(isExpectedSleepDisconnectError(new Error('Device disconnected'))).toBe(true);
+    expect(isExpectedSleepDisconnectError(new RangeError('out of range'))).toBe(false);
+    expect(isExpectedSleepDisconnectError(new Error('ANT+ stick not connected'))).toBe(false);
+    expect(isExpectedSleepDisconnectError(new Error('ANT+ USB stick is not connected'))).toBe(false);
   });
 });
 

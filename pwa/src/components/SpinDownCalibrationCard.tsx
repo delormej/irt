@@ -3,6 +3,7 @@ import {
   FecCalibrationProgress,
   FecCalibrationResponse,
   FecIrtSettings,
+  FecMagCal,
   SpinDownUiStage,
 } from '../ant/irtProtocol';
 import { mpsToDisplaySpeed, SpeedUnit } from '../ant/speedUnits';
@@ -32,6 +33,8 @@ export interface SpinDownCalibrationCardProps {
   warmupTicks: number;
   fecSettings: FecIrtSettings | null;
   previousRr: number | null;
+  fecMagCal: FecMagCal | null;
+  previousKGap: number | null;
   skipWarmup: boolean;
   stage: SpinDownUiStage;
   activeMode: SpinDownMode | null;
@@ -178,6 +181,8 @@ export function SpinDownCalibrationCard({
   warmupTicks,
   fecSettings,
   previousRr,
+  fecMagCal,
+  previousKGap,
   skipWarmup,
   stage,
   activeMode,
@@ -314,6 +319,11 @@ export function SpinDownCalibrationCard({
       ? computeValueDelta(previousRr, fecSettings.rr)
       : null;
 
+  const kGapDelta =
+    isMagOn && previousKGap !== null && fecMagCal !== null
+      ? computeValueDelta(previousKGap, fecMagCal.kGap)
+      : null;
+
   const gauge =
     response?.spinDownTimeMs !== undefined && targetSpinDownMs > 0
       ? computeCoastGaugeMetrics(response.spinDownTimeMs, targetSpinDownMs)
@@ -392,6 +402,12 @@ export function SpinDownCalibrationCard({
                 <span>~5 min</span>
                 <span>·</span>
                 <span>Run after Rolling Resistance</span>
+                {fecMagCal && (
+                  <>
+                    <span>·</span>
+                    <span>Current: {fecMagCal.kGap.toFixed(3)}</span>
+                  </>
+                )}
               </div>
             </button>
           </div>
@@ -658,19 +674,63 @@ export function SpinDownCalibrationCard({
                 <div className="md-sd-result-top">
                   <div>
                     <div className="md-sd-result-eyebrow">Magnet scale (k_gap)</div>
-                    <div className="md-sd-value-now" style={{ marginTop: 4 }}>
-                      Saved on roller
+                    <div className="md-sd-delta-row">
+                      {refreshingSettings ? (
+                        <span className="md-muted" style={{ fontSize: '0.95rem' }}>
+                          Refreshing…
+                        </span>
+                      ) : kGapDelta !== null && previousKGap !== null && fecMagCal !== null ? (
+                        <>
+                          <span className="md-sd-value-prev">{previousKGap.toFixed(3)}</span>
+                          <span className="md-muted">→</span>
+                          <span className="md-sd-value-now">{fecMagCal.kGap.toFixed(3)}</span>
+                        </>
+                      ) : fecMagCal !== null ? (
+                        <span className="md-sd-value-now">{fecMagCal.kGap.toFixed(3)}</span>
+                      ) : (
+                        <span className="md-sd-value-now" style={{ fontSize: '0.95rem' }}>
+                          Saved on roller
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <span className="md-chip">Magnet OFF</span>
+                  {!refreshingSettings && kGapDelta !== null ? (
+                    <span className="md-chip ok tabular">
+                      {formatSigned(kGapDelta.delta, 3)}
+                      {kGapDelta.pct !== null ? ` (${formatSigned(kGapDelta.pct, 1)}%)` : ''}
+                    </span>
+                  ) : (
+                    <span className="md-chip">Magnet OFF</span>
+                  )}
                 </div>
-                <div className="md-sd-info-box">
-                  <InfoIcon size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <span>
-                    Before/after <strong>k_gap</strong> isn&apos;t exposed over ANT+ yet
-                    (write-only).
-                  </span>
-                </div>
+                {!refreshingSettings && fecMagCal === null ? (
+                  <div className="md-sd-info-box">
+                    <InfoIcon size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span>Saved on roller (update firmware for k_gap readback)</span>
+                  </div>
+                ) : (
+                  <div className="md-row" style={{ gap: 8 }}>
+                    {fecMagCal && !fecMagCal.uninitialized && (
+                      <span
+                        className="md-chip tabular"
+                        style={{ minHeight: 26, fontSize: '0.75rem' }}
+                      >
+                        gap_offset {fecMagCal.gapOffset > 0 ? `+${fecMagCal.gapOffset}` : fecMagCal.gapOffset}
+                      </span>
+                    )}
+                    {ambientTempC !== undefined && (
+                      <span
+                        className="md-chip tabular"
+                        style={{ minHeight: 26, fontSize: '0.75rem' }}
+                      >
+                        <ThermostatIcon size={13} /> {ambientTempC.toFixed(1)} °C
+                      </span>
+                    )}
+                    <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+                      Saved automatically to flash
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="md-sd-result-card">

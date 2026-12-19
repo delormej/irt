@@ -5,17 +5,25 @@ import {
   formatBootUptime,
   hasFaultDetails,
 } from '../ant/bootDiagnosticsInfo';
-import { BootDiagnostics } from '../ant/irtProtocol';
+import { BootDiagnostics, FecCapabilities, FecCommandStatus } from '../ant/irtProtocol';
 import { CheckIcon, InfoIcon, WarningIcon } from './m3/Icons';
 
 interface BootDiagnosticsCardProps {
   bootDiagnostics: BootDiagnostics | null;
   rebootDetectedInSession: boolean;
+  fecCapabilities?: FecCapabilities | null;
+  fecCommandStatus?: FecCommandStatus | null;
+  onRequestCommandStatus?: () => void;
+  canRequestStatus?: boolean;
 }
 
 export function BootDiagnosticsCard({
   bootDiagnostics,
   rebootDetectedInSession,
+  fecCapabilities = null,
+  fecCommandStatus = null,
+  onRequestCommandStatus,
+  canRequestStatus = false,
 }: BootDiagnosticsCardProps) {
   const reasons = bootDiagnostics ? describeResetReasons(bootDiagnostics.resetReasonMask) : [];
   const errorDetail = bootDiagnostics ? describeNrfErrorCode(bootDiagnostics.lastErrorCode) : null;
@@ -166,6 +174,73 @@ export function BootDiagnosticsCard({
                   {errorDetail.description}
                 </div>
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(fecCapabilities || fecCommandStatus || onRequestCommandStatus) && (
+        <div
+          className="md-stack"
+          style={{
+            gap: 10,
+            marginTop: 12,
+            paddingTop: 12,
+            borderTop: '1px solid var(--md-sys-color-outline-variant)',
+          }}
+        >
+          <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div className="md-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <span className="md-field-label" style={{ margin: 0 }}>
+                FE Capabilities (0x36):
+              </span>
+              {fecCapabilities ? (
+                <>
+                  {fecCapabilities.basicResistanceSupported && (
+                    <span className="md-chip ok sm">Basic</span>
+                  )}
+                  {fecCapabilities.targetPowerSupported && (
+                    <span className="md-chip ok sm">ERG</span>
+                  )}
+                  {fecCapabilities.simulationSupported && (
+                    <span className="md-chip ok sm">Simulation</span>
+                  )}
+                  {fecCapabilities.maxResistanceN !== undefined && (
+                    <span className="md-chip sm mono">Max {fecCapabilities.maxResistanceN} N</span>
+                  )}
+                </>
+              ) : (
+                <span className="md-muted" style={{ fontSize: '0.8rem' }}>
+                  Waiting for Page 0x36
+                </span>
+              )}
+            </div>
+
+            {onRequestCommandStatus && (
+              <button
+                type="button"
+                className="md-btn md-btn-outlined sm"
+                onClick={onRequestCommandStatus}
+                disabled={!canRequestStatus}
+              >
+                Read Status (0x47)
+              </button>
+            )}
+          </div>
+
+          <div className="md-row" style={{ flexWrap: 'wrap', gap: 8, fontSize: '0.82rem' }}>
+            <span className="md-field-label" style={{ margin: 0 }}>
+              Command Status (0x47):
+            </span>
+            {fecCommandStatus ? (
+              <span className="mono">
+                Cmd 0x
+                {fecCommandStatus.lastCommandId.toString(16).toUpperCase().padStart(2, '0')} ·{' '}
+                <strong>{fecCommandStatus.statusLabel}</strong> · Seq{' '}
+                {fecCommandStatus.sequence === 0xff ? '—' : fecCommandStatus.sequence}
+              </span>
+            ) : (
+              <span className="md-muted">Not read yet</span>
             )}
           </div>
         </div>

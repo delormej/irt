@@ -27,6 +27,15 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     const zero = computeValueDelta(0, 15.0);
     expect(zero.delta).toBe(15.0);
     expect(zero.pct).toBeNull();
+
+    // Mag-ON k_gap before -> after deltas
+    const kGapUp = computeValueDelta(1.0, 1.045);
+    expect(kGapUp.delta).toBeCloseTo(0.045, 4);
+    expect(kGapUp.pct).toBeCloseTo(4.5, 3);
+
+    const kGapDown = computeValueDelta(1.12, 0.95);
+    expect(kGapDown.delta).toBeCloseTo(-0.17, 4);
+    expect(kGapDown.pct).toBeCloseTo(-15.1786, 3);
   });
 
   it('computes coastdown bullet gauge metrics and clamps extreme outliers', () => {

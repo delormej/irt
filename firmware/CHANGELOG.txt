@@ -1,9 +1,112 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.1.3 down to 1.15.6 (newest first)
+Releases covered: 2.1.5 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.1.5  (2026-12-19)  [tag: 2.1.5]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed ANT+ FE-C Page `0x32` (Wind Resistance) decoding in
+    `services/ant_fec.c` (`wind_resistance_get()`): now reads from `p_page`,
+    decodes `WindSpeed` using standard ANT+ FE-C offset-127 (`0xFF` -> `0`,
+    otherwise `raw - 127` km/h), and accepts `WindResistanceCoeff == 0`
+    (`0.00 kg/m`) while falling back to `0.51f` for `> 186` / `0xFF`.
+  - Fixed ANT+ FE-C Page `0x33` (Track Resistance) invalid-grade handling in
+    `track_grade_get()`: returns `0.0f` for sentinel `0xFFFF` or `> 40000`.
+  - Fixed pre-command Page `0x46` readbacks for Pages `0x32`, `0x33`, and
+    `0x36` in `services/ant_fec.c`: initialized `m_page50`, `m_page51`, and
+    `m_last_command` statically and inside `ant_fec_tx_init()` with valid
+    headers and `0xFF` defaults, and initialized `FEC_Page54.Reserved` to
+    `{0xFF, 0xFF, 0xFF, 0xFF}` in `FECapabilitiesDataPage_Send()`.
+  - Fixed signed 15-bit negative `servo_offset` decoding on Page `0xF2`
+    (`HandleIRTSettingsPage()` in `services/ant_fec.c`): sign-extends bit 14
+    within `[-500, +500]` while rejecting the reserved `-1` omit sentinel
+    (`0x7FFF` / `0xFFFF`) and preserving the bit-15 `persist` flag on
+    drag/RR-only writes.
+  - Hardened `resistance_position_set()` and `resistance_servo_position()` in
+    `libraries/resistance.c` for negative `servo_offset`: uses `int32_t`
+    arithmetic to prevent `uint16_t` underflow, pins `MAGNET_POSITION_OFF`
+    (`2000`) as the physical park position regardless of `servo_offset`,
+    clamps actual PWM commands to `[PWM_PULSE_MIN (699), PWM_PULSE_MAX (2107)]`
+    with logical `servo_pos` back-calculation to prevent oscillation and
+    repeated `m_servo_ramping` resets, and clamps readback to `[0, 2000]`.
+
+Added
+  - Added pure single-precision codec header `libraries/irt_settings_codec.h`
+    (`irt_settings_decode_servo_offset`, `irt_fec_decode_wind_resistance`,
+    `irt_fec_decode_track_grade`).
+  - Added 6 CuTest unit tests in `emotion_test/ant_fec/test_ant_fec.c`
+    covering golden vectors `GV-1..GV-9` and `GV-11..GV-13`, pre-command
+    `0x46` requests for `0x32`/`0x33`/`0x36`/`0x47`, RX+TX round-trips for
+    `0x32`/`0x33`/`0xF2`, and `0x47` Command Status.
+  - Added 5 negative `servo_offset` CuTest unit tests in
+    `emotion_test/libraries/test_resistance.c` and enforced hardware
+    `[PWM_PULSE_MIN, PWM_PULSE_MAX]` bounds + `app_error_handler()` tracking
+    in the `pwm_set_servo()` host stub.
+
+Changed
+  - Exposed `PWM_PULSE_MIN` (`699u`) and `PWM_PULSE_MAX` (`2107u`) in
+    `libraries/nrf_pwm.h` and removed the duplicate defines from
+    `libraries/nrf_pwm.c`.
+  - Bumped `SW_REVISION_BLD` to `5` in `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_5.bin`: 42,196 B (up from 41,960 B
+    in 2.1.4, an increase of 236 B).
+  - DFU package `IRT_V2_REV_A1_C_2_1_5.zip`: 42,699 B (up from 42,463 B
+    in 2.1.4, an increase of 236 B).
+  - `arm-none-eabi-size`: text 41,868 B, data 328 B, bss 3,364 B.
+  - Flash headroom: 79,660 B free under the 121,856 B DFU ceiling.
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 808 B (0 B delta vs. 2.1.4).
+  - Host unit tests: 119/119 passing (`test.exe`: 69, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    10, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
+
+--------------------------------------------------------------------------------
+Version 2.1.4  (2026-12-19)  [unreleased; rolled into 2.1.5]
+--------------------------------------------------------------------------------
+Added
+  - Added on-demand ANT+ FE-C manufacturer page `0xF5` (`ANT_IRT_PAGE_MAG_CAL`
+    in `ble_ant.h`) for magnet calibration readback (`gap_offset`, `version`,
+    `v_pk0` in mm/s, and live `drum_delta_t` in 0.5 C steps).
+  - Added `magnet_encode_page_f5()` and `magnet_fill_page_f5()` in
+    `libraries/magnet.{h,c}` using single-precision float arithmetic (`f`
+    suffixes, `isfinite()`, `lroundf()`) with sentinel encoding for NULL,
+    uninitialized (`-1` / `0xFFFF`), out-of-range, and non-finite inputs.
+  - Added `0xF5` support to `fec_req_page_is_supported()` in
+    `libraries/fec_req_queue.c` (11 supported requestable pages) and wired
+    `IRTMagCalPage_Send()` into `dequeue_request()` in `services/ant_fec.c`
+    (on-demand via Common Data Page `0x46` only; not transmitted in the
+    periodic 4 Hz superframe).
+  - Added `test_magnet_encode_page_f5` in `emotion_test/libraries/test_magnet.c`,
+    updated `emotion_test/libraries/test_fec_req_queue.c` for 11 supported
+    pages, linked `libraries/magnet.c` into `ANT_FEC_SOURCES` in
+    `emotion_test/makefile`, and added `test_page_46_requests_page_f5` in
+    `emotion_test/ant_fec/test_ant_fec.c`.
+
+Changed
+  - Hardened `on_set_parameter()` (`IRT_MSG_SUBPAGE_GAP_OFFSET`) in `main.c`
+    to remap reserved erased-flash sentinel `-1` (`MAG_GAP_OFFSET_UNINIT`)
+    to `0` and stamp `ca_mag_factors.version = MAG_CAL_VERSION` before
+    re-initializing `magnet` and persisting the user profile.
+  - Bumped `SW_REVISION_BLD` to `4` in `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_4.bin`: 41,960 B (up from 41,640 B
+    in 2.1.3, an increase of 320 B).
+  - DFU package `IRT_V2_REV_A1_C_2_1_4.zip`: 42,463 B (up from 42,143 B
+    in 2.1.3, an increase of 320 B).
+  - `arm-none-eabi-size`: text 41,648 B, data 312 B, bss 3,380 B.
+  - Flash headroom: 79,896 B free under the 121,856 B DFU ceiling.
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 808 B (0 B delta vs. 2.1.3).
+  - Host unit tests: 108/108 passing (`test.exe`: 64, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    4, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
 
 --------------------------------------------------------------------------------
 Version 2.1.3  (2026-12-19)  [tag: 2.1.3, code commits 794a8015, 56d68152 + test/version bump]

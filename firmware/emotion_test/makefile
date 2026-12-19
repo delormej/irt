@@ -76,6 +76,7 @@ ANT_FEC_SOURCES = ./cutest/CuTest.c
 ANT_FEC_SOURCES += ./ant_fec/test_ant_fec.c
 ANT_FEC_SOURCES += ../emotion/services/ant_fec.c
 ANT_FEC_SOURCES += ../emotion/libraries/fec_req_queue.c
+ANT_FEC_SOURCES += ../emotion/libraries/magnet.c
 
 CTF_OFFSET_SOURCES = ./cutest/CuTest.c
 CTF_OFFSET_SOURCES += ./ctf_offset/test_ctf_offset.c
