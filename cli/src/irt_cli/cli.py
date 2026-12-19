@@ -249,12 +249,57 @@ def build_parser() -> argparse.ArgumentParser:
     p_dfu.add_argument("--address", default=None, help="Optional BLE MAC address (auto-scans if omitted)")
     p_dfu.add_argument("--timeout", type=float, default=10.0, help="Scan/connect timeout in seconds")
 
+    # Offline physics model & calibration analysis (lazy imports; requires irt-cli[analysis] / [plots])
+    sub.add_parser(
+        "analyze",
+        help="Run full eddy-current, inertia, and thermal model fit (requires irt-cli[analysis])",
+        add_help=False,
+    )
+    sub.add_parser(
+        "coastdown",
+        help="Analyze a single coastdown CSV or ANT+ JSONL file (requires irt-cli[analysis])",
+        add_help=False,
+    )
+    sub.add_parser(
+        "dashboard",
+        help="Generate the interactive HTML model explorer dashboard (requires irt-cli[analysis])",
+        add_help=False,
+    )
+
     return parser
 
 
+def _run_model_subcommand(module_name: str, extra_name: str, sub_argv: list[str]) -> int:
+    """Lazily import and execute an ``irt_cli.model.*`` CLI entrypoint."""
+    import importlib
+
+    try:
+        mod = importlib.import_module(f"irt_cli.model.{module_name}")
+    except ModuleNotFoundError as exc:
+        missing = exc.name or "analysis dependencies"
+        print(
+            f"Error: missing optional dependency '{missing}' for this command.\n"
+            f"Install with: uv sync --extra {extra_name}  (or: pip install 'irt-cli[{extra_name}]')",
+            file=sys.stderr,
+        )
+        return 2
+    rc = mod.main(sub_argv)
+    return int(rc) if rc is not None else 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in ("analyze", "coastdown", "dashboard"):
+        cmd = raw_argv[0]
+        sub_argv = raw_argv[1:]
+        if cmd == "analyze":
+            return _run_model_subcommand("analyze", "analysis", sub_argv)
+        if cmd == "coastdown":
+            return _run_model_subcommand("analyze_coastdown", "analysis", sub_argv)
+        return _run_model_subcommand("build_dashboard", "analysis", sub_argv)
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     try:
         if args.command == "scan":

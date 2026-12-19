@@ -18,7 +18,7 @@ Unplug and replug the ANT+ stick (or verify with `lsusb | grep 0fcf`).
 
 ## 2. Usage
 
-Run from `/home/delormej/dev/inside-ride/irt_cli`:
+Run from `cli/`:
 
 ```bash
 # Find nearby FE-C rollers and their device IDs
@@ -42,10 +42,33 @@ uv run irt blink
 # Standard FE-C commands
 uv run irt resistance 25
 uv run irt power 200
+
+# Flash firmware over BLE DFU (optionally rebooting into DFU over ANT+ first)
+uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
 ```
 
-## 3. Running Tests
+## 3. Offline Physics Model & Calibration Analysis (Optional Extras)
+
+Base installation stays lightweight (`openant`, `bleak`). Install optional extras for offline eddy-current / inertia / thermal modeling:
 
 ```bash
-uv run pytest
+# Numerical modeling (numpy, scipy)
+uv sync --extra analysis
+uv run irt analyze --no-plots
+uv run irt coastdown ../data/bench_2026/irt-cal-coastdown-2026-12-14_07-22-26.csv
+uv run irt dashboard
+
+# Full plotting support (+ matplotlib)
+uv sync --extra plots
+uv run irt analyze
+```
+
+## 4. Running Tests
+
+```bash
+# Base ANT+/BLE protocol tests (no numpy/scipy required)
+uv sync && uv run pytest tests/test_protocol.py
+
+# Full test suite including historical corpus ingestion tests
+uv sync --extra analysis && uv run pytest
 ```

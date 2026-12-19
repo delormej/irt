@@ -1,0 +1,870 @@
+# Historical Inside Ride (IRT) Data Inventory
+
+- **Root scanned:** `/home/delormej/share`
+- **Walk stats:** 1,963 dirs scanned (46 pruned), 18,919 files seen, 624 candidate files content-sniffed in 248.7s
+- **Unique matches found:** 292
+
+## Summary by Category
+
+| Category | Unique Files | Total incl. Backup Duplicates |
+|---|---:|---:|
+| IRT CSV Ride & Calibration Logs | 32 | 32 |
+| Heat / Thermal / Temperature Spreadsheets & Logs | 92 | 95 |
+| Ride Traces with Servo / Power Data | 8 | 11 |
+| Power Curve / Magnet / Coastdown Calibration Files | 84 | 107 |
+| Candidate ZIP Archives | 9 | 15 |
+| Other Relevant Cycling / Power Files | 67 | 90 |
+
+## IRT CSV Ride & Calibration Logs (32)
+
+- **[irt_1.2.3_20141118-161457-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141118-161457-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141118-161457-7.csv`) — 2014-11-18, 388.9 KB, score 117
+  - Signals: `firmwarerev, servooffset, servoposition, servo, flywheel, temp, speed, calibrate, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 21:14:58.712, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141113-163058-8.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141113-163058-8.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141113-163058-8.csv`) — 2014-11-13, 441.4 KB, score 113
+  - Signals: `firmwarerev, servooffset, servoposition, servo, flywheel, temp, calibrate, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 21:30:59.865, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141106-092002-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Kurt/irt_1.2.3_20141106-092002-6.csv)** (`Backup/20141125/InsideRide/Tech/Kurt/irt_1.2.3_20141106-092002-6.csv`) — 2014-11-06, 32.9 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 14:20:03.636, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.2_20141112-162137-.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.2_20141112-162137-.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.2_20141112-162137-.csv`) — 2014-11-13, 569.5 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:21:38.063, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.2.3_20141118-153838-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141118-153838-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141118-153838-9.csv`) — 2014-11-21, 994.3 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 23:38:39.967, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141119-155821-4.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141119-155821-4.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141119-155821-4.csv`) — 2014-11-21, 677.2 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 23:58:22.500, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141119_fixed.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141119_fixed.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.2.3_20141119_fixed.csv`) — 2014-11-23, 667.5 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 23:58:22.500, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.1_20141102-110343-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.1_20141102-110343-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.1_20141102-110343-6.csv`) — 2014-11-02, 559.7 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 16:03:44.689, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.1_20141104-152443-5.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.1_20141104-152443-5.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.1_20141104-152443-5.csv`) — 2014-11-04, 301.8 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 20:24:44.560, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141107-160628-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141107-160628-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.3_20141107-160628-9.csv`) — 2014-11-07, 381.7 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 21:06:29.941, 0.0000, 0.0000, 0.0, 0, 0, 0, 2000, 0, `
+- **[irt_1.1.0_20141026-120124-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/irt_1.1.0_20141026-120124-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/irt_1.1.0_20141026-120124-9.csv`) — 2014-10-27, 90.1 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 2000, 9610`
+- **[irt_1.2.3_20141113-114900-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Joshua Leahy/irt_1.2.3_20141113-114900-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Joshua Leahy/irt_1.2.3_20141113-114900-7.csv`) — 2014-11-13, 134.4 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 19:49:01.744, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141110-051047-3.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/irt_1.2.3_20141110-051047-3.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/irt_1.2.3_20141110-051047-3.csv`) — 2014-11-10, 63.3 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 10:10:48.377, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.3_20141121-190605-8.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-11-22/irt_1.2.3_20141121-190605-8.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-11-22/irt_1.2.3_20141121-190605-8.csv`) — 2014-11-21, 53.4 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:06:06.865, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.2.1_20141102-202821-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/irt_1.2.1_20141102-202821-2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/irt_1.2.1_20141102-202821-2.csv`) — 2014-11-03, 162.8 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 1:28:22.323, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.2.3_20141106-062210-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Robert Hale/irt_1.2.3_20141106-062210-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Robert Hale/irt_1.2.3_20141106-062210-7.csv`) — 2014-11-06, 92.5 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 11:22:11.768, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.0_20141028-072846-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/irt_1.2.0_20141028-072846-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/irt_1.2.0_20141028-072846-6.csv`) — 2014-10-28, 17.5 KB, score 105
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[short-high-interval-test.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Kurt/short-high-interval-test.xlsx)** (`Backup/20141125/InsideRide/Tech/Kurt/short-high-interval-test.xlsx`) — 2014-11-06, 74.6 KB, score 90
+  - Signals: `firmwarerev, servooffset, servoposition, irt_prefix, flywheel, temp, deviceid`
+  - Preview: `Sheets: irt_1.2.3_20141106-092002-6 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[device resetting.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/device resetting.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/device resetting.csv`) — 2014-11-20, 63.5 KB, score 75
+  - Signals: `firmwarerev, servooffset, servoposition, flywheel, temp, deviceid`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 22:50:01.343, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.0.0_20141014-181814-5.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141014-181814-5.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141014-181814-5.csv`) — 2014-10-15, 263.7 KB, score 75
+  - Signals: `servoposition, flywheel, temp, speed`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps,Corrected Speed, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev,,,,,, | 00:00.0,0,0,0,0,0,0,,0,0,0,0,0,`
+- **[irt_1.0.0_20141017-164414-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.0.0_20141017-164414-2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Jason (Son)/irt_1.0.0_20141017-164414-2.csv`) — 2014-10-17, 72.1 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.0.0_20141017-073415-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/irt_1.0.0_20141017-073415-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/irt_1.0.0_20141017-073415-6.csv`) — 2014-10-17, 104.6 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.0.0_20141022-194415-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141022-194415-2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141022-194415-2.csv`) — 2014-10-22, 374.0 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[irt_1.2.5343_20140826-202558-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5343_20140826-202558-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5343_20140826-202558-7.csv`) — 2014-08-26, 227.6 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 20:25:59.759, 5.0914, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.5348_20140823-115535-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5348_20140823-115535-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5348_20140823-115535-9.csv`) — 2014-08-23, 15.3 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 55:36.2,0,0,0,0,0,0,0,0,0,0,18907 | 55:36.5,0,0,0,-1,`
+- **[irt_1.2.5349_20140825-131029-.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5349_20140825-131029-.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5349_20140825-131029-.csv`) — 2014-08-25, 327.3 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 13:10:29.325, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.5372_20140917-154515-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5372_20140917-154515-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5372_20140917-154515-7.csv`) — 2014-09-17, 74.7 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 15:45:16.410, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[irt_1.2.5379_20141007-172054-4.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5379_20141007-172054-4.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.2.5379_20141007-172054-4.csv`) — 2014-10-08, 255.6 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 20:55.5,0,0,0,0,0,0,2000,0,0,0,0 | 20:56.5,0,0,0,0,0,`
+- **[irt_1.1.0_20141026-120124-9_new.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/irt_1.1.0_20141026-120124-9_new.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/irt_1.1.0_20141026-120124-9_new.csv`) — 2014-10-28, 1.1 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 2000, 9610`
+- **[irt_1.2.5372_20140916-182742-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jose/irt_1.2.5372_20140916-182742-2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jose/irt_1.2.5372_20140916-182742-2.csv`) — 2014-11-02, 95.2 KB, score 71
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 18:27:43.177, 0.0000, 4.3012, 9.6, 54, 108, 54, 0, 0,`
+- **[EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt)** (`Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt`) — 2014-09-27, 1.8 KB, score 57
+  - Signals: `insideride, irt_prefix`
+  - Preview: `*** New Session*** | 786387984 : Started running script... | 786387984 : Script: Exercise_2_Sensor_Solution.py`
+- **[Readme.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Readme.txt)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman/Readme.txt`) — 2014-10-17, 0.2 KB, score 37
+  - Signals: `irt_prefix, power`
+  - Preview: `8:34 PM 10/17/2014 | Eric had trouble pairing his SRM power meter to the tool.  We'd need to manually align these two files: | irt_1.0.0_20141017-073415-6`
+
+## Heat / Thermal / Temperature Spreadsheets & Logs (92)
+
+- **[irt_1.0.0_20141014-181814-5.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141014-181814-5.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141014-181814-5.xlsx`) — 2014-10-15, 404.5 KB, score 98
+  - Signals: `servoposition, irt_prefix, flywheel, temp, speed, slope, intercept`
+  - Preview: `Sheets: irt_1.0.0_20141014-181814-5, Chart, Calcs | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel`
+- **[E-MotionRollers-PowerCalc.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Web/Support/E-MotionRollers-PowerCalc.xls)** (`Backup/20141125/InsideRide/Web/Support/E-MotionRollers-PowerCalc.xls`) — 2014-10-16, 74.0 KB, score 90 *(+1 dup)*
+  - Signals: `insideride, emotion, roller, temp, watts, power, speed, mph_mps`
+  - Preview: `Strings: Someone, ThisWorkbook, 0.00_, 0.00, 0.0000, 0.000, 0.00000, -409, dddd, mmmm, yyyy, m/d/yy`
+- **[Servo-Position.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Servo-Position.xlsx)** (`Backup/20141125/InsideRide/Tech/Servo-Position.xlsx`) — 2014-03-19, 30.5 KB, score 88 *(+1 dup)*
+  - Signals: `servoposition, servo, magnet, temp, watts, speed, mph_mps`
+  - Preview: `Sheets: Servo Position Calcs, 3-19-2014 calcs, 20140108_test_summary | Labels: Speed, Slope, Intercept, Mag, Servo Pos, Force, GOAL:Given desired watts, current speed and rider weight, find the right servo position., For`
+- **[irt_1.0.0_20141015-140517-.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141015-140517-.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/irt_1.0.0_20141015-140517-.xlsx`) — 2014-10-16, 28.2 KB, score 86
+  - Signals: `servoposition, irt_prefix, flywheel, temp`
+  - Preview: `Sheets: irt_1.0.0_20141015-140517-, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[Rolldown Calc.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Rolldown Calc.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Rolldown Calc.xlsx`) — 2014-09-19, 99.2 KB, score 82
+  - Signals: `drag, flywheel, roller, drum, temp, watts`
+  - Preview: `Sheets: 8-25 data, jason (2014-08-25) (2), jason (2014-08-25), Rolldown, New Approach, 2014-08-23-model | Labels: mps, seconds, weight, lbs, kg, force, m/s^2, model, actual, watts, error^2, F`
+- **[2014-07-01 Modeling Power Curve.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-01 Modeling Power Curve.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-01 Modeling Power Curve.xlsx`) — 2014-07-04, 415.5 KB, score 79
+  - Signals: `servoposition, servo, flywheel, temp, watts, power, speed`
+  - Preview: `Sheets: log-20140701-144957-2, Chart, Speed-no mag, Just Mag | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque`
+- **[Expenses.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Expenses.xlsx)** (`Backup/20141125/InsideRide/Finance/Expenses.xlsx`) — 2014-11-19, 25.0 KB, score 76
+  - Signals: `insideride, trainerroad, servo, magnet, flywheel, roller, temp, power`
+  - Preview: `Sheets: Expenses, Summary | Labels: Date, Description, Amount, Category, Office, Chair Repair, Hardware, RaspberryPi Hardware Parts, Office Pavillion, Vendor, "You Do It" Electronics, Digi-Key`
+- **[weber-reid-Calibration Data.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/weber-reid-Calibration Data.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/weber-reid-Calibration Data.xlsx`) — 2014-08-17, 194.7 KB, score 72
+  - Signals: `servoposition, flywheel, temp, watts, power, speed, mph_mps`
+  - Preview: `Sheets: raw, moving median, chart slopeintercept, pivot | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref`
+- **[testing-at-dougs.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/testing-at-dougs.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/testing-at-dougs.xlsx`) — 2014-10-10, 25.0 KB, score 68
+  - Signals: `servoposition, irt_prefix, flywheel, temp, watts, mph_mps, slope`
+  - Preview: `Sheets: irt_1.2.5379_20141009-205516-2, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev, || SUMMARY_I`
+- **[180lb_small_mag_after_zeroing_no_mag.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag.xlsx`) — 2014-06-23, 261.7 KB, score 68
+  - Signals: `servoposition, flywheel, temp, watts, speed, mph_mps, slope`
+  - Preview: `Sheets: 180lb_small_mag_after_zeroing_n, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_r`
+- **[120lb_small_mag_10-30mph_mag_off.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/120lb_small_mag_10-30mph_mag_off.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/120lb_small_mag_10-30mph_mag_off.xlsx`) — 2014-06-27, 589.4 KB, score 64
+  - Signals: `servoposition, flywheel, temp, watts, mph_mps, slope, intercept`
+  - Preview: `Sheets: 120lb_small_mag_10-30mph_mag_of, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_r`
+- **[Profile.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/Profile.xls)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/Profile.xls`) — 2013-10-18, 2208.0 KB, score 60
+  - Signals: `quarq, temp, watts, power, speed, rpm_cadence, resistance`
+  - Preview: `Strings: Jason De Lormeh, ThisWorkbook, 0.00, 0.00_-, 20% - Accent1, 20% - Accent2, 20% - Accent3, 20% - Accent4, 20% - Accent5, 20% - Accent6, 40% - Accent1, 40% - Accent2`
+- **[20140709-speed+steps1-6_servo.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140709-speed+steps1-6_servo.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140709-speed+steps1-6_servo.csv`) — 2014-07-09, 387.5 KB, score 59
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 20:20:17.967, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[servo_calibration-20140817-194518-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/servo_calibration-20140817-194518-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/servo_calibration-20140817-194518-7.csv`) — 2014-08-17, 112.4 KB, score 59
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 19:45:19.753, 0.0000, 0.0000, 0.0, -37, 0, -37, 0, 0,`
+- **[various-speed-resistance-tests.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/various-speed-resistance-tests.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/various-speed-resistance-tests.xlsx`) — 2014-06-27, 456.0 KB, score 59
+  - Signals: `servoposition, servo, flywheel, temp, speed, resistance`
+  - Preview: `Sheets: various-speed-resistance-tests, chart | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[log-20140701-144957-2.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/log-20140701-144957-2.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/log-20140701-144957-2.xlsx`) — 2014-07-01, 413.3 KB, score 57
+  - Signals: `servoposition, servo, flywheel, temp, power, speed, mph_mps`
+  - Preview: `Sheets: log-20140701-144957-2, Chart, Speed-no mag, Just Mag | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque`
+- **[log-20140707-205531-2.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-205531-2.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-205531-2.xlsx`) — 2014-07-08, 370.0 KB, score 57
+  - Signals: `servoposition, flywheel, temp, watts, speed, slope, intercept`
+  - Preview: `Sheets: Sheet1, log-20140707-205531-2 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[servo-to-780.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/servo-to-780.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/servo-to-780.csv`) — 2014-06-17, 16.1 KB, score 56
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:31:06.350, 0.0000, 0.0000, 0.0, 0, 221, 0, 0, 0, 0 | 15:31:07.348, 0.0000, 0`
+- **[2014-07-03 Testing New Model - off by 30 watts.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-03 Testing New Model - off by 30 watts.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-03 Testing New Model - off by 30 watts.xlsx`) — 2014-07-08, 237.5 KB, score 52
+  - Signals: `servoposition, flywheel, temp, power, speed`
+  - Preview: `Sheets: 20140703 New Model Testing - of, log-20140703-210823-5 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torq`
+- **[2014-07-08 Payton power data.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-08 Payton power data.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-08 Payton power data.xlsx`) — 2014-07-08, 228.4 KB, score 52
+  - Signals: `servoposition, flywheel, temp, watts, speed`
+  - Preview: `Sheets: raw, chart 2, pivot | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[220lb_big_mag_speed_mag_off.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/220lb_big_mag_speed_mag_off.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/220lb_big_mag_speed_mag_off.xlsx`) — 2014-06-27, 118.4 KB, score 52
+  - Signals: `servoposition, flywheel, temp, slope, intercept`
+  - Preview: `Sheets: 220lb_big_mag_speed_mag_off, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[20140624-speed-mag-test.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140624-speed-mag-test.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140624-speed-mag-test.csv`) — 2014-06-25, 195.2 KB, score 51
+  - Signals: `servoposition, flywheel, roller, temp`
+  - Preview: `Cervelo - Outside riding rollers 6/23/2014,,,,,,,,,,, | event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[various-speed-resistance-tests.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/various-speed-resistance-tests.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/various-speed-resistance-tests.csv`) — 2014-06-25, 195.2 KB, score 51
+  - Signals: `servoposition, flywheel, roller, temp`
+  - Preview: `Cervelo - Outside riding rollers 6/23/2014,,,,,,,,,,, | event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[log-20140707-194705-6.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-194705-6.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-194705-6.xlsx`) — 2014-07-13, 146.4 KB, score 49
+  - Signals: `servoposition, flywheel, temp, watts, speed`
+  - Preview: `Sheets: Sheet1, log-20140707-194705-6 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[180lb_large_mag_range_adjust_speed.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_large_mag_range_adjust_speed.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_large_mag_range_adjust_speed.xlsx`) — 2014-06-24, 345.0 KB, score 48
+  - Signals: `servoposition, flywheel, temp, mph_mps`
+  - Preview: `Sheets: 180lb_large_mag_range_adjust_sp, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_r`
+- **[Tire Drum Temp Recordings.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Tire Drum Temp Recordings.xlsx)** (`Backup/20141125/InsideRide/Tech/Tire Drum Temp Recordings.xlsx`) — 2014-10-22, 14.1 KB, score 48
+  - Signals: `drum, temp, ambient, speed, mph_mps, resistance`
+  - Preview: `Sheets: Sheet1 | Labels: Time, Tire (F), Drum (F), * Speed up to 19.5mph, 15.2 mph, * Using Resistance Level 1, Total Weight, Date, Ambient Temp, ~65 F`
+- **[speed_calibration_20140817-191634-4.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/speed_calibration_20140817-191634-4.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/speed_calibration_20140817-191634-4.csv`) — 2014-08-17, 130.3 KB, score 47
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 19:16:35.506, 0.0000, 0.0000, 0.0, -1, 0, -1, 0, 0, 0`
+- **[Power Data Template.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Power Data Template.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Power Data Template.xlsx`) — 2014-07-08, 106.5 KB, score 47
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: raw, scatter chart, chart 2 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[180lb_small_mag_20-30mph_no_mag.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_20-30mph_no_mag.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_20-30mph_no_mag.csv`) — 2014-06-18, 131.0 KB, score 47
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 9:25:03.371, 19.5169, 0.0000, 26.6, 178, 203, 0, 0, 0`
+- **[2014-07-09-Power Data.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-09-Power Data.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/2014-07-09-Power Data.xlsx`) — 2014-07-09, 672.3 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: raw, scatter chart, chart 2 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[black_arm_level_1-4_15mph_newdev.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/black_arm_level_1-4_15mph_newdev.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/black_arm_level_1-4_15mph_newdev.csv`) — 2014-10-15, 36.7 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, INF, 0, 0, 0, 2000, 1205`
+- **[black_arm_level_1-4_15mph_olddev.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/black_arm_level_1-4_15mph_olddev.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/black_arm_level_1-4_15mph_olddev.csv`) — 2014-10-15, 30.3 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, -1, 0, -1, 0, 0, 0,`
+- **[silver_arm_level_1-4_15mph_newdev.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/silver_arm_level_1-4_15mph_newdev.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/silver_arm_level_1-4_15mph_newdev.csv`) — 2014-10-15, 24.5 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, 0`
+- **[silver_arm_level_1-5_15mph_olddev.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/silver_arm_level_1-5_15mph_olddev.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/silver_arm_level_1-5_15mph_olddev.csv`) — 2014-10-15, 24.7 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 0:00:00.000, 0.0000, 0.0000, INF, -1, 0, -1, 0, 0, 0,`
+- **[payton-20140814-Calibration Data.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/payton-20140814-Calibration Data.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/payton-20140814-Calibration Data.xlsx`) — 2014-08-05, 180.1 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: raw, chart slopeintercept | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[lee-jonatahan-Calibration Data.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/lee-jonatahan-Calibration Data.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/lee-jonatahan-Calibration Data.xlsx`) — 2014-08-04, 98.2 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: raw, scatter chart, chart 2 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[120lb_small_mag_10-30mph_mag_off.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/120lb_small_mag_10-30mph_mag_off.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/120lb_small_mag_10-30mph_mag_off.csv`) — 2014-06-26, 204.2 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 09:26.8,19.9218,0,23.1,181,148,0,0,0,0,34618,8155 | 0`
+- **[180lb_small_mag_after_zeroing_no_mag_5mph_inc.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag_5mph_inc.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag_5mph_inc.csv`) — 2014-06-18, 91.4 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 10:21:22.749, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[180lb_small_mag_after_zeroing_no_mag_5mph_inc.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag_5mph_inc.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag_5mph_inc.xlsx`) — 2014-06-27, 213.5 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: 180lb_small_mag_after_zeroing_n, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_r`
+- **[26.5mph.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/26.5mph.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/26.5mph.csv`) — 2014-06-17, 9.2 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:08:01.485, 0.0000, 0.0000, 0.0, 0, 0, 0, 2107, 44, 25 | 15:08:02.483, 0.0000`
+- **[180lb_large_mag_range_adjust_speed.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_large_mag_range_adjust_speed.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_large_mag_range_adjust_speed.csv`) — 2014-06-18, 385.5 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 13:10:27.500, 34.9175, 0.0000, 34.4, 334, 378, 0, 0, `
+- **[180lb_small_mag_range_adjust_speed.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_small_mag_range_adjust_speed.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140618/180lb_small_mag_range_adjust_speed.csv`) — 2014-06-18, 256.7 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 11:39:33.954, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[220lb_big_mag_speed_mag_off.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/220lb_big_mag_speed_mag_off.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/220lb_big_mag_speed_mag_off.csv`) — 2014-06-18, 45.7 KB, score 44
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 14:39:40.131, 25.2692, 0.0000, 24.7, 236, 309, 0, 0, `
+- **[InsideRide case tooling and mockup cost.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/CardioSport/InsideRide case tooling and mockup cost.xls)** (`Backup/20141125/InsideRide/Business/CardioSport/InsideRide case tooling and mockup cost.xls`) — 2014-11-25, 36.0 KB, score 42
+  - Signals: `insideride, temp`
+  - Preview: `Strings: Jason De Lorme, ThisWorkbook, 0.00, 0.00_-, 0.00_, -409, -mmm, 0.0%, 0.000, g2QX, v2QX, ver1.0`
+- **[Insideride SMT tooling NRE and sampling costs.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/CardioSport/Insideride SMT tooling NRE and sampling costs.xls)** (`Backup/20141125/InsideRide/Business/CardioSport/Insideride SMT tooling NRE and sampling costs.xls`) — 2014-11-25, 38.0 KB, score 42
+  - Signals: `insideride, temp`
+  - Preview: `Strings: Jason De Lorme, ThisWorkbook, 0.00, 0.00_-, 0.00_, -409, -mmm, 0.0%, 0.000, g2QX, v2QX, ver1.0`
+- **[data.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/python/estimator/data.csv)** (`Backup/20141010_jasondelx1-backup/dev/insideride/python/estimator/data.csv`) — 2014-08-09, 72.3 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 17:19:30.641, 0.0000, 0.0000, 0.0, 0, 87, 0, 0, 0, 0,`
+- **[20140722-payton.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140722-payton.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140722-payton.xlsx`) — 2014-07-23, 323.1 KB, score 41 *(+1 dup)*
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: log-20140722-140531-7, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev`
+- **[Devin Smith 10.9.14.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Devin_Smith/Devin Smith 10.9.14.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Devin_Smith/Devin Smith 10.9.14.csv`) — 2014-11-03, 116.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-10T03:07:46.000Z,,6.329999923706056,14.159830`
+- **[20140916-183_7lbs.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20140916-183_7lbs.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20140916-183_7lbs.csv`) — 2014-09-16, 141.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 00:00.0,0,0,0,0,0,0,0,0,0,0,21955 | 07:47.5,0,0,0,0,0`
+- **[20140916-227_8lbs.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20140916-227_8lbs.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20140916-227_8lbs.csv`) — 2014-10-28, 55.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 16:01:00.384, 0.0000, 0.0000, 0.0, -1, 0, -1, 2000, 0`
+- **[spin_down_20140817-135627-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/spin_down_20140817-135627-2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/spin_down_20140817-135627-2.csv`) — 2014-08-17, 60.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 13:56:28.250, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[spin_down_20140823-115535-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/spin_down_20140823-115535-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/spin_down_20140823-115535-9.csv`) — 2014-08-23, 15.3 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 55:36.2,0,0,0,0,0,0,0,0,0,0,18907 | 55:36.5,0,0,0,-1,`
+- **[activity_617538989.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/activity_617538989.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins/activity_617538989.csv`) — 2014-11-04, 68.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-21T22:43:16.000Z,,0.0,0,,0,,2000,,,, | 2014-1`
+- **[activity_612219153 (2).csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153 (2).csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153 (2).csv`) — 2014-11-03, 73.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-14T01:16:43.000Z,,6.2179999351501465,13.90929`
+- **[activity_612219153.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153.csv`) — 2014-11-03, 73.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-14T01:16:43.000Z,,6.2179999351501465,13.90929`
+- **[20140916-149_5lbs.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jose/20140916-149_5lbs.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jose/20140916-149_5lbs.csv`) — 2014-11-03, 67.4 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 27:43.2,0,4.3012,9.6,54,108,54,0,0,0,38907,0 | 27:44.`
+- **[2014-10-12-18-58-31.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Michael Feldblyum/2014-10-12-18-58-31.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Michael Feldblyum/2014-10-12-18-58-31.csv`) — 2014-11-04, 73.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-12T22:58:31Z,,2.717,6.077765980000001,,66,,20`
+- **[paulmalan-2014-10-24-qs-10-23-14-1189957.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-10-24-qs-10-23-14-1189957.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-10-24-qs-10-23-14-1189957.csv`) — 2014-11-04, 335.3 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-24T08:45:44Z,,5.69805555555556,12.74620839444`
+- **[paulmalan-2014-11-12-tr-erg--1236021.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-11-12-tr-erg--1236021.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-11-12-tr-erg--1236021.csv`) — 2014-11-17, 304.3 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-11-12T09:34:30Z,,6.33055555555555,14.16107294444`
+- **[paulmalan-2014-11-12-tr-erg--1236021.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-11-12-tr-erg--1236021.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan/paulmalan-2014-11-12-tr-erg--1236021.xlsx`) — 2014-11-18, 382.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `Sheets: paulmalan-2014-11-12-tr-erg--12, Sheet1 | Labels: event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_r`
+- **[2014-07-31-13-49-28.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-07-31-13-49-28.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-07-31-13-49-28.csv`) — 2014-11-21, 214.6 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-07-31T13:49:29Z,,,NaN,,52,,2000,,,, | 2014-07-31`
+- **[2014-08-04-18-43-01.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-08-04-18-43-01.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-08-04-18-43-01.csv`) — 2014-11-21, 150.9 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-08-04T18:43:02Z,,,NaN,,,,2000,,,, | 2014-08-04T1`
+- **[log-20140708.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140708.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140708.csv`) — 2014-08-11, 146.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev,,,,, | 38:01.6,0,0,14.5,132,127,0,2000,35553,24,49241,0`
+- **[log-20140722-140531-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140722-140531-7.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140722-140531-7.csv`) — 2014-10-16, 288.7 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 14:05:32.820, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[log-20140805-214613-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140805-214613-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140805-214613-6.csv`) — 2014-10-16, 139.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 21:46:14.676, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[log-20140812-140311-8.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140812-140311-8.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/log-20140812-140311-8.csv`) — 2014-10-16, 468.0 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 14:03:12.874, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[log-20140801-211956-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Reid/log-20140801-211956-9.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Reid/log-20140801-211956-9.csv`) — 2014-10-16, 66.9 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 21:19:57.981, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0, `
+- **[log-20140807-171929-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Reid/log-20140807-171929-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Reid/log-20140807-171929-6.csv`) — 2014-10-16, 72.3 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 17:19:30.641, 0.0000, 0.0000, 0.0, 0, 87, 0, 0, 0, 0,`
+- **[activity_594722583.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_594722583.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_594722583.csv`) — 2014-11-04, 304.1 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-09-20T13:40:52.000Z,,6.419000148773193,14.358918`
+- **[activity_612633780.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_612633780.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_612633780.csv`) — 2014-11-04, 416.8 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-14T09:24:46.000Z,,5.571000099182129,12.461992`
+- **[activity_636570317.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_636570317.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_636570317.csv`) — 2014-11-20, 288.9 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-11-20T10:55:03.000Z,,6.438000202178955,14.401420`
+- **[activity_637810823.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_637810823.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_637810823.csv`) — 2014-11-23, 418.0 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-11-22T14:14:27.000Z,,6.1620001792907715,13.78402`
+- **[20141008_will_wong.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Will/20141008_will_wong.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Will/20141008_will_wong.csv`) — 2014-11-08, 131.5 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature, ref_torque, ref_wheel_rev | 2014-10-08T11:46:43Z,,0,0,,,,2000,,,, | 2014-10-08T11`
+- **[log-20140617-153955-.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-153955-.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-153955-.csv`) — 2014-06-17, 8.4 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:39:56.050, 0.0000, 0.0000, 0.0, 0, 0, 0, 0, 0, 0 | 15:39:57.049, 0.0000, 0.0`
+- **[log-20140617-154211-3.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-154211-3.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-154211-3.csv`) — 2014-06-17, 37.2 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:42:12.363, 0.0000, 0.0000, 26.2, 201, 0, 0, 2107, 27563, 27 | 15:42:13.362, `
+- **[log-20140617-155934-7.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-155934-7.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-155934-7.csv`) — 2014-06-17, 27.7 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:59:35.809, 0.0000, 0.0000, 0.0, 0, 0, 0, 2100, 48911, 30 | 15:59:36.808, 0.0`
+- **[log-20140617-160715-9.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-160715-9.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-160715-9.csv`) — 2014-06-17, 56.4 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 16:07:16.912, 0.0000, 0.0000, 32.9, 237, 271, 0, 0, 0, 0 | 16:07:17.911, 0.0000`
+- **[log-20140617-164109-2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-164109-2.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/log-20140617-164109-2.csv`) — 2014-06-17, 15.4 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 16:41:10.290, 0.0000, 0.0000, 0.0, 0, 0, 0, 15104, 6208, 255 | 16:41:11.289, 0.`
+- **[spindown_1.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/spindown_1.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/spindown_1.csv`) — 2014-06-17, 31.8 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `# note that Stopped motor 15:23:15  for spindown | # | event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature`
+- **[spindown_2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/spindown_2.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/20140617/spindown_2.csv`) — 2014-06-17, 19.2 KB, score 41
+  - Signals: `servoposition, flywheel, temp`
+  - Preview: `event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, flywheel, temperature | 15:25:20.182, 0.0000, 0.0000, 0.0, 0, 213, 0, 2107, 15502, 26 | 15:25:21.178, 0`
+
+*...and 12 more in `share_inventory.json`.*
+
+
+## Ride Traces with Servo / Power Data (8)
+
+- **[Servo_Index_Interval_R2_1_H.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/Servo_Index_Interval_R2_1_H.txt)** (`Backup/20140101_backup/dev/insideride/pololu/Servo_Index_Interval_R2_1_H.txt`) — 2013-10-22, 7.5 KB, score 53
+  - Signals: `servo, magnet, speed, resistance, calibrate`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+- **[Servo_Index_Interval_R2_1_H.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/pololu/Servo_Index_Interval_R2_1_H.txt)** (`Backup/20141010_jasondelx1-backup/dev/insideride/pololu/Servo_Index_Interval_R2_1_H.txt`) — 2014-10-10, 7.7 KB, score 53
+  - Signals: `servo, magnet, speed, resistance, calibrate`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+- **[20140703 New Model Testing - off 30 watts.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140703 New Model Testing - off 30 watts.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140703 New Model Testing - off 30 watts.csv`) — 2014-07-04, 2.2 KB, score 44
+  - Signals: `servoposition, power, speed`
+  - Preview: `servo_pos,(Multiple Items),,,,,,,,,,,,,,,, | ,,,,,,,,,,,,,,,,, | Row Labels,Average of  quarq_power,Average of  emotion_power,Count of event_time,,,,,,,,,,,,,,`
+- **[maestro_settings.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/maestro_settings.txt)** (`Backup/20140101_backup/dev/insideride/pololu/maestro_settings.txt`) — 2013-10-16, 1.5 KB, score 41 *(+1 dup)*
+  - Signals: `servo, speed`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+- **[maestro_settings_script.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/maestro_settings_script.txt)** (`Backup/20140101_backup/dev/insideride/pololu/maestro_settings_script.txt`) — 2013-10-17, 2.5 KB, score 41
+  - Signals: `servo, speed`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+- **[maestro_settings_script.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/pololu/maestro_settings_script.txt)** (`Backup/20141010_jasondelx1-backup/dev/insideride/pololu/maestro_settings_script.txt`) — 2014-10-10, 2.6 KB, score 41
+  - Signals: `servo, speed`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+- **[README.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/pololu-usb-sdk-120712/pololu-usb-sdk/README.txt)** (`Backup/20140101_backup/dev/insideride/pololu/pololu-usb-sdk-120712/pololu-usb-sdk/README.txt`) — 2012-07-12, 12.6 KB, score 36 *(+1 dup)*
+  - Signals: `servo, power`
+  - Preview: `Pololu USB Software Development Kit | Release Date: 2012-07-12 | http://www.pololu.com/`
+- **[test.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/test.txt)** (`Backup/20140101_backup/dev/insideride/pololu/test.txt`) — 2013-10-22, 1.5 KB, score 26 *(+1 dup)*
+  - Signals: `servo, speed`
+  - Preview: `<!--Pololu Maestro servo controller settings file, http://www.pololu.com/catalog/product/1350--> | <UscSettings version="1"> | <NeverSuspend>false</NeverSuspend>`
+
+## Power Curve / Magnet / Coastdown Calibration Files (84)
+
+- **[E-MotionRollers-PowerCalc.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc.xlsx)** (`Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc.xlsx`) — 2014-01-13, 81.4 KB, score 124 *(+1 dup)*
+  - Signals: `servoposition, magposition, insideride, emotion, servo, roller, watts, power, speed, mph_mps`
+  - Preview: `Sheets: Calculator, Data, Data-2, Mag Positions, Mag Position Slope, Sheet2 | Labels: Speed, Slope, Intercept, E-Motion Power Test, Corrl, Linearized Data, E-Motion Roller Power Calculator, Mag Setting, Power, Watts, Ent`
+- **[Crr Calcs (v2).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v2).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v2).xlsx`) — 2014-08-27, 66.3 KB, score 119
+  - Signals: `servoposition, coastdown, irt_prefix, servo, drag, flywheel, roller, drum, watts`
+  - Preview: `Sheets: Coast Down, Power Curve, Calculations | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[Crr Calcs (v4).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4).xlsx`) — 2014-11-20, 168.2 KB, score 119
+  - Signals: `servoposition, coastdown, irt_prefix, servo, flywheel, roller, drum, watts, power`
+  - Preview: `Sheets: Coast Down(2), Coast Down, Power Curve, Calculations, Sheet1, Flywheel vs. Bike Wheel | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[Crr Calcs (v4.1).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4.1).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4.1).xlsx`) — 2014-11-21, 168.1 KB, score 119
+  - Signals: `servoposition, coastdown, irt_prefix, servo, flywheel, roller, drum, watts, power`
+  - Preview: `Sheets: Coast Down(2), Coast Down, Power Curve, Calculations, Sheet1, Flywheel vs. Bike Wheel | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[Crr Calcs (v4.2).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4.2).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v4.2).xlsx`) — 2014-11-21, 168.8 KB, score 119
+  - Signals: `servoposition, coastdown, irt_prefix, servo, flywheel, roller, drum, watts, power`
+  - Preview: `Sheets: Coast Down(2), Coast Down, Power Curve, Calculations, Sheet1, Flywheel vs. Bike Wheel | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[Crr Calcs (v3).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v3).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs (v3).xlsx`) — 2014-11-10, 94.0 KB, score 115
+  - Signals: `servoposition, coastdown, irt_prefix, servo, flywheel, roller, drum, watts, power`
+  - Preview: `Sheets: Coast Down, Power Curve, Calculations, Sheet1, Flywheel vs. Bike Wheel | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[Moment of Inertia.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Moment of Inertia.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Moment of Inertia.xlsx`) — 2014-09-19, 63.1 KB, score 103
+  - Signals: `coastdown, irt_prefix, drag, flywheel, roller, drum, watts, power`
+  - Preview: `Sheets: Coast Down, Power Curve, Calculations | Labels: kg, a, Crr, mps, Jm, nm sec^2, T, nm, Weight, lb, Rear, Front`
+- **[E-MotionRollers-PowerCalc.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/SkyDrive/InsideRide/Tech/E-MotionRollers-PowerCalc.xlsx)** (`Backup/20140101_backup/SkyDrive/InsideRide/Tech/E-MotionRollers-PowerCalc.xlsx`) — 2013-10-29, 70.2 KB, score 101
+  - Signals: `servoposition, insideride, emotion, servo, roller, watts, power, speed, mph_mps`
+  - Preview: `Sheets: Calculator, Data, Data-2, Mag Positions, Sheet2 | Labels: Speed, Slope, Intercept, E-Motion Power Test, Corrl, Linearized Data, E-Motion Roller Power Calculator, Mag Setting, Power, Watts, Enter Desired Speed, Mp`
+- **[Coastdown Calibration.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Coastdown Calibration.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Coastdown Calibration.xlsx`) — 2014-11-21, 84.7 KB, score 99
+  - Signals: `coastdown, flywheel, roller, drum, power, speed, mph_mps`
+  - Preview: `Sheets: Coast Down(2) | Labels: Step 1 - Caclulate Force from coast-down using moment of inertia for roller system., Used Facts, T = Jm a, Currently unused Facts, mps, rad/sec (@drum), Weight, lb, kg, Initial Speed (wi) `
+- **[Trainer Road - Test Scenarios.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Trainer Road - Test Scenarios.xlsx)** (`Backup/20141125/InsideRide/Tech/Trainer Road - Test Scenarios.xlsx`) — 2014-06-13, 10.4 KB, score 95
+  - Signals: `servoposition, magposition, servo, magnet, power, speed, mph_mps, rpm_cadence`
+  - Preview: `Sheets: Sheet1 | Labels: Strong, Standard, Magnet, 10 Minute Warm up, Position, Description, Duration (sec), Speed (mph), 6 Minute baseline Speed Check, End baseline, Weight plays a large role in wheel resistance., Goal `
+- **[Visual Recordings.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/Visual Recordings.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/Visual Recordings.xlsx`) — 2014-11-18, 87.0 KB, score 89
+  - Signals: `servoposition, servo, magnet, flywheel, roller, watts, power`
+  - Preview: `Sheets: Big Magnet, Big Mag (2014-07-09), Small Magnet, Cervelo-6-23-2014, TR Test from CSV, BCI Model | Labels: Speed, Servo Pos, Big Magnet, 220lb rider, On Crank Armstrong, Small Magnet, 220lb rider, No Mag, Duration,`
+- **[E-MotionRollers-PowerCalc-kelowna.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc-kelowna.xls)** (`Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc-kelowna.xls`) — 2014-10-16, 81.5 KB, score 86
+  - Signals: `insideride, emotion, roller, watts, power, speed, mph_mps, resistance`
+  - Preview: `Strings: Jason De Lorme, ThisWorkbook, 0.00_, 0.00, 0.0000, 0.000, 0.00000, -409, dddd, mmmm, yyyy, m/d/yy`
+- **[E-MotionRollers-PowerCalc.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc.xls)** (`Backup/20141125/InsideRide/Tech/E-MotionRollers-PowerCalc.xls`) — 2014-10-16, 81.5 KB, score 86 *(+1 dup)*
+  - Signals: `insideride, emotion, roller, watts, power, speed, mph_mps, resistance`
+  - Preview: `Strings: Jason De Lorme, ThisWorkbook, 0.00_, 0.00, 0.0000, 0.000, 0.00000, -409, dddd, mmmm, yyyy, m/d/yy`
+- **[20140108-new-servo-123pos-ridelog.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140108-new-servo-123pos-ridelog.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140108-new-servo-123pos-ridelog.xlsx`) — 2014-01-13, 331.2 KB, score 84 *(+1 dup)*
+  - Signals: `servoposition, servo, watts, power, speed, mph_mps, resistance`
+  - Preview: `Sheets: Chart, Groups, BCI Model, 20140108_log, 208lb calcs, 20140107_208lbs_log | Labels: event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, mag_level, speed_mph, Avg Speed, Av`
+- **[Crr Power Curve Model.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr Power Curve Model.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr Power Curve Model.xlsx`) — 2014-10-27, 257.0 KB, score 83
+  - Signals: `servoposition, servo, magnet, flywheel, watts, speed, mph_mps`
+  - Preview: `Sheets: Jon Rosenberg (20141013), Jason (20141014) (2), Jason (20141014), Tariq (20140920), Jason (20140916), Jason (20140825) | Labels: Inputs, Step 1, lbs, kg, Step 2, Step 3, Weight, Force calc, Remove weight  to, Spe`
+- **[Consolidated - Estimator Tool.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/Consolidated - Estimator Tool.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/Consolidated - Estimator Tool.xlsx`) — 2014-11-10, 15.9 KB, score 83
+  - Signals: `servooffset, insideride, irt_prefix, servo, watts, speed, mph_mps, force`
+  - Preview: `Sheets: Sheet1 | Labels: a, b, speed, watts, force, file, 180lb_small_mag_after_zeroing_no_mag_5mph_inc, Mph, Pos, Watts, Force, Base Force`
+- **[jason-spin down.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/jason-spin down.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/jason-spin down.xlsx`) — 2014-09-21, 37.6 KB, score 80
+  - Signals: `coastdown, quarq, flywheel, watts, power, mph_mps, slope, intercept`
+  - Preview: `Sheets: Jason-20140916, Ride Data, Coastdown | Labels: 183.7lbs, Mph, Watts, Mps, Force, 100psi, calibrated Quarq, Two water bottles, tablet, garmin,etc.., actual, seconds, mps, a, flywheel (separate run)`
+- **[Polynomial Regression - Servo Force.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Polynomial Regression - Servo Force.xlsx)** (`Backup/20141125/InsideRide/Tech/Polynomial Regression - Servo Force.xlsx`) — 2014-07-30, 35.7 KB, score 72
+  - Signals: `servoposition, servo, watts, mph_mps, slope, intercept, force`
+  - Preview: `Sheets: Small Mag, Big Mag | Labels: y = -0.0000000000012401x, 5, + 0.0000000067486647x, 4, - 0.0000141629606351x, 3, + 0.0142639827784839x, 2, - 6.9283645971244200x + 1,351.4635676180000000, R² = 0.9999971171737180, x, `
+- **[Reid-crr.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Reid-crr.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Reid-crr.xlsx`) — 2014-08-17, 22.3 KB, score 69
+  - Signals: `servoposition, servo, flywheel, watts, speed, mph_mps, rpm_cadence`
+  - Preview: `Sheets: Reid Weber (mps) | Labels: 32 bit fit, Intercept, Slope, Scale, Wire Value to Send, slope, intercept, Modeled Mag Force, Mag Force, MPS, Watts, Speed`
+- **[20140107-ridelog.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140107-ridelog.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140107-ridelog.xlsx`) — 2014-01-17, 707.9 KB, score 69 *(+1 dup)*
+  - Signals: `servoposition, servo, watts, power, speed, mph_mps, resistance`
+  - Preview: `Sheets: log, Chart, Groups, BCI Model | Labels: event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, mag_level, speed_mph, 5.6, 6.4, 9.7, 10.3, 12.4, 13.2, 18.0, 18.8`
+- **[InsideRide Valuation Model-2.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/InsideRide Valuation Model-2.xlsx)** (`Backup/20141125/InsideRide/Finance/Inside Ride/InsideRide Valuation Model-2.xlsx`) — 2013-11-16, 100.9 KB, score 68 *(+2 dup)*
+  - Signals: `insideride, servo, magnet, power, speed, resistance`
+  - Preview: `Sheets: Market Evaluation, Profit & Loss, Work Sheet, Profit Share Model, Marketing, COGS-Wireless | Labels: Outside services, Repairs and maintenance, Advertising, Rent, Telephone, Utilities, Insurance, Other expenses (`
+- **[Outrunner Power (modified).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Outrunner Power (modified).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Outrunner Power (modified).xlsx`) — 2014-10-27, 15.4 KB, score 68
+  - Signals: `emotion, flywheel, drum, watts, power, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: E-Motion H Motor Drive Test, Used H Outrunner Motor driving middle drum, Photo, Speed, Current, Volt, Mag, Hz, Mph, A, Power, Watts`
+- **[Road Machine Test.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Kurt/Road Machine Test.xlsx)** (`Backup/20141125/InsideRide/Tech/Kurt/Road Machine Test.xlsx`) — 2014-11-06, 20.2 KB, score 65
+  - Signals: `quarq, watts, power, speed, mph_mps, resistance, slope`
+  - Preview: `Sheets: Sheet1 | Labels: No Resistance, Max Resistance, Speed (mph) : Power (watts), Position, 110 PSI with CycleOps Trainer Tire, Quarq Power Meter, Garmin Speed Sensor, Tire, Power Meter, Kurt Road Machine Test 1 with `
+- **[Expenses.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140520_OneDrive_backup/InsideRide/Finance/Expenses.xlsx)** (`Backup/20140520_OneDrive_backup/InsideRide/Finance/Expenses.xlsx`) — 2014-05-16, 13.3 KB, score 64
+  - Signals: `insideride, trainerroad, servo, roller, power, speed`
+  - Preview: `Sheets: Expenses | Labels: Date, Description, Amount, Category, Office, Chair Repair, Hardware, RaspberryPi Hardware Parts, Office Pavillion, Vendor, "You Do It" Electronics, Digi-Key`
+- **[Outrunner Power.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Outrunner Power.xlsx)** (`Backup/20141125/InsideRide/Tech/Outrunner Power.xlsx`) — 2014-02-25, 15.2 KB, score 64 *(+1 dup)*
+  - Signals: `emotion, drum, watts, power, speed, mph_mps, eddy`
+  - Preview: `Sheets: Sheet1 | Labels: E-Motion H Motor Drive Test, Used H Outrunner Motor driving middle drum, Photo, Speed, Current, Volt, Mag, Hz, Mph, A, Power, Watts`
+- **[Power Estimating Model.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Power Estimating Model.xlsx)** (`Backup/20141125/InsideRide/Tech/Power Estimating Model.xlsx`) — 2014-10-20, 23.4 KB, score 64
+  - Signals: `servoposition, servo, watts, speed, mph_mps, slope, intercept`
+  - Preview: `Sheets: Jason (20141014) (2) | Labels: Date, Inputs, lbs, kg, Weight, Force calc, MPH, Mps, Actual, Force, Est Watts, x`
+- **[20141022_Level1-6.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20141022_Level1-6.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/20141022_Level1-6.xlsx`) — 2014-10-23, 17.6 KB, score 61
+  - Signals: `servooffset, servo, magnet, watts, mph_mps, slope, intercept`
+  - Preview: `Sheets: Sheet1 | Labels: Slope, Intercept, Mph, Mps, Watts, Level, Level 0, Force, Base, Magnet, Total, From Visual Recordings - TR testing`
+- **[Board Build Log.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Builds/Board Build Log.xlsx)** (`Backup/20141125/InsideRide/Builds/Board Build Log.xlsx`) — 2014-11-22, 13.1 KB, score 60
+  - Signals: `insideride, irt_prefix, servo, roller, calibrate`
+  - Preview: `Sheets: Sheet1 | Labels: Serial, Date, b, Servo, Battery, Yes, ANT+ Device ID, Charger Control, c, a, Accelerometer, Manual`
+- **[Large Mag Power.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Large Mag Power.xlsx)** (`Backup/20141125/InsideRide/Tech/Large Mag Power.xlsx`) — 2014-03-07, 34.8 KB, score 60 *(+1 dup)*
+  - Signals: `servo, magnet, flywheel, power, speed, gap`
+  - Preview: `Sheets: 2-4-14, 3-6-14 | Labels: Used H Large Magnet, 1.0 dia x .50, .035-.04 Gap Running in inside face of flywheel, Speep, Power, Mag, Reposition mag back to std location on outside face of flywheel, Speed, Std Config,`
+- **[product_feed.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Web/product_feed.txt)** (`Backup/20141125/InsideRide/Web/product_feed.txt`) — 2014-06-20, 0.8 KB, score 60
+  - Signals: `insideride, emotion, magnet, roller, resistance`
+  - Preview: `id	title	description	brand	mpn	google_product_category	availability	price	sale_price	sale_price_effective_date	condition	link	image link | emotion-h	Inside Ride E-Motion Rollers	"E-Motion Rollers use our patented free mo`
+- **[Motor Torque Calculations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Motor Torque Calculations.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Motor Torque Calculations.xlsx`) — 2014-10-28, 27.0 KB, score 58
+  - Signals: `flywheel, watts, power, speed, mph_mps, rpm_cadence`
+  - Preview: `Sheets: WIP, Model | Labels: RPM, Torque, X, Y, Slope, Intercept, in. lbs, Watts, N, Nm, in. lbs to Nm conversion, Distance`
+- **[Flywheel Rotations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Flywheel Rotations.xlsx)** (`Backup/20141125/InsideRide/Tech/Flywheel Rotations.xlsx`) — 2014-08-05, 16.8 KB, score 53
+  - Signals: `flywheel, roller, drum, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: MPH, Wheel, Flywheel, Rotations/sec, Size (m), KM/H, ROUNDED, Flywheel to Wheel, Ratio, Road, 26" MTB, 29" MTB`
+- **[20140106-ridelog.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140106-ridelog.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140106-ridelog.xlsx`) — 2014-01-09, 731.2 KB, score 53 *(+1 dup)*
+  - Signals: `emotion, flywheel, power, speed, resistance, force`
+  - Preview: `Sheets: Sheet1, Sheet2, 20140106-ridelog | Labels: event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, mag_level, weight, force, rr, Row Labels, Average of rr`
+- **[More-PowerCalc.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/More-PowerCalc.xlsx)** (`Backup/20141125/InsideRide/Tech/More-PowerCalc.xlsx`) — 2014-01-07, 194.1 KB, score 52 *(+1 dup)*
+  - Signals: `emotion, power, mph_mps, resistance, force`
+  - Preview: `Sheets: Mag0 | Labels: bike_speed_mps, quarq_power, weight, rolling co-efficient, Total Force, Rolling Resistance, Emotion Resistance, MPH, Est. Power (BCI method), Correlation`
+- **[Power Estimating - Roller Resistance vs Weight.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Power Estimating - Roller Resistance vs Weight.xlsx)** (`Backup/20141125/InsideRide/Tech/Power Estimating - Roller Resistance vs Weight.xlsx`) — 2014-07-08, 10.6 KB, score 51
+  - Signals: `roller, watts, speed, mph_mps, resistance, force`
+  - Preview: `Sheets: Sheet1 | Labels: crr, weight, rr_rollers, mps, watts, force, Model A, Model B, lbs, speed, BCI model, Can you isolate roller resistance separate from weight.`
+- **[Drag_Coefficient (2).xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient (2).xls)** (`Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient (2).xls`) — 2014-08-25, 71.0 KB, score 49
+  - Signals: `drag, flywheel, roller, drum, speed, mph_mps`
+  - Preview: `Strings: Jason De Lorme, 0.00_, 0.00, 0.0000, 0.000, 0.00000, True, False, 20% - Accent1, 20% - Accent2, 20% - Accent3, 20% - Accent4`
+- **[2014-11-18-servo-test-results.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/2014-11-18-servo-test-results.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/2014-11-18-servo-test-results.xlsx`) — 2014-11-18, 14.3 KB, score 49
+  - Signals: `servo, watts, mph_mps, force`
+  - Preview: `Sheets: Sheet1 | Labels: Force, Mph, Watts, Servo, Mps, Position, TR Tests`
+- **[Crr Calcs - Rolldown.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Crr Calcs - Rolldown.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Crr Calcs - Rolldown.xlsx`) — 2014-08-26, 9.1 KB, score 46
+  - Signals: `watts, power, speed, mph_mps, slope, intercept`
+  - Preview: `Sheets: Sheet1 | Labels: F=ma, F, mass, Slope, Intercept, mps, watts, kg, power, v, For 1 change in mps, add 24.28.. Watts, P = (m*g*Crr) * v`
+- **[Force Model.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Force Model.xlsx)** (`Backup/20141125/InsideRide/Tech/Force Model.xlsx`) — 2014-01-13, 1176.6 KB, score 46 *(+1 dup)*
+  - Signals: `magnet, watts, speed, mph_mps, slope, intercept`
+  - Preview: `Sheets: Model, 208lb-mag0, 176lb-mag0, 176lb-BigMag0, 176lb-BigMag1, 176lb-BigMag2 | Labels: Speed, mph, mps, Watts, 3 second moving average, event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_powe`
+- **[Simulation Forces.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Simulation Forces.xlsx)** (`Backup/20141125/InsideRide/Tech/Simulation Forces.xlsx`) — 2014-11-05, 10.3 KB, score 46
+  - Signals: `drag, power, speed, mph_mps, resistance, slope`
+  - Preview: `Sheets: Sheet1 | Labels: c, crr, grade, wind, rolling, forces, slope, weight, speed, lbs, kgs, mph`
+- **[Flywheel Rotations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/SkyDrive/InsideRide/Tech/Flywheel Rotations.xlsx)** (`Backup/20140101_backup/SkyDrive/InsideRide/Tech/Flywheel Rotations.xlsx`) — 2013-12-27, 11.5 KB, score 45
+  - Signals: `flywheel, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: MPH, Wheel, Flywheel, Rotations/sec, Size (m), KM/H, ROUNDED, Flywheel to Wheel, Ratio, Road, 26" MTB, 29" MTB`
+- **[Flywheel Rotations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140520_OneDrive_backup/InsideRide/Tech/Flywheel Rotations.xlsx)** (`Backup/20140520_OneDrive_backup/InsideRide/Tech/Flywheel Rotations.xlsx`) — 2014-03-12, 11.6 KB, score 45
+  - Signals: `flywheel, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: MPH, Wheel, Flywheel, Rotations/sec, Size (m), KM/H, ROUNDED, Flywheel to Wheel, Ratio, Road, 26" MTB, 29" MTB`
+- **[Testing Approach.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/Testing Approach.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/Testing Approach.xlsx`) — 2014-06-16, 14.1 KB, score 45
+  - Signals: `servoposition, servo, speed, rpm_cadence`
+  - Preview: `Sheets: Sheet1 | Labels: servo position, HOME, Front, Rear, RPM, Wheel MM, Speed`
+- **[Simulation Forces.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140520_OneDrive_backup/InsideRide/Tech/Simulation Forces.xlsx)** (`Backup/20140520_OneDrive_backup/InsideRide/Tech/Simulation Forces.xlsx`) — 2014-05-18, 9.9 KB, score 42
+  - Signals: `watts, power, speed, mph_mps, slope, force`
+  - Preview: `Sheets: Sheet1 | Labels: c, crr, grade, wind, rolling, forces, slope, weight, speed, variables, power, lbs`
+- **[Battery Comparison.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Battery Comparison.xlsx)** (`Backup/20141125/InsideRide/Tech/Battery Comparison.xlsx`) — 2014-04-14, 17.9 KB, score 42 *(+1 dup)*
+  - Signals: `watts, power, speed, mph_mps, rpm_cadence, force`
+  - Preview: `Sheets: Power Requirements, Battery Comparison, Magic Quadrant, Sheet1, Comparison | Labels: Force (NM), Speed (MPS), RPM, Amps, Watts, Volts, HP, max, volts, force=watts / speed, amps x volts = watts, http://www.rapidta`
+- **[FIFO Calculations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/FIFO Calculations.xlsx)** (`Backup/20141125/InsideRide/Tech/FIFO Calculations.xlsx`) — 2014-02-20, 9.7 KB, score 41 *(+1 dup)*
+  - Signals: `servoposition, watts, power`
+  - Preview: `Sheets: Sheet1 | Labels: buf_size, struct_size, uint16_t, flags;, int16_t, instant_power;, // Note this is a SIGNED int16, uint8_t, pedal_power_balance;, uint16_t, accum_torque;, // Unit is in newton metres with a resolu`
+- **[Bike v2 Rev A BOM Option 1a.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 1a.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 1a.xlsx`) — 2014-10-16, 17.2 KB, score 40
+  - Signals: `insideride, servo`
+  - Preview: `Sheets: BIKE DESIGN REV B | Labels: Item, Quantity, Reference, Part, PCB Footprint, ______________________________________________, C3,C10,C11,C12,C13,C14,, C16,C18,C20,C22,C23,C26,, C7,C25,C29, C15, SL12, SMA`
+- **[Bike v2 Rev A BOM Option 1b.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 1b.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 1b.xlsx`) — 2014-10-16, 17.2 KB, score 40
+  - Signals: `insideride, servo`
+  - Preview: `Sheets: BIKE DESIGN REV B | Labels: Item, Quantity, Reference, Part, PCB Footprint, ______________________________________________, C3,C10,C11,C12,C13,C14,, C16,C18,C20,C22,C23,C26,, C7,C25,C29, C15, SL12, SMA`
+- **[WIP - Crr calcs.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/WIP - Crr calcs.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/WIP - Crr calcs.xlsx`) — 2014-08-17, 9.1 KB, score 38
+  - Signals: `power, mph_mps, resistance, decel, force`
+  - Preview: `Sheets: Sheet1 | Labels: If it takes 10 seconds to go from 20mph to 10mph… what does that mean?, Decrease of 10mph in 10 seconds = 1mph per second of resistance?, power = force x velocity, velocity = time over distance, `
+- **[maestro-use-channel-store.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/maestro-use-channel-store.txt)** (`Backup/20140101_backup/dev/insideride/pololu/maestro-use-channel-store.txt`) — 2013-10-23, 0.2 KB, score 37 *(+1 dup)*
+  - Signals: `servo`
+  - Preview: `begin | button_1 | if increment`
+- **[maestro_script.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/maestro_script.txt)** (`Backup/20140101_backup/dev/insideride/pololu/maestro_script.txt`) — 2013-10-23, 1.1 KB, score 37
+  - Signals: `servo`
+  - Preview: `# When the script is not doing anything else, | # this loop will listen for button presses.  When a button | # is pressed it runs the corresponding sequence.`
+- **[maestro_script.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/pololu/maestro_script.txt)** (`Backup/20141010_jasondelx1-backup/dev/insideride/pololu/maestro_script.txt`) — 2014-10-10, 1.1 KB, score 37
+  - Signals: `servo`
+  - Preview: `# When the script is not doing anything else, | # this loop will listen for button presses.  When a button | # is pressed it runs the corresponding sequence.`
+- **[Board Build Log-kelowna.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Board Build Log-kelowna.xlsx)** (`Backup/20141125/InsideRide/Board Build Log-kelowna.xlsx`) — 2014-07-03, 8.6 KB, score 37
+  - Signals: `irt_prefix, servo`
+  - Preview: `Sheets: Sheet1 | Labels: Serial, Date, b, Servo, Battery, Yes, ANT+ Device ID, Charger Control, c, a, Accelerometer, Manual`
+- **[Drag_Coefficient.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient.xls)** (`Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient.xls`) — 2014-08-17, 43.5 KB, score 37
+  - Signals: `drag, speed, mph_mps, resistance`
+  - Preview: `Strings: Jason De Lorme, 0.00_, 0.00, 0.0000, 0.000, 0.00000, 20% - Accent1, 20% - Accent2, 20% - Accent3, 20% - Accent4, 20% - Accent5, 20% - Accent6`
+- **[20140319-ridelog.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140319-ridelog.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140319-ridelog.xlsx`) — 2014-03-19, 324.3 KB, score 37 *(+1 dup)*
+  - Signals: `servoposition, mph_mps`
+  - Preview: `Sheets: Sheet3, 20140319-ridelog | Labels: event_time, bike_speed_mps, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos, Row Labels, Grand Total, Column Labels, Average of  quarq_po`
+- **[180lb_small_mag_after_zeroing_no_mag.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/180lb_small_mag_after_zeroing_no_mag.csv`) — 2014-06-23, 0.1 KB, score 37
+  - Signals: `watts, speed, slope, intercept`
+  - Preview: `Slope,13.153 | Intercept,-30 | ,`
+- **[EventLog_Device0_Ch0_Bike_Power_Display.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Display.txt)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Display.txt`) — 2014-11-25, 1907.6 KB, score 35
+  - Signals: `power, torque`
+  - Preview: `*** New Session*** | 87125078 : Started running script... | 87125109 : Script: bpwr_DisplayMfgSpecificPages.py`
+- **[EventLog_Device1_Ch0_Bike_Power_Display.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device1_Ch0_Bike_Power_Display.txt)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device1_Ch0_Bike_Power_Display.txt`) — 2014-11-01, 256.8 KB, score 35
+  - Signals: `power, torque`
+  - Preview: `*** New Session*** | 151898765 : Searching for master device... | 151898890 : Connected to master device (43727/165)`
+- **[EventLog_Device1_Ch1_Bike_Power_Display.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device1_Ch1_Bike_Power_Display.txt)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device1_Ch1_Bike_Power_Display.txt`) — 2014-10-29, 251.9 KB, score 35
+  - Signals: `power, torque`
+  - Preview: `*** New Session*** | 139058500 : Searching for master device... | 139058687 : Connected to master device (15039/165)`
+- **[Development Collaboration.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/Kurt/Development Collaboration.xlsx)** (`Backup/20141125/InsideRide/Business/Kurt/Development Collaboration.xlsx`) — 2014-10-23, 9.3 KB, score 34
+  - Signals: `servo, power, rpm_cadence, calibrate`
+  - Preview: `Sheets: Sheet1 | Labels: Continuous servo control, Spindown Calibration, Specific power curve modeling accuracy for the Kurt trainers, Testing, TR, IRT, Man Days, TR, : setup, data collection (shared), post-analysis,, IR`
+- **[Wireless Rev-B COGS.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Wireless Rev-B COGS.xlsx)** (`Backup/20141125/InsideRide/Finance/Wireless Rev-B COGS.xlsx`) — 2014-09-17, 28.8 KB, score 34
+  - Signals: `servo, magnet, flywheel, power`
+  - Preview: `Sheets: Pricing, Hardware, N548, PCB Cost, Assembly, Remote | Labels: Battery Board, N548 Module, Assembly, PCB, Quantity, Price, 3 weeks, 4 weeks, Shipping, Est. Shipping, One Time NRE, Basic Board`
+- **[Version Feature Comparison.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Marketing/Version Feature Comparison.xlsx)** (`Backup/20141125/InsideRide/Marketing/Version Feature Comparison.xlsx`) — 2014-02-25, 9.8 KB, score 34 *(+1 dup)*
+  - Signals: `magnet, power, speed, resistance`
+  - Preview: `Sheets: Features | Labels: High-End, Low-End, Features, Variable Resistance Control, 4 Standard Levels of Resistance, NEW Wireless Remote, Rechargable Battery Operation, Erg &amp; Simulation Mode, ANT+ / BLE Resistance C`
+- **[Battery Estimates-kelowna.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Battery Estimates-kelowna.xlsx)** (`Backup/20141125/InsideRide/Tech/Battery Estimates-kelowna.xlsx`) — 2014-03-20, 11.3 KB, score 34 *(+1 dup)*
+  - Signals: `servo, power, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: Battery, mAh, Rest, Moving, Servo, LED, Moving Profile, 0.14sec/60 degrees, Speed, Avg Peak Power (mA), Duration, Small Move (10 deg)`
+- **[Battery Estimates.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Battery Estimates.xlsx)** (`Backup/20141125/InsideRide/Tech/Battery Estimates.xlsx`) — 2014-04-03, 12.0 KB, score 34 *(+1 dup)*
+  - Signals: `servo, power, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: Battery, mAh, Rest, Moving, Servo, LED, Moving Profile, 0.14sec/60 degrees, Speed, Avg Peak Power (mA), Duration, Small Move (10 deg)`
+- **[Consolodated - Manual-kelowna.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/Consolodated - Manual-kelowna.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/Consolodated - Manual-kelowna.xlsx`) — 2014-06-25, 31.2 KB, score 34
+  - Signals: `magnet, speed, mph_mps, torque`
+  - Preview: `Sheets: Sheet1, 180lb_large_mag | Labels: flywheel_sec, mph, Sum, Average, Running Total, Count, Torque, MPS, MPH, Cervelo, 20 mph, Estimated`
+- **[Consolodated - Manual.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/results/Consolodated - Manual.xlsx)** (`Backup/20141125/InsideRide/Tech/TR Testing/results/Consolodated - Manual.xlsx`) — 2014-06-25, 31.2 KB, score 34
+  - Signals: `magnet, speed, mph_mps, torque`
+  - Preview: `Sheets: Sheet1, 180lb_large_mag | Labels: flywheel_sec, mph, Sum, Average, Running Total, Count, Torque, MPS, MPH, Cervelo, 20 mph, Estimated`
+- **[Calibration Offset.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Calibration Offset.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Calibration Offset.xlsx`) — 2014-10-22, 13.6 KB, score 33
+  - Signals: `watts, speed, slope`
+  - Preview: `Sheets: Sheet1 | Labels: Speed, Watts, Watts2, Slope, Int, Watts3, Offset`
+- **[Drag_Coefficient_modified.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient_modified.xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/Drag_Coefficient_modified.xlsx`) — 2014-08-17, 18.0 KB, score 33
+  - Signals: `drag, mph_mps, resistance`
+  - Preview: `Sheets: Normal | Labels: kph, mph, =, m/s, sec, Trials in Direction 1, Trials in Direction 2, F, rho, kg/m^3, Drag coefficient, A`
+- **[Speed Calculations.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Kurt/Speed Calculations.xlsx)** (`Backup/20141125/InsideRide/Tech/Kurt/Speed Calculations.xlsx`) — 2014-11-06, 10.0 KB, score 33
+  - Signals: `flywheel, drum, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: 11.96531792 Ratio of Drum : Wheel Rev, 24 Reads per drum rotation (slots), 1827.841728 Reads per second, 60.92805759 Per mph/per second, 0.000547093 Time per read (seconds), 0.54709332 Millisecon`
+- **[MagnetArmComparison.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/MagnetArmComparison.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/MagnetArmComparison.xlsx`) — 2014-10-16, 11.8 KB, score 33
+  - Signals: `watts, speed, force`
+  - Preview: `Sheets: Sheet1 | Labels: black_arm_newdev, Speed, Position, watts, silver_arm_newdev, silver_arm_olddev, black_arm_olddev, @15mph how far off could watts be between min and max., Normalized Force (speed factored out), No`
+- **[Servo Testing 11-17.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jason/Servo Testing 11-17.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jason/Servo Testing 11-17.xlsx`) — 2014-11-19, 13.0 KB, score 33
+  - Preview: `Sheets: Sheet1 | Labels: Off 291, Off 371, Off 150, @16mph`
+- **[Speed Rounding Error.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Speed Rounding Error.xlsx)** (`Backup/20141125/InsideRide/Tech/Speed Rounding Error.xlsx`) — 2014-03-12, 94.7 KB, score 33 *(+1 dup)*
+  - Signals: `flywheel, speed, mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: mps, (gdb) p m_flywheel_to_wheel_revs, $8 = 17.8954906, Something is wrong with the ratio, per 1/4 sec, per sec, wheel revs, km/h, mph, Flywheel, Partial Wheel Rev, Cum. Wheel Rev`
+- **[Servo_Pos.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/Servo_Pos.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/Servo_Pos.csv`) — 2014-06-17, 0.2 KB, score 33
+  - Preview: `7,2100 | 7,1800 | 7,1700`
+- **[EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Crank_Torque).txt`) — 2014-11-25, 0.6 KB, score 31
+  - Signals: `torque`
+  - Preview: `*** New Session*** | 181919125 : Started running script... | 181919125 : Script: bpwr_SensorSweepTorque.py`
+- **[EventLog_Device0_Ch0_Bike_Power_Sensor_(Wheel_Torque).txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Wheel_Torque).txt)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1Beta/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Wheel_Torque).txt`) — 2014-11-07, 2.5 KB, score 31
+  - Signals: `torque`
+  - Preview: `*** New Session*** | 249387375 : Broadcasting... | *** New Session***`
+- **[Wireless COGS.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Wireless COGS.xlsx)** (`Backup/20141125/InsideRide/Finance/Wireless COGS.xlsx`) — 2014-04-14, 13.5 KB, score 30 *(+1 dup)*
+  - Signals: `servo, flywheel, power`
+  - Preview: `Sheets: COGS, Assembly, One Time Costs | Labels: Board Parts, Maestro +, PCB + Assembly, Printed Circuit Board, Assembly, nRF51422v2 Chip, RXD4140 RF Module + Key Fob, Servo Motor, Optical Sensor OPB741WZ, Mounting Kit (`
+- **[Led Status Indicators.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Led Status Indicators.xlsx)** (`Backup/20141125/InsideRide/Tech/Led Status Indicators.xlsx`) — 2014-11-14, 9.5 KB, score 30
+  - Signals: `power, resistance, calibrate`
+  - Preview: `Sheets: Sheet1 | Labels: Red, Green, Status, Power On, Solid, Power Off, Battery Low, Battery Critical, Blink, 2 Fast Blinks, Battery Warn, 1 Fast Blink`
+- **[20140916-149_5lbs-graph.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jose/20140916-149_5lbs-graph.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jose/20140916-149_5lbs-graph.xlsx`) — 2014-09-17, 20.2 KB, score 30
+  - Signals: `watts, mph_mps, force`
+  - Preview: `Sheets: Sheet1 | Labels: Watts, Mps, Mph, Force`
+- **[Decode ANT Power Message.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/Decode ANT Power Message.xlsx)** (`Backup/20141125/InsideRide/Tech/ANT+/Decode ANT Power Message.xlsx`) — 2014-07-01, 57.3 KB, score 28
+  - Signals: `torque`
+  - Preview: `Sheets: Sheet1 | Labels: RX Failure!, Wheel Ticks, Wheel Period LSB, Wheel Period MSB, Accum Torque LSB, Accum Torque MSB, Event Count, Message ID, Wheel Period, Accum Torque, Raw Data..., Channel Opened...`
+- **[Port Pins Rev B.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/Port Pins Rev B.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/Port Pins Rev B.xlsx`) — 2014-06-11, 11.5 KB, score 26 *(+1 dup)*
+  - Signals: `servo, power`
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3 | Labels: Port, Description, LEDA, SDA, PBSW, User Pushbutton - 0 when pressed. Must debounce, 0.20, 0.31, PG_N, 0.02, BATTVOLT, 0.01`
+
+*...and 4 more in `share_inventory.json`.*
+
+
+## Candidate ZIP Archives (9)
+
+- **[FitSDKRelease_12.20.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/FitSDKRelease_12.20.zip)** (`Backup/20141125/InsideRide/Tech/ANT+/FitSDKRelease_12.20.zip`) — 2014-10-17, 5283.9 KB, score 61
+  - Preview: `Zip members (20 matching): config.csv, examples/Activity.csv, examples/Activity.fit, examples/Settings.csv, examples/Settings.fit, examples/WeightScaleMultiUser.csv`
+- **[FitSDKRelease_8.20.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/FitSDKRelease_8.20.zip)** (`Backup/20141125/InsideRide/Tech/ANT+/FitSDKRelease_8.20.zip`) — 2013-10-12, 4754.1 KB, score 61 *(+2 dup)*
+  - Preview: `Zip members (19 matching): config.csv, examples/Activity.csv, examples/Activity.fit, examples/Settings.csv, examples/Settings.fit, examples/WeightScaleMultiUser.csv`
+- **[pololu-usb-sdk-120712.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/pololu/pololu-usb-sdk-120712.zip)** (`Backup/20140101_backup/dev/insideride/pololu/pololu-usb-sdk-120712.zip`) — 2013-10-16, 369.0 KB, score 58
+  - Preview: `Zip members (5 matching): pololu-usb-sdk/LICENSE.txt, pololu-usb-sdk/README.txt, pololu-usb-sdk/Maestro/Sequencer/precompiled_obj/README.txt, pololu-usb-sdk/Maestro/Usc/precompiled_obj/README.txt, pololu-usb-sdk/SimpleMo`
+- **[Wahoo's LCD Icons.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/wahoo/wahoofitness_sdk/wahoofitness_sdk/DisplayDocs/Wahoo's LCD Icons.zip)** (`Backup/20140101_backup/dev/insideride/wahoo/wahoofitness_sdk/wahoofitness_sdk/DisplayDocs/Wahoo's LCD Icons.zip`) — 2013-08-06, 44.3 KB, score 43
+  - Preview: `Zip members (2 matching): iconStrings.xlsx, __MACOSX/._iconStrings.xlsx`
+- **[nRF51822 Development Kit - Hardware files 2_0.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Nordic Semi/nRF51822 Development Kit - Hardware files 2_0.zip)** (`Backup/20141125/InsideRide/Tech/Nordic Semi/nRF51822 Development Kit - Hardware files 2_0.zip`) — 2013-11-10, 16264.0 KB, score 33 *(+2 dup)*
+  - Preview: `Zip members (3 matching): nRF51822 Development Kit - Hardware files 2_0/PCA10000-nRF51822 Development Dongle 2_0/Production files/BOM/PCA10000_BOM.xls, nRF51822 Development Kit - Hardware files 2_0/PCA10004-nRFgo nRF5182`
+- **[nRF51922-QFAA Reference Layout 1_0.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Nordic Semi/nRF51922-QFAA Reference Layout 1_0.zip)** (`Backup/20141125/InsideRide/Tech/Nordic Semi/nRF51922-QFAA Reference Layout 1_0.zip`) — 2013-11-20, 8765.2 KB, score 33 *(+2 dup)*
+  - Preview: `Zip members (3 matching): nRF51922-QFAA Reference Layout 1_0/Bill of Materials/nrf51922_qfaa_1v8_bom.xls, nRF51922-QFAA Reference Layout 1_0/Bill of Materials/nrf51922_qfaa_bom.xls, nRF51922-QFAA Reference Layout 1_0/Bil`
+- **[ANT_Mobile_Device_Validation_Tool_0-11-1.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/ANT_Mobile_Device_Validation_Tool_0-11-1.zip)** (`Backup/20141125/InsideRide/Tech/ANT+/ANT_Mobile_Device_Validation_Tool_0-11-1.zip`) — 2014-10-16, 15949.3 KB, score 26
+  - Preview: `Zip members (1 matching): ANT_Verification+Test_Controller_0-4/PC_App_Only_Batch_Files/READme.txt`
+- **[SimulANT+1.6.1.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1.zip)** (`Backup/20141125/InsideRide/Tech/ANT+/SimulANT+1.6.1.zip`) — 2014-10-16, 6277.9 KB, score 26
+  - Preview: `Zip members (1 matching): SimulANT+1.6.1Beta/SimulANT+/license.txt`
+- **[find_stable.zip](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/find_stable.zip)** (`Backup/20141125/InsideRide/Tech/Ride Logs/find_stable.zip`) — 2014-10-23, 9.3 KB, score 23
+  - Preview: `Zip members (1 matching): activity_612219153-orig.csv`
+
+## Other Relevant Cycling / Power Files (67)
+
+- **[Early Adopter List.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/PreOrders/Early Adopter List.xlsx)** (`Backup/20141125/InsideRide/Business/PreOrders/Early Adopter List.xlsx`) — 2014-10-09, 35.4 KB, score 90
+  - Signals: `insideride, emotion, powertap, trainerroad, roller, power, resistance`
+  - Preview: `Sheets: Sheet 1 | Labels: Submitted On, First Name, Last Name, Email Address, I live in the continental US or Canada, Ride Type, Ride Frequency, I ride with a Power Meter, Devices, Software, What else should we know, Emo`
+- **[JLinkLog.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/firmware/emotion/arm/JLinkLog.txt)** (`Backup/20141010_jasondelx1-backup/dev/insideride/firmware/emotion/arm/JLinkLog.txt`) — 2014-01-31, 45.6 KB, score 58
+  - Signals: `insideride, emotion`
+  - Preview: `T4834 000:598 SEGGER J-Link V4.78g Log File (0001ms, 0290ms total) | T4834 000:598 DLL Compiled: Nov  8 2013 18:39:22 (0001ms, 0290ms total) | T4834 000:598 Logging started @ 2014-01-31 13:15 (0001ms, 0290ms total)`
+- **[Historical Sales Data.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/Historical Sales Data.xls)** (`Backup/20141125/InsideRide/Finance/Inside Ride/Historical Sales Data.xls`) — 2014-05-05, 130.0 KB, score 47 *(+1 dup)*
+  - Signals: `emotion, flywheel`
+  - Preview: `Strings: Jennifer, Jason De Lorme, Build Log, Monthly Build, Chart1, Build Chart, Works, ThisWorkbook, 0.00_, 0.00, m/d/yy, -mmm`
+- **[Shared Model-kelowna.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/Shared Model-kelowna.xlsx)** (`Backup/20141125/InsideRide/Finance/Inside Ride/Shared Model-kelowna.xlsx`) — 2013-12-16, 28.6 KB, score 47 *(+2 dup)*
+  - Signals: `insideride, roller`
+  - Preview: `Sheets: Rev Share Model, Sheet1, Pricing, Marketing Budget | Labels: Revenue Share, Base Price, 2013 Total Market Opportunity, Base COGS, Base Profit, Growth Rate, Wireless Price, CAGR (3yrs) - total unit market opportun`
+- **[Shared Model.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/Shared Model.xlsx)** (`Backup/20141125/InsideRide/Finance/Inside Ride/Shared Model.xlsx`) — 2013-12-08, 22.0 KB, score 43 *(+2 dup)*
+  - Signals: `insideride`
+  - Preview: `Sheets: Rev Share Model, Sheet1 | Labels: Revenue Share, Base Price, 2013 Total Market Opportunity, Base COGS, Base Profit, Growth Rate, Wireless Price, CAGR (3yrs) - total unit market opportunity, Wireless COGS, Baselin`
+- **[EventLog_Device0_Ch0_Bike_Power_Display.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Display.txt)** (`Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Display.txt`) — 2014-09-27, 1.8 KB, score 42
+  - Signals: `insideride`
+  - Preview: `*** New Session*** | 786289421 : Started running script... | 786289453 : Script: Exercise_2_Sensor_Solution.py`
+- **[EventLog_Device0_Ch0_Bike_Power_Sensor_(Power-Only).txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Power-Only).txt)** (`Backup/20141125/InsideRide/Tech/ANT+/Software Tools Workshop/SimulANT+1.6/SimulANT+/EventLog_Device0_Ch0_Bike_Power_Sensor_(Power-Only).txt`) — 2014-09-27, 2.8 KB, score 42
+  - Signals: `insideride`
+  - Preview: `*** New Session*** | 775243625 : Started running script... | 775243656 : Script: Exercise_2_Sensor_Solution.py`
+- **[Bike Rev B2 BOM.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/BOM/Bike Rev B2 BOM.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/BOM/Bike Rev B2 BOM.xlsx`) — 2014-10-16, 20.8 KB, score 40
+  - Signals: `insideride, power`
+  - Preview: `Sheets: BIKE DESIGN REV B | Labels: INSIDE RIDE TECHNOLOGIES          Revision: B, Item, Quantity, Reference, Part, PCB Footprint, ______________________________________________, C3,C10,C11,C12,C13,C14,, C16,C18,C20,C22,`
+- **[BIKE REV B 9V vs 6V.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B 9V vs 6V.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B 9V vs 6V.xlsx`) — 2014-05-12, 11.7 KB, score 40 *(+1 dup)*
+  - Signals: `insideride, power`
+  - Preview: `Sheets: BIKE REV B NO BATTERY 9 VOLT PO | Labels: BIKE REV B No Battery 9 Volt  Revised: Monday, May 12, 2014, INSIDE RIDE TECHNOLOGIES          Revision: B, Item, Quantity, Reference, Part, _____________________________`
+- **[Bike Rev B BOM (jason).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/Bike Rev B BOM (jason).xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/Bike Rev B BOM (jason).xlsx`) — 2014-05-16, 23.2 KB, score 40 *(+1 dup)*
+  - Signals: `insideride, power`
+  - Preview: `Sheets: BIKE DESIGN REV B | Labels: INSIDE RIDE TECHNOLOGIES          Revision: B, Item, Quantity, Reference, Part, PCB Footprint, ______________________________________________, C3,C10,C11,C12,C13,C14,, C16,C18,C20,C22,`
+- **[Bike Rev B1 BOM.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/Bike Rev B1 BOM.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/Bike Rev B1 BOM.xlsx`) — 2014-10-16, 18.8 KB, score 40 *(+1 dup)*
+  - Signals: `insideride, power`
+  - Preview: `Sheets: BIKE DESIGN REV B | Labels: BIKE REV B  Revised: Friday, May 02, 2014, INSIDE RIDE TECHNOLOGIES          Revision: B, Item, Quantity, Reference, Part, PCB Footprint, ______________________________________________`
+- **[Parse ANT Log-kelowna.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Parse ANT Log-kelowna.xlsx)** (`Backup/20141125/InsideRide/Tech/Parse ANT Log-kelowna.xlsx`) — 2014-03-12, 103.0 KB, score 40 *(+1 dup)*
+  - Signals: `emotion, speed`
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3 | Labels: RX:[11][4b][c8][5a][83][14][00][d8], RX:[10][91][32][5a][22][1b][1b][01], RX:[11][4c][cb][5a][2c][17][e0][d9], RX:[10][93][32][5a][58][1d][1b][01], RX:[11][4d][ce][5a][d5][19][c0]`
+- **[Parse ANT Log.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Parse ANT Log.xlsx)** (`Backup/20141125/InsideRide/Tech/Parse ANT Log.xlsx`) — 2014-03-11, 137.3 KB, score 40 *(+1 dup)*
+  - Signals: `emotion, speed`
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3, Sheet4 | Labels: RX:[11][4b][c8][5a][83][14][00][d8], RX:[10][91][32][5a][22][1b][1b][01], RX:[11][4c][cb][5a][2c][17][e0][d9], RX:[10][93][32][5a][58][1d][1b][01], RX:[11][4d][ce][5a][d5]`
+- **[BIKE REV B NO BATTERY 9 VOLT POWER.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B NO BATTERY 9 VOLT POWER.txt)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B NO BATTERY 9 VOLT POWER.txt`) — 2014-10-16, 0.9 KB, score 39 *(+1 dup)*
+  - Signals: `insideride`
+  - Preview: `BIKE REV B No Battery 9 Volt  Revised: Monday, May 12, 2014 | INSIDE RIDE TECHNOLOGIES          Revision: B | Item	Quantity	Reference	Part`
+- **[InsideRide BOM - Rev B No Battery.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/CardioSport/InsideRide BOM - Rev B No Battery.xls)** (`Backup/20141125/InsideRide/Business/CardioSport/InsideRide BOM - Rev B No Battery.xls`) — 2014-11-25, 58.5 KB, score 38
+  - Signals: `insideride`
+  - Preview: `Strings: Jason De Lorme, 0.00, 0.00_-, 0.00_, -409, 0.00000, 0.0000, 0.000, 0.0000_, 0.000_, g2QX, v2QX`
+- **[InsideRide BOM - Rev B.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/CardioSport/InsideRide BOM - Rev B.xls)** (`Backup/20141125/InsideRide/Business/CardioSport/InsideRide BOM - Rev B.xls`) — 2014-11-20, 62.5 KB, score 38
+  - Signals: `insideride`
+  - Preview: `Strings: Jason De Lorme, 0.00, 0.00_-, 0.00_, -409, 0.00000, 0.0000, 0.000, 0.0000_, 0.000_, 0.0_, g2QX`
+- **[Historical Sales Data.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/SkyDrive/InsideRide/Finance/Historical Sales Data.xls)** (`Backup/20140101_backup/SkyDrive/InsideRide/Finance/Historical Sales Data.xls`) — 2013-12-03, 129.5 KB, score 37
+  - Signals: `emotion, flywheel`
+  - Preview: `Strings: Jennifer, Jason De Lorme, Build Log, Monthly Build, Chart1, Build Chart, Works, ThisWorkbook, 0.00_, 0.00, m/d/yy, -mmm`
+- **[Wireless Rev-B COGS.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140520_OneDrive_backup/InsideRide/Finance/Wireless Rev-B COGS.xlsx)** (`Backup/20140520_OneDrive_backup/InsideRide/Finance/Wireless Rev-B COGS.xlsx`) — 2014-05-07, 19.1 KB, score 37
+  - Signals: `insideride, power`
+  - Preview: `Sheets: Pricing, BIKE DESIGN REV B | Labels: Battery Board, Module Board, N548 Module, Assembly, Small Parts, PCB, Quantity, BIKE REV B  Revised: Friday, May 02, 2014, INSIDE RIDE TECHNOLOGIES          Revision: B, Build`
+- **[Bike v2 Rev A BOM Option 2.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 2.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/Bike v2 Rev A BOM Option 2.xlsx`) — 2014-10-16, 13.4 KB, score 36
+  - Signals: `insideride`
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3 | Labels: 10 uF/16V X5R, GRM21BR61C106KE15L, 81-GRM21BR61C106KE15, 0.1 uF/16V X7R, GRM155R71C104KA88D, 81-GRM155R71C104KA88D, C7,C25,C29, 1 uf 16V 10% X5R, C1005X5R1C105K, 810-C1005X5R1C105`
+- **[Roller Contract SPIF.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/Roller Contract SPIF.xlsx)** (`Backup/20141125/InsideRide/Finance/Inside Ride/Roller Contract SPIF.xlsx`) — 2013-12-12, 10.0 KB, score 35
+  - Signals: `roller`
+  - Preview: `Sheets: Pricing | Labels: Discount, BCI-WD-2, BCI-WD-1, BCI-EM-1, IRT-TD-2, IRT Technology Device Upgrade Kit ($30 premium), IRT-TD-1, IRT Technology Device, Above, Below, Retail Price, SKU`
+- **[activity_612219153-kelowna.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153-kelowna.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153-kelowna.csv`) — 2014-10-17, 47.2 KB, score 34
+  - Signals: `watts, speed, mph_mps, rpm_cadence`
+  - Preview: `time,cadence,speed,watts,,,,,, | 2014-10-14T01:16:43.000Z,75,6.217999935,123,,,,,, | 2014-10-14T01:16:44.000Z,74,6.40500021,86,,,,,,`
+- **[JLinkLog.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/nordic/ble_ant_app_hrm/arm/JLinkLog.txt)** (`Backup/20140101_backup/dev/insideride/nordic/ble_ant_app_hrm/arm/JLinkLog.txt`) — 2013-12-19, 272.0 KB, score 33
+  - Signals: `insideride`
+  - Preview: `T1980 000:477 SEGGER J-Link V4.78g Log File (0000ms, 0289ms total) | T1980 000:477 DLL Compiled: Nov  8 2013 18:39:22 (0000ms, 0289ms total) | T1980 000:477 Logging started @ 2013-12-19 05:52 (0000ms, 0289ms total)`
+- **[JLinkLog.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/nordic/ble_app_hrs/arm/JLinkLog.txt)** (`Backup/20140101_backup/dev/insideride/nordic/ble_app_hrs/arm/JLinkLog.txt`) — 2013-12-18, 183.4 KB, score 33
+  - Signals: `insideride`
+  - Preview: `T0C68 000:436 SEGGER J-Link V4.78g Log File (0001ms, 0287ms total) | T0C68 000:436 DLL Compiled: Nov  8 2013 18:39:22 (0001ms, 0287ms total) | T0C68 000:436 Logging started @ 2013-12-18 19:40 (0001ms, 0287ms total)`
+- **[Sponsorships.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Marketing/Sponsorships.xlsx)** (`Backup/20141125/InsideRide/Marketing/Sponsorships.xlsx`) — 2014-05-06, 11.5 KB, score 33 *(+1 dup)*
+  - Signals: `trainerroad`
+  - Preview: `Sheets: Sheet1 | Labels: Email, Twitter, Blog/Web, Lex Albrecht, Jeremiah Bishop, Erica Tingey, http://teamlunachix.com/proteam/athletes/#/ShonnyVanlandingham, Shonny Vanlandingham, Notes, Rebecca Rusch, http://www.rebec`
+- **[20141008_will_wong_fixed.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Will/20141008_will_wong_fixed.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Will/20141008_will_wong_fixed.csv`) — 2014-11-04, 118.7 KB, score 33
+  - Signals: `servoposition`
+  - Preview: `event_time, ref_speed_mph, emotion_speed_mps, emotion_speed_mph, emotion_power, quarq_power, calc_power, servo_pos | 0,,,9.0098795,,79,,2000 | 0.017,,,9.0098795,,79,,2000`
+- **[20140623 121753 -0700.log](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/20140623 121753 -0700.log)** (`Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/20140623 121753 -0700.log`) — 2014-10-16, 1230.5 KB, score 33
+  - Signals: `trainerroad`
+  - Preview: `Mon Jun 23 12:17:53 GMT-0700 2014 233||null||SYSTEM INFO||App Version:2.6.908 App Date:Apr 04, 2014 SpaceAvailable: 189176000512 OS: Mac OS 10.10.0 Capabilities: A=t&SA=t&SV=t&EV=t&MP3=t&AE=t&VE=t&ACC=f&PR=t&SP=f&SB=f&DE`
+- **[Mike Form - Jason Accounting.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/IRT Purchases/2014/Mike Form - Jason Accounting.xlsx)** (`Backup/20141125/InsideRide/Finance/IRT Purchases/2014/Mike Form - Jason Accounting.xlsx`) — 2014-03-25, 12.4 KB, score 32 *(+1 dup)*
+  - Signals: `power`
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3 | Labels: Meeting, schematic entry, Design -schematic and placement, Design check and BOM, quotes on fab, Go over layout, Mouser parts, Digikey Parts, PCB Fab, Stencil, Total Time, Labor at`
+- **[activity_594722583.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/activity_594722583.csv)** (`Backup/20141010_jasondelx1-backup/dev/insideride/activity_594722583.csv`) — 2014-09-20, 197.2 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-09-20T13:40:52.000Z,71,6.419000148773193,111 | 2014-09-20T13:40:53.000Z,74,6.3429999351501465,111`
+- **[leejonathan.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/leejonathan.csv)** (`Backup/20141010_jasondelx1-backup/dev/insideride/leejonathan.csv`) — 2014-07-30, 38.6 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-07-28T19:09:57Z,83,6.64638888888889,128 | 2014-07-28T19:09:58Z,80,6.29444444444444,77`
+- **[reid.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141010_jasondelx1-backup/dev/insideride/reid.csv)** (`Backup/20141010_jasondelx1-backup/dev/insideride/reid.csv`) — 2014-07-28, 162.8 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-06-23T19:37:09Z,0,0, | 2014-06-23T19:37:10Z,0,0,`
+- **[20140708_jose.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140708_jose.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140708_jose.csv`) — 2014-07-08, 29.7 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-07-08T23:26:40.000Z,0,0.0,0 | 2014-07-08T23:26:41.000Z,0,0.0,0`
+- **[20140708_jose.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/20140708_jose.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/20140708_jose.xlsx`) — 2014-07-08, 47.6 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: Sheet1, 20140708_jose | Labels: time, cadence, speed, watts, 2014-07-08T23:26:40.000Z, 2014-07-08T23:26:41.000Z, 2014-07-08T23:26:42.000Z, 2014-07-08T23:26:43.000Z, 2014-07-08T23:26:44.000Z, 2014-07-08T23:26:45.0`
+- **[activity_612219153-orig.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153-orig.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153-orig.csv`) — 2014-10-16, 41.5 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-10-14T01:16:43.000Z,75,6.217999935,123 | 2014-10-14T01:16:44.000Z,74,6.40500021,86`
+- **[activity_612219153.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153.xlsx`) — 2014-10-16, 79.2 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_612219153, Sheet1 | Labels: time, cadence, speed, watts, 2014-10-14T01:16:43.000Z, 2014-10-14T01:16:44.000Z, 2014-10-14T01:16:45.000Z, 2014-10-14T01:16:46.000Z, 2014-10-14T01:16:47.000Z, 2014-10-14T01:16`
+- **[activity_612219153_results.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153_results.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg/activity_612219153_results.xlsx`) — 2014-10-17, 38.8 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_612219153 | Labels: time, cadence, speed, watts, 2014-10-14T01:16:43.000Z, 2014-10-14T01:16:44.000Z, 2014-10-14T01:16:45.000Z, 2014-10-14T01:16:46.000Z, 2014-10-14T01:16:47.000Z, 2014-10-14T01:16:48.000Z`
+- **[2014-07-22-18-05-14.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-07-22-18-05-14.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Payton/2014-07-22-18-05-14.csv`) — 2014-08-05, 105.6 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-07-22T18:05:15Z,59,,102 | 2014-07-22T18:05:16Z,62,,102`
+- **[SP Level 0.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 0.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 0.csv`) — 2014-01-27, 12.3 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-01-15T02:19:45.000Z,77,7.948999881744385,138 | 2014-01-15T02:19:46.000Z,78,8.069000244140625,165`
+- **[SP Level 1.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 1.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 1.csv`) — 2014-01-27, 12.1 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-01-15T02:13:12.000Z,85,6.256999969482422,126 | 2014-01-15T02:13:13.000Z,85,6.2210001945495605,132`
+- **[SP Level 2.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 2.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 2.csv`) — 2014-01-27, 12.1 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-01-15T02:06:54.000Z,88,5.502999782562255,157 | 2014-01-15T02:06:55.000Z,89,5.632999897003173,159`
+- **[SP Level 3.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 3.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/SP Level 3.csv`) — 2014-01-27, 12.1 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `time,cadence,speed,watts | 2014-01-15T02:00:38.000Z,80,4.706999778747559,173 | 2014-01-15T02:00:41.000Z,80,4.706999778747559,173`
+- **[activity_594722583.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_594722583.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/Tariq/activity_594722583.xlsx`) — 2014-10-02, 364.5 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_594722583 | Labels: time, cadence, speed, watts, 2014-09-20T13:40:52.000Z, 2014-09-20T13:40:53.000Z, 2014-09-20T13:40:54.000Z, 2014-09-20T13:40:55.000Z, 2014-09-20T13:40:56.000Z, 2014-09-20T13:40:57.000Z`
+- **[tim_SP Level 0.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/tim_SP Level 0.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/tim_SP Level 0.xlsx`) — 2014-01-27, 210.1 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_430226859 | Labels: time, cadence, speed, watts, weight, speed_mph, mag1, mag2, mag3, avg. delta, mag0, delta-mag2`
+- **[tim_activity_430226859.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/tim_activity_430226859.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/tim_activity_430226859.xlsx`) — 2014-01-20, 510.9 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_430226859 | Labels: time, cadence, speed, watts, 2014-01-15T02:44:22.000Z, 2014-01-15T02:44:23.000Z, 2014-01-15T02:44:24.000Z, 2014-01-15T02:44:25.000Z, 2014-01-15T02:44:26.000Z, 2014-01-15T02:44:27.000Z`
+- **[tim_activity_431054663.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/tim_activity_431054663.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/tim_activity_431054663.xlsx`) — 2014-01-20, 633.2 KB, score 30 *(+1 dup)*
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_430226859 | Labels: time, cadence, speed, watts, weight, speed_mph, mag1, mag2, mag3, avg. delta, mag0, delta-mag2`
+- **[work-with-doug.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/work-with-doug.xlsx)** (`Backup/20141125/InsideRide/Tech/Ride Logs/work-with-doug.xlsx`) — 2014-10-10, 369.9 KB, score 30
+  - Signals: `watts, speed, rpm_cadence`
+  - Preview: `Sheets: activity_594722583, Sheet2, Sheet1 | Labels: time, cadence, speed, watts, 2014-09-20T13:40:52.000Z, 2014-09-20T13:40:53.000Z, 2014-09-20T13:40:54.000Z, 2014-09-20T13:40:55.000Z, 2014-09-20T13:40:56.000Z, 2014-09-`
+- **[JLinkLog.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Scratch/irt/ble_app_hrs/arm/JLinkLog.txt)** (`Scratch/irt/ble_app_hrs/arm/JLinkLog.txt`) — 2013-12-16, 238.5 KB, score 30
+  - Signals: `insideride`
+  - Preview: `T0C68 000:439 SEGGER J-Link V4.78g Log File (0000ms, 0277ms total) | T0C68 000:439 DLL Compiled: Nov  8 2013 18:39:22 (0000ms, 0277ms total) | T0C68 000:439 Logging started @ 2013-12-16 06:48 (0000ms, 0277ms total)`
+- **[JLinkLog.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Scratch/irt/blinky_example/arm/JLinkLog.txt)** (`Scratch/irt/blinky_example/arm/JLinkLog.txt`) — 2013-11-27, 3.3 KB, score 30 *(+1 dup)*
+  - Signals: `insideride`
+  - Preview: `T2740 000:286 SEGGER J-Link V4.78g Log File (0001ms, 0030ms total) | T2740 000:286 DLL Compiled: Nov  8 2013 18:39:22 (0001ms, 0030ms total) | T2740 000:286 Logging started @ 2013-11-27 12:20 (0001ms, 0030ms total)`
+- **[Activity.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/Activity.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/Activity.csv`) — 2013-10-18, 5.9 KB, score 29
+  - Signals: `speed, mph_mps`
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6,Field 7,Value 7,Units 7,Field 8,Value 8,Units 8,Fi`
+- **[Buy Out Option.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Finance/Inside Ride/Buy Out Option.xlsx)** (`Backup/20141125/InsideRide/Finance/Inside Ride/Buy Out Option.xlsx`) — 2014-05-05, 9.0 KB, score 28
+  - Preview: `Sheets: Sheet1 | Labels: Cost, Retail, Volume, Year 1, Year 2, Year 3, NET, Patent, 3yrs, Annual Interest Rate`
+- **[BIKE REV B NO BATTERY 6 VOLT POWER.TXT](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B NO BATTERY 6 VOLT POWER.TXT)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/OLD BOM/BIKE REV B NO BATTERY 6 VOLT POWER.TXT`) — 2014-10-16, 0.7 KB, score 28 *(+1 dup)*
+  - Signals: `power`
+  - Preview: `BIKE REV B 6 Volt Power  Revised: Monday, May 12, 2014 | Item	Quantity	Reference	Part | ______________________________________________`
+- **[log-20140707-194705-6.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-194705-6.csv)** (`Backup/20141125/InsideRide/Tech/Ride Logs/log-20140707-194705-6.csv`) — 2014-07-13, 3.5 KB, score 26
+  - Signals: `watts, speed`
+  - Preview: `Row Labels,Average of  quarq_power,Count of event_time,,,,,,,, | 0,0,351,,,,,,,, | 0.5,1.625,8,,,,,,,,`
+- **[mount-hope-1013735 (1).csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013735 (1).csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013735 (1).csv`) — 2014-10-16, 166.7 KB, score 26
+  - Signals: `watts, rpm_cadence`
+  - Preview: `1013735,8a14a891-76c3-40cd-b2fb-0f056df384bd,,1221,Monday, June 23, 2014, | Ticks,Minutes,Watts,Torq,Cadence,Hrate,Distance,Km,Kmh, | 0,None,,,0,0,0,None,0,`
+- **[mount-hope-1013735.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013735.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013735.csv`) — 2014-10-16, 166.7 KB, score 26
+  - Signals: `watts, rpm_cadence`
+  - Preview: `1013735,8a14a891-76c3-40cd-b2fb-0f056df384bd,,1221,Monday, June 23, 2014, | Ticks,Minutes,Watts,Torq,Cadence,Hrate,Distance,Km,Kmh, | 0,None,,,0,0,0,None,0,`
+- **[mount-hope-1013736.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013736.csv)** (`Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014/mount-hope-1013736.csv`) — 2014-10-16, 192.4 KB, score 26
+  - Signals: `watts, rpm_cadence`
+  - Preview: `1013736,c7fd6035-3696-2210-00fa-ca3b495a41ea,,1221,Monday, June 23, 2014, | Ticks,Minutes,Watts,Torq,Cadence,Hrate,Distance,Km,Kmh, | 0,None,,,,80,0,None,0,`
+- **[FIT_ReleaseNotes.txt](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/FIT_ReleaseNotes.txt)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/FIT_ReleaseNotes.txt`) — 2013-10-18, 1.5 KB, score 25
+  - Signals: `rpm_cadence`
+  - Preview: `FIT SDK External Release Notes | 8.20 | -Profile Changes`
+- **[WorkoutCustomTargetValues.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutCustomTargetValues.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutCustomTargetValues.csv`) — 2013-10-18, 1.6 KB, score 25
+  - Signals: `watts`
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6,Field 7,Value 7,Units 7,Field 8,Value 8,Units 8,Fi`
+- **[Cycle Loft trainer_roller_salesHISTORY05_14.xls](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Business/Cycle Loft trainer_roller_salesHISTORY05_14.xls)** (`Backup/20141125/InsideRide/Business/Cycle Loft trainer_roller_salesHISTORY05_14.xls`) — 2014-02-28, 29.5 KB, score 25 *(+1 dup)*
+  - Signals: `roller`
+  - Preview: `Strings: Jason De Lorme, 0.00_, 0.00, 0.0_, 0.0%, 20% - Accent1, 20% - Accent2, 20% - Accent3, 20% - Accent4, 20% - Accent5, 20% - Accent6, 40% - Accent1`
+- **[SmallMag-Balance Test (Jennifer).xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Crr/SmallMag-Balance Test (Jennifer).xlsx)** (`Backup/20141125/InsideRide/Tech/Crr/SmallMag-Balance Test (Jennifer).xlsx`) — 2014-11-02, 13.1 KB, score 25
+  - Signals: `mph_mps`
+  - Preview: `Sheets: Sheet1 | Labels: Mph, in-lb, Mag 1, Mag 2, Mag 3`
+- **[config.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/config.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/config.csv`) — 2013-10-18, 10.1 KB, score 21
+  - Preview: `Data Structure Alignment [bytes]:,,,4 | File:,device,,"1 n=device " | Message Name,Field Name,Products:,EXAMPLE`
+- **[Settings.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/Settings.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/Settings.csv`) — 2013-10-18, 0.6 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5, | Definition,0,file_id,manufacturer,1,,product,1,,serial_number,1,,type,1`
+- **[WeightScaleMultiUser.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WeightScaleMultiUser.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WeightScaleMultiUser.csv`) — 2013-10-18, 1.2 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6, | Definition,0,file_id,type,1,,manufacturer,1,,pr`
+- **[WeightScaleSingleUser.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WeightScaleSingleUser.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WeightScaleSingleUser.csv`) — 2013-10-18, 1.0 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5, | Definition,0,file_id,type,1,,manufacturer,1,,product,1,,serial_number,1`
+- **[WorkoutIndividualSteps.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutIndividualSteps.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutIndividualSteps.csv`) — 2013-10-18, 1.2 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6,Field 7,Value 7,Units 7, | Definition,0,file_id,ty`
+- **[WorkoutRepeatGreaterThanStep.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutRepeatGreaterThanStep.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutRepeatGreaterThanStep.csv`) — 2013-10-18, 1.4 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6,Field 7,Value 7,Units 7, | Definition,0,file_id,ty`
+- **[WorkoutRepeatSteps.csv](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutRepeatSteps.csv)** (`Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples/WorkoutRepeatSteps.csv`) — 2013-10-18, 1.4 KB, score 21
+  - Preview: `Type,Local Number,Message,Field 1,Value 1,Units 1,Field 2,Value 2,Units 2,Field 3,Value 3,Units 3,Field 4,Value 4,Units 4,Field 5,Value 5,Units 5,Field 6,Value 6,Units 6,Field 7,Value 7,Units 7, | Definition,0,file_id,ty`
+- **[Bike Rev B No Battery 6 Volt.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/PCB/RevB/BOM/Bike Rev B No Battery 6 Volt.xlsx)** (`Backup/20141125/InsideRide/Tech/PCB/RevB/BOM/Bike Rev B No Battery 6 Volt.xlsx`) — 2014-10-16, 14.4 KB, score 21
+  - Preview: `Sheets: Sheet1, Sheet2, Sheet3 | Labels: 10 uF/16V X5R, GRM21BR61C106KE15L, 81-GRM21BR61C106KE15, Murata, 0.1 uF/16V X7R, GRM155R71C104KA88D, 81-GRM155R71C104KA88D, C7,C25,C29, 1 uf 16V 10% X5R, C1005X5R1C105K, 810-C1005`
+- **[Potentiometer Resistance.xlsx](file:///run/user/1000/gvfs/smb-share:server=files,share=shared/Backup/20141125/InsideRide/Tech/Potentiometer Resistance.xlsx)** (`Backup/20141125/InsideRide/Tech/Potentiometer Resistance.xlsx`) — 2014-07-23, 18.1 KB, score 21
+  - Preview: `Sheets: Sheet1 | Labels: r2, r1, Precision, Voltage, Vout (mV), With 10bit resolution, I can get about 853 readings, or about 0.03mm accuracy., Ohms`
+
+## Cycling Activity Files (.fit/.tcx/.gpx/.pwx) — 985 total
+
+- `Backup/20140520_OneDrive_backup/Rides`: 510 files
+- `Backup/20140101_backup/SkyDrive/Rides`: 423 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs`: 9 files
+- `Backup/20140520_OneDrive_backup/InsideRide/Tech/Ride Logs`: 8 files
+- `Backup/20140101_backup/dev/insideride/ant/FitSDKRelease_8.20/examples`: 8 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Tariq`: 4 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Payton`: 3 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Paul Malan`: 3 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Joshua Leahy`: 2 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Will`: 2 files
+- `Backup/20141125/InsideRide/Tech/TR Testing/reid-6-23-2014`: 2 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Michael Feldblyum`: 2 files
+- `Backup/20141010_jasondelx1-backup/dev/insideride`: 2 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Jose`: 1 files
+- `Backup/20140101_backup/dev/VelPower/FIt2Json-WinRT/fit_winrt_test/Images`: 1 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/John_J_Collins`: 1 files
+- `Backup/20141125/InsideRide/Tech/TR Testing`: 1 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Devin_Smith`: 1 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Jonathan Rosenberg`: 1 files
+- `Backup/20141125/InsideRide/Tech/Ride Logs/Eric Saltzman`: 1 files
