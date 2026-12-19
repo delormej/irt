@@ -99,7 +99,7 @@ PROJECT_NAME := $(PROJECT_NAME)_$(SW_REVISION_MAJ)_$(SW_REVISION_MIN)_$(SW_REVIS
 
 include $(TEMPLATE_PATH)Makefile.common
 
-DEPLOY_SCRIPT = ..\..\python\deploy\deploy.py 
+DEPLOY_SCRIPT = ..\deploy\deploy.py 
 
 debug: all 
 

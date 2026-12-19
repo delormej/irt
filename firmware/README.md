@@ -29,4 +29,5 @@ Builds and host unit tests run inside a reproducible Docker container (`arm-none
 - `emotion_test/` — Host-side CuTest unit test suite.
 - `bootloader/` — BLE DFU bootloader (see [docs/bootloader-ota-update.md](../docs/bootloader-ota-update.md) for the OTA upgrade procedure).
 - `nrf51sdk_7.2/` — Vendored Nordic nRF51 SDK 7.2 & S310 SoftDevice.
+- `deploy/` — DFU `.zip` packaging script (`deploy.py`, `application.dat`, `manifest.json`) invoked by `emotion/Makefile`.
 - `Dockerfile`, `docker-build.sh` — Containerized build & test harness.

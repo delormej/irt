@@ -10,6 +10,7 @@ Embedded C firmware for the Inside Ride e-Motion smart rollers targeting the **N
 - `emotion_test/` — Host-side C unit tests using **CuTest** (`cutest/CuTest.c`), compiled with native `gcc`.
 - `bootloader/` — BLE DFU bootloader (`Makefile`, `main.c`).
 - `nrf51sdk_7.2/` — Vendored Nordic nRF51 SDK 7.2 and S310 v2.0.1 SoftDevice headers/hex. **Do not modify files under `nrf51sdk_7.2/`.**
+- `deploy/` — DFU `.zip` packaging script (`deploy.py`, `application.dat`, `manifest.json`) invoked by `emotion/Makefile` (`make package`).
 - `Dockerfile` & `docker-build.sh` — Reproducible build/test container with `arm-none-eabi-gcc` 6.3.1 (6-2017-q1-update) and native `gcc`.
 
 ## Canonical Build & Test Commands

@@ -8,7 +8,7 @@ Raw ride/calibration logs, the 2014 historical bench corpus, and full-resolution
 | :--- | :--- | :--- |
 | `data/bench_2026/` | 7 ride & calibration logs (`.csv`, `.jsonl`, ~8.9 MB) | Used by `irt analyze`, `irt coastdown`, and `irt dashboard`. |
 | `data/research/` | 2014 Excel/CSV dyno & roller corpus (~34 MB) | Used by `cli/scripts/historical/` and `cli/tests/test_historical_ingest.py` (tests skip cleanly when absent; override path via `IRT_RESEARCH_DIR`). |
-| `data/photos/` | 10 full-resolution hardware & calibration-jig `.jpg` photos (~20.6 MB) | Referenced by `cad/magnet-cal-jig/README.md` and `plans/research/magnet-servo-model-explorer.md`. |
+| `data/photos/` | 10 full-resolution hardware & calibration-jig `.jpg` photos (~20.6 MB) | Referenced by `docs/mag-calibration-cad/README.md` and `plans/research/magnet-servo-model-explorer.md`. |
 
 ## 2026 Bench & On-Bike Dataset Inventory (`data/bench_2026/`)
 

@@ -1,4 +1,4 @@
-# DFU Packager (`python/deploy/`)
+# DFU Packager (`firmware/deploy/`)
 
 Packages a compiled nRF51 application firmware binary (`.bin`) into a **Nordic Legacy DFU `.zip` archive** for over-the-air updates.
 
@@ -13,7 +13,7 @@ Packages a compiled nRF51 application firmware binary (`.bin`) into a **Nordic L
 Normally invoked automatically by `firmware/emotion/Makefile` during `make package` / `make deploy` (and `cd firmware && ./docker-build.sh`):
 
 ```bash
-python3 python/deploy/deploy.py firmware/emotion/_build/<name>.bin
+python3 firmware/deploy/deploy.py firmware/emotion/_build/<name>.bin
 ```
 
 The resulting `.zip` is consumed by both `cli/` (`irt_cli.dfu`) and `pwa/` (`src/dfu/dfuPackage.ts`).

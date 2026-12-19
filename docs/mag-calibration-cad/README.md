@@ -48,7 +48,7 @@ Default values come from the Power HD 1201MG datasheet and photo measurements (`
 If `edge_angle_800` or `deg_per_us` differs slightly from your physical wood block (e.g. compare the `800` and `1300` marks side by side once clipped on), update those two numbers and re-export:
 
 ```bash
-openscad -o cad/magnet-cal-jig/magnet_cal_jig_both.stl -D 'part="both"' cad/magnet-cal-jig/magnet_cal_jig.scad
+openscad -o docs/mag-calibration-cad/magnet_cal_jig_both.stl -D 'part="both"' docs/mag-calibration-cad/magnet_cal_jig.scad
 ```
 
 ## Calibration Workflow

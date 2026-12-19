@@ -36,7 +36,7 @@ data/research/
 data/photos/
 data/bench_2026/*.csv
 data/bench_2026/*.jsonl
-cad/**/*.stl
+docs/**/*.stl
 
 # =========================
 # OS & Editor detritus

@@ -175,7 +175,7 @@ async def flash_bootloader(
 ) -> None:
     addr, _ = await find_dfu_device(address, timeout)
 
-    # 20-byte (4-byte aligned) init packet matching python/deploy/application.dat format.
+    # 20-byte (4-byte aligned) init packet matching firmware/deploy/application.dat format.
     init_pkt = bytes(16) + struct.pack("<HH", 0xFFFE, crc16_ccitt(fw))
     assert len(init_pkt) == 20
 
