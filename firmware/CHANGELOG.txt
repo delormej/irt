@@ -1,0 +1,202 @@
+e-Motion Firmware Changelog
+===========================
+
+Releases covered: 2.1.2 down to 1.15.6 (newest first)
+Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
+All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.1.2  (2026-12-19)  [tag: 2.1.2, code commit 3411cb12]
+--------------------------------------------------------------------------------
+Fixed
+  - Replaced the accidental double-precision literal (`/ 0.4`) in
+    `ADC_RESULT_IN_MILLI_VOLTS` with exact integer arithmetic (`* 5u / 2u`)
+    using `uint32_t`, removing all `libgcc.a` double-precision soft-float
+    references from battery voltage conversion.
+
+Changed
+  - Moved `ADC_REF_VOLTAGE_IN_MILLIVOLTS`, `ADC_PRE_SCALING_COMPENSATION`,
+    and `ADC_RESULT_IN_MILLI_VOLTS` from `libraries/battery.c` to
+    `libraries/battery.h` for direct host unit-test coverage.
+  - Bumped `SW_REVISION_BLD` to `2` in `emotion/Makefile`.
+
+Added
+  - Host unit test suite `emotion_test/libraries/test_battery.c` wired into
+    `emotion_test/test.c`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_2.bin`: 42,072 B (down from 46,276 B
+    in 2.1.1, a reduction of 4,204 B).
+  - DFU package `IRT_V2_REV_A1_C_2_1_2.zip`: 42,575 B (down from 46,779 B
+    in 2.1.1).
+  - Flash headroom: 79,784 B free under the 121,856 B DFU ceiling.
+  - Eliminated all 9 `libgcc.a` double-precision objects (4,196 B -> 0 B):
+    `_fixunsdfsi.o`, `divdf3.o`, `subdf3.o`, `fixdfsi.o`, `floatunsidf.o`,
+    `_arm_cmpdf2.o`, `eqdf2.o`, `gedf2.o`, `ledf2.o`.
+  - Free RAM (`__StackLimit - __HeapLimit`): 792 B (0 B delta vs. 2.1.1).
+  - Host unit tests: 100/100 passing (including 62 tests in `test.exe` plus
+    companion suites).
+
+--------------------------------------------------------------------------------
+Version 2.1.1  (2026-12-19)  [tag: 2.1.1, commit 49f2ba28]
+--------------------------------------------------------------------------------
+Changed
+  - Mag-ON (`k_gap`) spin-down calibration now spins up with the magnet off
+    (`CALIBRATION_SERVO_MAG_OFF` / 2000) for low-effort warmup/acceleration,
+    then commands `CALIBRATION_SERVO_MAG_ON` (1100) when entering
+    `CAL_STATE_COAST_READY`.
+  - Split coasting speed band edges by mode:
+      Mag-OFF: {10.0, 8.0, 6.0, 4.0, 2.0} m/s
+      Mag-ON:  {8.0, 6.5, 5.0, 3.5, 2.0} m/s
+  - Updated `CALIBRATION_TARGET_TIME_MAG_ON_MS` from 2,360 ms to 1,830 ms.
+  - Added settle guard (`CALIBRATION_COAST_MIN_SETTLE_TICKS = 2`) and
+    `is_servo_moving()` check before starting a Mag-ON coast; fails cleanly
+    if the servo is still moving or has not settled.
+  - Bumped `SW_REVISION_BLD` to `1` in `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_1.bin`: 46,276 B (75,580 B free under
+    the 121,856 B DFU ceiling).
+  - DFU package `IRT_V2_REV_A1_C_2_1_1.zip`: 46,779 B.
+  - Free RAM (`__StackLimit - __HeapLimit`): 792 B.
+  - Updated `emotion_test/calibration/test_calibration.c` for Mag-OFF
+    spin-up and Mag-ON settle/band-edge behavior.
+
+--------------------------------------------------------------------------------
+Version 2.1.0  (2026-12-18)  [tag: 2.1.0, commit 9883755a]
+--------------------------------------------------------------------------------
+Added
+  - On-device ANT+ FE-C spin-down calibration state machine in
+    `libraries/calibration.{c,h}` supporting both Mag-OFF (`F_rr`) and
+    Mag-ON (`k_gap`) calibration modes, warmup tracking, 4-band coast
+    sampling, consistency/bounds checks, and profile persistence.
+  - Pure ANT+ FE-C Page 1 / Page 2 and IRT command wire codecs
+    (`calibration_encode_page2`, `calibration_encode_page1_response`,
+    `calibration_decode_page1_request`, `calibration_decode_irt_command`,
+    `calibration_encode_temp`, `calibration_encode_gap_offset`).
+  - `FEC_Page1` definition and updated `ant_fec_calibration_send()` wiring
+    in `services/ant_fec.{c,h}` and `main.c`.
+  - `resistance_calibration_hold()` in `libraries/resistance.{c,h}` to stop
+    ERG/SIM adjust timers, switch to standard level 0, clear servo ramping,
+    and hold the requested servo position.
+  - `speed_last_event_get()` in `libraries/speed.{c,h}` returning the latest
+    lock-free 4 Hz FIFO `speed_event_t` snapshot.
+  - Host test suite `emotion_test/calibration/test_calibration.c` and
+    calibration tests in `emotion_test/libraries/test_resistance.c`.
+
+Changed
+  - Updated `emotion/Makefile`, `emotion/ble_ant.h`,
+    `libraries/user_profile.c`, `libraries/wahoo.h`, and
+    `firmware/docker-build.sh` for v2.1.0 build/calibration support.
+
+--------------------------------------------------------------------------------
+Version 2.0.2  (2026-12-18)  [tag: 2.0.2, commit 01988ad1]
+--------------------------------------------------------------------------------
+Fixed
+  - Implemented time-windowed power meter averaging via
+    `ant_bp_avg_result_t` / `ant_bp_avg_power_window()` in
+    `services/ant_bike_power.{c,h}` and `ctf_get_average_power_window()` /
+    `ctf_is_new_main_page()` / `ctf_clear()` in `libraries/ctf_power.{c,h}`.
+  - Added `speed_window_stats()` in `libraries/speed.{c,h}` to compute
+    average speed and acceleration over a sub-second window matched to the
+    active power meter averaging window for ERG control.
+  - Fixed NCT75 temperature reading in `libraries/temperature.c` to use
+    non-blocking one-shot arming (read previous completed conversion and
+    arm next conversion) and correct 12-bit two's-complement sign extension
+    (0.0625 C/LSB).
+
+Changed
+  - Updated `libraries/resistance.c`, `services/ant_fec.c`, and `main.c`
+    for matched speed/accel/power windows and bumped firmware version to
+    2.0.2 (`emotion/Makefile`, `firmware/docker-build.sh`).
+
+Added
+  - Host unit test suite `emotion_test/ant_bp/test_ant_bp.c` and
+    `emotion_test/libraries/test_temperature.c`, plus expanded tests in
+    `test_ctf_power.c`, `test_resistance.c`, and `test_power_speed.c`.
+
+--------------------------------------------------------------------------------
+Version 2.0.1  (2026-12-17)  [tag: 2.0.1, commit c4747e7d]
+--------------------------------------------------------------------------------
+Added
+  - `.NoInit` boot/error diagnostic telemetry in RAM2 (`0x20003F80`,
+    `NOLOAD`) via `gcc_nrf51_s310_xxaa.ld`.
+  - Pure `boot_diag` module with a 16-byte `.NoInit` struct containing
+    `0x49525442` magic, saturating `boot_count`, condensed `RESETREAS` +
+    `APP_ERROR` mask, error code, line number, FNV-1a file hash, and 4 Hz
+    saturating uptime.
+  - ANT+ Page `0xF4` diagnostic telemetry broadcasts on boot (2x),
+    periodically (~32.5 s at superframe count == 125), and on Page `0x46`
+    request.
+  - 9 CuTest unit tests (including shared golden wire vectors) and `0xF4`
+    request-queue coverage (55/55 host unit tests passing).
+
+Changed
+  - Hardened `app_error_handler()` with a re-entrancy guard and
+    `SCB->ICSR` / `APP_IRQ_PRIORITY_LOW` SVC safety check so SoftDevice
+    asserts and high-IRQ faults reset cleanly without HardFaulting into
+    WDT SYSTEMOFF.
+  - Enabled `-DDEBUG` in `emotion/Makefile` (affects `app_error.h` only)
+    so `APP_ERROR_CHECK` captures real `__LINE__`/`__FILE__` in release
+    builds, and bumped firmware version to 2.0.1.
+
+--------------------------------------------------------------------------------
+Version 2.0.0  (2026-12-16)  [tag: 2.0.0, commit 8006173c]
+--------------------------------------------------------------------------------
+Changed
+  - Replaced the dual-cubic magnet model and 7.1 mph reporting cliff with
+    the Smythe eddy-current LUT (`MAG_LUT_A10[33]`), multiplicative
+    `k_gap`, and a 1-state virtual drum thermal ODE (`C_drum = 2383 J/K`,
+    `h0 = 1.14`, `h1 = 0.504`, `alpha_Al = 0.004/K`).
+  - Upgraded the speed/power loop from 2 Hz to 4 Hz with a 6-sample
+    (1.5 s) causal velocity boxcar, 11.2 kg inertial `P_accel`
+    compensation, strict 20-bit RTC1 rollover masking (512 s wrap), and
+    FE-C Page 25 `[0, 4094]` W clamping.
+  - Gated closed-loop `magnet_position_adjust()` in ERG/SIM via
+    `pm_feedback_t` with `adjust_pct`, consistent `pm_speed`, and uniform
+    recovery smoothing.
+  - Bumped `PROFILE_VERSION` from 19 to 20, preserving `servo_offset` and
+    user settings while migrating `ca_drag`, `ca_rr`, and `ca_mag_factors`.
+  - Bumped firmware version to 2.0.0 and widened BLE DIS `sw_revision`
+    buffer to 12 bytes.
+
+Added
+  - Dedicated `test_power_speed.exe` host test suite alongside `test.exe`
+    (46/46 host unit tests passing).
+
+--------------------------------------------------------------------------------
+Version 1.15.7  (2026-12-15)  [tag: 1.15.7, commit cf470378]
+--------------------------------------------------------------------------------
+Fixed
+  - Restored ANT+ FE-C Page `0xF1` manufacturer-specific flywheel tick
+    bytes (`EXTRA_INFO_FLYWHEEL_REVS_LSB/MSB`) instead of reporting
+    `GAPOFFSET`.
+
+Changed
+  - Updated `ROLLER_INERTIA_KG` from `22.0f` to `11.2f` in
+    `libraries/resistance.c`.
+  - Bumped `SW_REVISION_BLD` to `7` in `emotion/Makefile`.
+  - Updated `emotion_test/libraries/test_resistance.c` for the new roller
+    inertia value.
+
+--------------------------------------------------------------------------------
+Version 1.15.6  (2026-12-14)  [tag: 1.15.6, commit 165ff7ed]
+--------------------------------------------------------------------------------
+Added
+  - Damped inertia-compensated ERG/SIM control, including
+    `resistance_poll()` to track servo ramp state and reset power averaging
+    once moves settle (`libraries/resistance.{c,h}`), `pwm_is_moving()`
+    (`libraries/nrf_pwm.{c,h}`), and `speed_accel_mps2()`
+    (`libraries/speed.{c,h}`).
+  - Sample-count tracking (`count` field) in `event_fifo_t`
+    (`libraries/speed_event_fifo.{c,h}`) and `ctf_avg_power_reset()` /
+    `ctf_avg_power_samples()` (`libraries/ctf_power.{c,h}`) plus
+    `ant_bp_avg_power_samples()` (`services/ant_bike_power.{c,h}`).
+  - Host unit test coverage for `test_resistance.c` and `test_speed_fifo.c`,
+    plus expanded tests in `test_ctf_power.c` and `test_magnet.c`.
+
+Changed
+  - Removed `libm` dependency across emotion firmware math paths.
+  - Updated `libraries/magnet.c`, `libraries/power.c`,
+    `libraries/simulation.c`, `services/ant_fec.c`, and `main.c`.
+  - Bumped `SW_REVISION_BLD` to `6` in `emotion/Makefile`.
