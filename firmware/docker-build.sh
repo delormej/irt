@@ -17,7 +17,7 @@ to your local machine (e.g. firmware/emotion/_build/).
 Commands:
   (no args)        Build emotion firmware and DFU .zip (make package)
   emotion [args]   Run make in firmware/emotion (default target: package)
-  bootloader [args] Run make in firmware/bootloader_v2 (default target: all)
+  bootloader [args] Run make in firmware/bootloader (default target: all)
   test             Build and run host unit tests in firmware/emotion_test
   shell            Open an interactive bash shell in the build container
   <make-args...>   Passed directly to make in firmware/emotion (e.g. debug, clean, rebuild)
@@ -81,7 +81,7 @@ case "${1:-}" in
         ;;
     bootloader)
         shift
-        WORKDIR_IN_CONTAINER="/workspace/firmware/bootloader_v2"
+        WORKDIR_IN_CONTAINER="/workspace/firmware/bootloader"
         if [[ $# -eq 0 ]]; then
             CMD_ARGS=(make all)
         else

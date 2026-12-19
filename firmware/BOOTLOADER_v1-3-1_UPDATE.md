@@ -1,11 +1,11 @@
 # Bootloader v1.3.1 OTA Update Guide
 
-This guide documents how to upgrade an Inside Ride e-Motion roller (**nRF51422** / `bootloader_v2`) to bootloader **v1.3.1** over Bluetooth LE without a J-Link/SWD debugger, and then restore the application firmware.
+This guide documents how to upgrade an Inside Ride e-Motion roller (**nRF51422** / `firmware/bootloader`) to bootloader **v1.3.1** over Bluetooth LE without a J-Link/SWD debugger, and then restore the application firmware.
 
 > [!IMPORTANT]
 > **Expect the board to go completely dark right after the bootloader flash finishes — it is NOT bricked.**
 >
-> `bootloader_v2` uses single-bank DFU (`dfu_single_bank.c`). Flashing a bootloader stages the image into **Bank 0** (overwriting the application firmware) while the bootloader settings page (`0x3FC00`) still marks `bank_0` as valid.
+> `firmware/bootloader` uses single-bank DFU (`dfu_single_bank.c`). Flashing a bootloader stages the image into **Bank 0** (overwriting the application firmware) while the bootloader settings page (`0x3FC00`) still marks `bank_0` as valid.
 >
 > After the MBR swaps the bootloader and reboots—**and even if you disconnect and reconnect the battery normally**—the new bootloader sees `bank_0` marked valid and jumps into Bank 0, leaving the board dark with no LEDs and no BLE advertising.
 >
@@ -18,7 +18,7 @@ Legacy bootloaders (`<= v1.2`) advertise the standard Nordic DFU service UUID (`
 ## Prerequisites
 
 - **Docker** (only if rebuilding `IRT_BOOTLOADER_1_3_1.bin` from source)
-- **Python virtualenv with `bleak`** (`/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python`)
+- **Python virtualenv with `bleak`** (`cli/.venv/bin/python` via `cd cli && uv sync`)
 - **Roller powered on** and within BLE range
 - **Do not use `irt dfu` to flash the bootloader `.bin`:** `irt dfu` hardcodes application mode (`0x04`). Use `flash_bootloader_ota.py` (bootloader mode `0x02`) for the bootloader, then `irt dfu` or the PWA for the application `.zip`.
 
@@ -26,18 +26,17 @@ Legacy bootloaders (`<= v1.2`) advertise the standard Nordic DFU service UUID (`
 
 ## Step 1: Build (or Verify) the Bootloader Binary
 
-If `bootloader_v2/_build/IRT_BOOTLOADER_1_3_1.bin` does not exist or bootloader source changed, build it via Docker:
+If `firmware/bootloader/_build/IRT_BOOTLOADER_1_3_1.bin` does not exist or bootloader source changed, build it via Docker:
 
 ```bash
-cd /home/delormej/dev/inside-ride/irt/firmware
-./docker-build.sh bootloader
+./firmware/docker-build.sh bootloader
 ```
 
 Validate the binary's alignment, size, stack pointer, and reset vector before touching the roller:
 
 ```bash
-/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python \
-  /home/delormej/dev/inside-ride/.agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py \
+./cli/.venv/bin/python \
+  .agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py \
   --dry-run
 ```
 
@@ -63,8 +62,8 @@ Confirm the roller shows a **single solid back red LED** (DFU advertising).
 Run `flash_bootloader_ota.py`:
 
 ```bash
-/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python \
-  /home/delormej/dev/inside-ride/.agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py
+./cli/.venv/bin/python \
+  .agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py
 ```
 
 Optional flags:
@@ -104,8 +103,8 @@ Flash the latest application `.zip` (e.g. `IRT_V2_REV_A1_C_2_1_2.zip`) back into
 
 - **Via `irt` CLI:**
   ```bash
-  cd /home/delormej/dev/inside-ride/irt_pwa/cli
-  uv run irt dfu /home/delormej/dev/inside-ride/irt/firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
+  cd cli
+  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
   ```
 - **Or via PWA (Chrome/Chromium):** open the PWA, select `IRT_V2_REV_A1_C_2_1_2.zip`, and click **Connect BLE & Flash** → choose the roller (`IRT DFU` / `E-Motion`).
 
@@ -121,4 +120,4 @@ Once flashing completes, the roller reboots automatically into normal applicatio
 | **Both front and back red LEDs stay solid; won't advertise** | Previous BLE session is still connected or left DFU state stuck. | Run `bluetoothctl disconnect <MAC>` or power-cycle with button held until only the single back red LED is lit. |
 | **`INVALID_STATE (code=2)` on `OP_START_DFU` or `OP_INIT_PARAMS`** | Prior aborted DFU session left bootloader mid-transfer. | Power-cycle with button held to enter a clean DFU state, then retry. |
 | **Linux still shows old `1212-efde` UUID after flashing v1.3+** | BlueZ cached the old GATT table. | Run `bluetoothctl remove <MAC>` and rescan. |
-| **Still no LEDs even when holding the pushbutton during battery reconnect** | Button not making contact during power-on, or MBR swap was interrupted / UICR mismatch. | Retry Step 4 ensuring firm button contact before reconnecting power. If still dark, recover over SWD with a Segger J-Link: `make -C /home/delormej/dev/inside-ride/irt/firmware/bootloader_v2 install`. |
+| **Still no LEDs even when holding the pushbutton during battery reconnect** | Button not making contact during power-on, or MBR swap was interrupted / UICR mismatch. | Retry Step 4 ensuring firm button contact before reconnecting power. If still dark, recover over SWD with a Segger J-Link: `make -C firmware/bootloader install`. |

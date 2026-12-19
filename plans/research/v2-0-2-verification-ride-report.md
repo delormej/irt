@@ -9,9 +9,9 @@
 - [historical-2014-corpus-validation-report.md](historical-2014-corpus-validation-report.md)
 
 **Raw Datasets:**
-- CSV (`v2_0_2_quick_verify`, 15.00 min, 3,600 samples @ 4 Hz): [irt-cal-v2_0_2_quick_verify-2026-12-18_10-13-08.csv](../../irt-cal-v2_0_2_quick_verify-2026-12-18_10-13-08.csv)
-- ANT+ Log (6,801 packets, 16 markers): [irt-ant-log-2026-12-18_09-57-51.jsonl](../../irt-ant-log-2026-12-18_09-57-51.jsonl)
-- Prior `v2.0.1` 40-min baseline ride (for comparison): [irt-cal-verification_ride-2026-12-17_17-38-42.csv](../../irt-cal-verification_ride-2026-12-17_17-38-42.csv)
+- CSV (`v2_0_2_quick_verify`, 15.00 min, 3,600 samples @ 4 Hz): [irt-cal-v2_0_2_quick_verify-2026-12-18_10-13-08.csv](../../data/bench_2026/irt-cal-v2_0_2_quick_verify-2026-12-18_10-13-08.csv)
+- ANT+ Log (6,801 packets, 16 markers): [irt-ant-log-2026-12-18_09-57-51.jsonl](../../data/bench_2026/irt-ant-log-2026-12-18_09-57-51.jsonl)
+- Prior `v2.0.1` 40-min baseline ride (for comparison): [irt-cal-verification_ride-2026-12-17_17-38-42.csv](../../data/bench_2026/irt-cal-verification_ride-2026-12-17_17-38-42.csv)
 
 > **Executive Summary:** On-bike standalone verification of firmware `v2.0.2` using the 15-minute `v2_0_2_quick_verify` protocol passed all core Phase 5 gates:
 >

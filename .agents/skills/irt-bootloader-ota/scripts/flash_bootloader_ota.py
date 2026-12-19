@@ -5,8 +5,8 @@ Uses Nordic Legacy BLE DFU (SDK 7.x / S310) in Bootloader mode (0x02) with
 bleak. Auto-detects whether the target currently advertises the legacy Nordic
 UUID (bootloader <= v1.2) or the Inside Ride custom UUID (bootloader v1.3+).
 
-Run with the irt_cli virtualenv (which has bleak installed):
-  /home/delormej/dev/inside-ride/irt_cli/.venv/bin/python flash_bootloader_ota.py
+Run with the cli virtualenv (which has bleak installed):
+  ./cli/.venv/bin/python .agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ import sys
 
 from bleak import BleakClient, BleakScanner
 
-DEFAULT_BIN = pathlib.Path(
-    "/home/delormej/dev/inside-ride/irt/firmware/bootloader_v2/_build/IRT_BOOTLOADER_1_3_1.bin"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+DEFAULT_BIN = (
+    REPO_ROOT / "firmware" / "bootloader" / "_build" / "IRT_BOOTLOADER_1_3_1.bin"
 )
 
 LEGACY_SVC = "00001530-1212-efde-1523-785feabcd123"

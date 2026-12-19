@@ -1,6 +1,6 @@
 /**
  * Inside Ride nRF51 BLE DFU flasher over Web Bluetooth.
- * Targets bootloader_v2 v1.3+ using the custom Inside Ride DFU base UUID
+ * Targets firmware/bootloader v1.3+ using the custom Inside Ride DFU base UUID
  * (0000xxxx-6972-4d30-a1b2-496e73696465) which avoids Chrome's Web Bluetooth
  * blocklist on Nordic's legacy 00001530-1212-efde-1523-785feabcd123 UUID.
  */

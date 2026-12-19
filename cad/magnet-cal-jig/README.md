@@ -1,6 +1,6 @@
 # e-Motion Magnet Calibration Jig (Power HD 1201MG)
 
-Hands-free 3D-printable replacement for the wooden calibration block in `magnet-calibration-3.jpg`. Designed in OpenSCAD (`2021.01+`).
+Hands-free 3D-printable replacement for the wooden calibration block in `../../docs/hardware-photos/magnet-calibration-3.jpg`. Designed in OpenSCAD (`2021.01+`).
 
 ## Files
 
@@ -29,7 +29,7 @@ Hands-free 3D-printable replacement for the wooden calibration block in `magnet-
 
 ## Test-Print Caliper Checklist
 
-Default values come from the Power HD 1201MG datasheet and photo measurements (`magnet-calibration-1/2/3.jpg`, `IMG_20150414_181524.jpg`). Confirm these with calipers if the first test print needs tuning:
+Default values come from the Power HD 1201MG datasheet and photo measurements (`../../docs/hardware-photos/magnet-calibration-1.jpg`, `magnet-calibration-2.jpg`, `magnet-calibration-3.jpg`, `IMG_20150414_181524.jpg`). Confirm these with calipers if the first test print needs tuning:
 
 | Parameter | Default (mm / deg) | What to Measure |
 | :--- | :---: | :--- |
@@ -48,7 +48,7 @@ Default values come from the Power HD 1201MG datasheet and photo measurements (`
 If `edge_angle_800` or `deg_per_us` differs slightly from your physical wood block (e.g. compare the `800` and `1300` marks side by side once clipped on), update those two numbers and re-export:
 
 ```bash
-openscad -o cad/magnet_cal_jig_both.stl -D 'part="both"' cad/magnet_cal_jig.scad
+openscad -o cad/magnet-cal-jig/magnet_cal_jig_both.stl -D 'part="both"' cad/magnet-cal-jig/magnet_cal_jig.scad
 ```
 
 ## Calibration Workflow

@@ -21,7 +21,7 @@ function getGitSha(): string {
 
 function getGitCommitCount(): string | null {
   try {
-    const count = execSync('git rev-list --count HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+    const count = execSync('git rev-list --count HEAD -- .', { stdio: ['ignore', 'pipe', 'ignore'] })
       .toString()
       .trim();
     return /^\d+$/.test(count) ? count : null;

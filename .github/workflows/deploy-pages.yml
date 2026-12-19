@@ -2,10 +2,10 @@ name: Deploy IRT Bench PWA to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [master, main]
+  release:
+    types: [published]
   workflow_dispatch:
-  repository_dispatch:
-    types: [irt-release]
 
 permissions:
   contents: read
@@ -22,6 +22,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwa
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +33,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: pwa/package-lock.json
       - run: npm ci
       - run: npm test
       - name: Mirror DFU firmware releases from delormej/irt
@@ -40,6 +44,6 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: pwa/dist
       - id: deployment
         uses: actions/deploy-pages@v4

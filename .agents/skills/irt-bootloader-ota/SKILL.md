@@ -2,7 +2,7 @@
 name: irt-bootloader-ota
 description: >-
   Builds, validates, and flashes the Inside Ride e-Motion nRF51 bootloader
-  (bootloader_v2, e.g. v1.3.1 with Web Bluetooth DFU UUID) over-the-air (OTA)
+  (firmware/bootloader, e.g. v1.3.1 with Web Bluetooth DFU UUID) over-the-air (OTA)
   via BLE Legacy DFU, then re-flashes the application firmware. Use when the
   user asks to upgrade or flash a roller's bootloader OTA without a J-Link/SWD
   debugger.
@@ -12,16 +12,16 @@ description: >-
 
 Upgrades an Inside Ride e-Motion roller's nRF51422 bootloader over Bluetooth LE using Nordic Legacy DFU (SDK 7.x / S310) in Bootloader mode (`0x02`). Works from either legacy bootloaders (≤ v1.2, Nordic UUID) or v1.3+ bootloaders (Inside Ride custom UUID).
 
-> **Important:** `bootloader_v2` uses single-bank DFU (`dfu_single_bank.c`). Flashing a bootloader stages the image in Bank 0 and **erases the application firmware** while leaving `bank_0` marked valid in bootloader settings (`0x3FC00`). **Right after the flash finishes, the board will go completely dark and appear bricked—even after a normal battery disconnect/reconnect.** It is **not** bricked: you must **hold the pushbutton down while reconnecting the battery** to force `dfu_start = true`, then re-flash the application `.zip`.
+> **Important:** `firmware/bootloader` uses single-bank DFU (`dfu_single_bank.c`). Flashing a bootloader stages the image in Bank 0 and **erases the application firmware** while leaving `bank_0` marked valid in bootloader settings (`0x3FC00`). **Right after the flash finishes, the board will go completely dark and appear bricked—even after a normal battery disconnect/reconnect.** It is **not** bricked: you must **hold the pushbutton down while reconnecting the battery** to force `dfu_start = true`, then re-flash the application `.zip`.
 >
-> Human-readable guide: [BOOTLOADER_v1-3-1_UPDATE.md](/home/delormej/dev/inside-ride/irt/firmware/BOOTLOADER_v1-3-1_UPDATE.md).
+> Human-readable guide: [BOOTLOADER_v1-3-1_UPDATE.md](../../../firmware/BOOTLOADER_v1-3-1_UPDATE.md).
 >
 > **Do not use `irt dfu` for the bootloader `.bin`:** `irt dfu` hardcodes application mode (`0x04`). Always use `flash_bootloader_ota.py` (mode `0x02`) for the bootloader, then `irt dfu` or the PWA for the app `.zip`.
 
 ## Prerequisites
 
 - Docker (only if rebuilding the bootloader binary)
-- Python environment with `bleak` installed: `/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python`
+- Python environment with `bleak` installed: `cli/.venv/bin/python` (created via `cd cli && uv sync`)
 - Roller powered on and within BLE range
 
 ## Procedure
@@ -31,14 +31,14 @@ Upgrades an Inside Ride e-Motion roller's nRF51422 bootloader over Bluetooth LE 
 If `IRT_BOOTLOADER_1_3_1.bin` does not exist or bootloader source changed, build it via Docker:
 
 ```bash
-/home/delormej/dev/inside-ride/irt/firmware/docker-build.sh bootloader
+./firmware/docker-build.sh bootloader
 ```
 
 Run a dry-run validation of the vector table, alignment, and flash bounds before touching the device:
 
 ```bash
-/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python \
-  /home/delormej/dev/inside-ride/.agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py \
+./cli/.venv/bin/python \
+  .agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py \
   --dry-run
 ```
 
@@ -50,7 +50,7 @@ Expected checks:
 ### 2. Put the roller into DFU mode
 
 Use either method:
-- **ANT+ command:** run `cd /home/delormej/dev/inside-ride/irt_pwa/cli && uv run irt dfu --reboot ...` or click **1. Reboot to DFU (ANT+)** in the PWA.
+- **ANT+ command:** run `cd cli && uv run irt dfu --reboot ...` or click **1. Reboot to DFU (ANT+)** in the PWA.
 - **Button:** hold the board pushbutton for ~8 seconds (or hold it while applying power).
 
 Confirm the roller shows a **single solid back red LED** (DFU advertising).
@@ -60,8 +60,8 @@ Confirm the roller shows a **single solid back red LED** (DFU advertising).
 Run [flash_bootloader_ota.py](./scripts/flash_bootloader_ota.py):
 
 ```bash
-/home/delormej/dev/inside-ride/irt_cli/.venv/bin/python \
-  /home/delormej/dev/inside-ride/.agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py
+./cli/.venv/bin/python \
+  .agents/skills/irt-bootloader-ota/scripts/flash_bootloader_ota.py
 ```
 
 Optional flags:
@@ -87,8 +87,8 @@ What the script does:
 
 - **Via CLI:**
   ```bash
-  cd /home/delormej/dev/inside-ride/irt_pwa/cli
-  uv run irt dfu /home/delormej/dev/inside-ride/irt/firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
+  cd cli
+  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
   ```
 - **Or via PWA:** open the PWA in Chrome/Chromium, pick `IRT_V2_REV_A1_C_2_1_2.zip`, and click **2. Connect BLE & Flash** → select **`IRT DFU`** / **`E-Motion`**.
 
@@ -100,4 +100,4 @@ Confirm the roller reboots into normal application mode (green power LED).
 - **`INVALID_STATE (code=2)` on `OP_START_DFU` or `OP_INIT_PARAMS`:** A prior aborted DFU session left the bootloader mid-transfer. Power-cycle the roller to return to a clean DFU state, then retry.
 - **Linux still shows old `1212-efde` UUID after flashing v1.3+:** Run `bluetoothctl remove <MAC>` to flush BlueZ's cached GATT table and rescan.
 - **Board goes dark after Step 3; normal battery disconnect/reconnect shows no LEDs:** Expected after single-bank bootloader OTA (`bank_0` is still marked valid while Bank 0 holds the staged bootloader). Unplug battery, wait 2–3 s, **hold the pushbutton down while reconnecting the battery** until the single back red LED comes on, then re-flash the app `.zip`.
-- **Still no LEDs at all even when holding the button during power-on:** Retry ensuring firm button contact before reconnecting power; if still dark, the MBR bootloader swap was interrupted — recover over SWD with a Segger J-Link using `make -C /home/delormej/dev/inside-ride/irt/firmware/bootloader_v2 install`.
+- **Still no LEDs at all even when holding the button during power-on:** Retry ensuring firm button contact before reconnecting power; if still dark, the MBR bootloader swap was interrupted — recover over SWD with a Segger J-Link using `make -C firmware/bootloader install`.
