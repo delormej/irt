@@ -873,6 +873,37 @@ static void test_resistance_calibration_hold(CuTest* tc)
     CuAssertIntEquals(tc, (int)resets_before, (int)s_pm_reset_count);
 }
 
+// 18. ERG adjust_pct rounds to nearest watt (+0.5f) instead of truncating.
+static void test_erg_adjust_pct_rounding(CuTest* tc)
+{
+    // Case A: 175 W, +10% (major step) -> 192.5 rounds to 193 W (192 on 2.1.2).
+    setup_fixture(0, false);
+    resistance_erg_set(175);
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertIntEquals(tc, 110, resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 193, resistance_state_get()->erg_watts);
+
+    // Case B: 200 W, +5% (5x minor step) -> float32 209.999985 rounds to 210 W (209 on 2.1.2).
+    setup_fixture(0, false);
+    resistance_erg_set(200);
+    for (int i = 0; i < 5; i++)
+    {
+        CuAssertIntEquals(tc, NRF_SUCCESS, (int)resistance_step(true, true));
+    }
+    CuAssertIntEquals(tc, 105, resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 210, resistance_state_get()->erg_watts);
+
+    // Case C: 150 W, -5% (5x minor step) -> 142.5 rounds to 143 W (142 on 2.1.2).
+    setup_fixture(0, false);
+    resistance_erg_set(150);
+    for (int i = 0; i < 5; i++)
+    {
+        CuAssertIntEquals(tc, NRF_SUCCESS, (int)resistance_step(false, true));
+    }
+    CuAssertIntEquals(tc, 95, resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 143, resistance_state_get()->erg_watts);
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -893,5 +924,6 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_pm_rejects_stale_window);
     SUITE_ADD_TEST(suite, test_pm_matched_window_speed_and_accel);
     SUITE_ADD_TEST(suite, test_resistance_calibration_hold);
+    SUITE_ADD_TEST(suite, test_erg_adjust_pct_rounding);
     return suite;
 }

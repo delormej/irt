@@ -1,9 +1,61 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.1.2 down to 1.15.6 (newest first)
+Releases covered: 2.1.3 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.1.3  (2026-12-19)  [tag: 2.1.3, code commits 794a8015, 56d68152 + test/version bump]
+--------------------------------------------------------------------------------
+Fixed
+  - Added `+ 0.5f` rounding when applying ERG `adjust_pct` in
+    `libraries/resistance.c`, fixing float32 truncation-by-1W on `105%`
+    (e.g., `200 W * 1.05f` truncating `209.999985` to `209 W`) and
+    half-watt truncation (`175 W * 1.10f` -> `193 W`, `150 W * 0.95f` ->
+    `143 W`).
+  - Tightened `v_pk0` validation in `libraries/magnet.c` to use
+    `isfinite(v_pk0)`, rejecting `+/-INFINITY` as well as `NAN` and
+    falling back to `MAG_V_PK0_MPS`.
+  - Fixed `uint16_t` sum overflow in CTF offset variance calculation
+    (`libraries/ctf_offset.c`) by replacing `libraries/math/std_dev.c`
+    with floating-point variance accumulation.
+
+Changed
+  - Removed custom `libraries/math/` (`acosf`, `cosf`, `sinf`, `sqrtf`,
+    `rem_pio2f`, `fabsf`, `std_dev`, `math_private.h`) and dead ANT+ Bike
+    Power TX handlers from `main.c`, `ble_ant.h`, and `irt_common.h`.
+  - Updated `libraries/ctf_offset.c` to check variance `<= 16.0f` directly
+    and use standard `<math.h> fabsf()`.
+  - Replaced retired `ca_slope` / `ca_intercept` fields in `user_profile_t`
+    with `reserved_ca[4]` (preserving the 108-byte flash ABI) and retired
+    unused `SETTING_*` defines.
+  - Updated `services/ant_fec.c` to ignore retired Page `0xF2` byte 7 on
+    write so `user_profile_t.settings` is not mutated.
+  - Moved `python/deploy/` to `firmware/deploy/` (invoked during `make
+    package`).
+  - Bumped `SW_REVISION_BLD` to `3` in `emotion/Makefile`.
+
+Added
+  - `test_erg_adjust_pct_rounding` in `emotion_test/libraries/test_resistance.c`.
+  - Standalone `emotion_test/ctf_offset/test_ctf_offset.c` suite covering
+    variance/drift boundaries and high-value `uint16_t` non-overflow.
+  - Standalone `emotion_test/ant_fec/test_ant_fec.c` suite verifying the
+    108-byte `user_profile_t` ABI and Page `0xF2` byte 7 write handling.
+  - Minimal `NRF_FICR` host stub in `emotion_test/include/nrf51.h`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_3.bin`: 41,640 B (down from 42,072 B
+    in 2.1.2, a reduction of 432 B).
+  - DFU package `IRT_V2_REV_A1_C_2_1_3.zip`: 42,143 B (down from 42,575 B
+    in 2.1.2, a reduction of 432 B).
+  - `arm-none-eabi-size`: text 41,328 B, data 312 B, bss 3,380 B.
+  - Flash headroom: 80,216 B free under the 121,856 B DFU ceiling.
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 808 B (+16 B vs. 2.1.2's 792 B).
+  - Host unit tests: 106/106 passing (`test.exe`: 63, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    3, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
 
 --------------------------------------------------------------------------------
 Version 2.1.2  (2026-12-19)  [tag: 2.1.2, code commit 3411cb12]

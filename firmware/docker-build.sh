@@ -90,7 +90,7 @@ case "${1:-}" in
         ;;
     test)
         WORKDIR_IN_CONTAINER="/workspace/firmware/emotion_test"
-        CMD_ARGS=(bash -c "make && ./test.exe && ./test_power_speed.exe && ./test_ant_bp.exe && ./test_calibration.exe")
+        CMD_ARGS=(bash -c "make && ./test.exe && ./test_power_speed.exe && ./test_ant_bp.exe && ./test_calibration.exe && ./test_ant_fec.exe && ./test_ctf_offset.exe && ./test_ctf_offset.exe overflow")
         ;;
     shell)
         INTERACTIVE_FLAGS=(-it)

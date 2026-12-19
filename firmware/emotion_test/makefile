@@ -4,6 +4,8 @@ TARGET = test.exe
 POWER_SPEED_TARGET = test_power_speed.exe
 ANT_BP_TARGET = test_ant_bp.exe
 CALIBRATION_TARGET = test_calibration.exe
+ANT_FEC_TARGET = test_ant_fec.exe
+CTF_OFFSET_TARGET = test_ctf_offset.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -69,9 +71,19 @@ CALIBRATION_SOURCES += ../emotion/libraries/speed_event_fifo.c
 CALIBRATION_SOURCES += ../emotion/libraries/power.c
 CALIBRATION_SOURCES += ../emotion/libraries/magnet.c
 
+ANT_FEC_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION
+ANT_FEC_SOURCES = ./cutest/CuTest.c
+ANT_FEC_SOURCES += ./ant_fec/test_ant_fec.c
+ANT_FEC_SOURCES += ../emotion/services/ant_fec.c
+ANT_FEC_SOURCES += ../emotion/libraries/fec_req_queue.c
+
+CTF_OFFSET_SOURCES = ./cutest/CuTest.c
+CTF_OFFSET_SOURCES += ./ctf_offset/test_ctf_offset.c
+CTF_OFFSET_SOURCES += ../emotion/libraries/ctf_offset.c
+
 .PHONY: all clean
 
-all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET)
+all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET)
 
 $(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
@@ -85,5 +97,11 @@ $(ANT_BP_TARGET): $(ANT_BP_SOURCES) $(HEADERS) makefile
 $(CALIBRATION_TARGET): $(CALIBRATION_SOURCES) $(HEADERS) makefile
 	$(CC) $(CALIBRATION_CFLAGS) -o $(CALIBRATION_TARGET) $(CALIBRATION_INCLUDES) $(CALIBRATION_SOURCES) $(LIB)
 
+$(ANT_FEC_TARGET): $(ANT_FEC_SOURCES) $(HEADERS) makefile
+	$(CC) $(ANT_FEC_CFLAGS) -o $(ANT_FEC_TARGET) $(INCLUDES) $(ANT_FEC_SOURCES) $(LIB)
+
+$(CTF_OFFSET_TARGET): $(CTF_OFFSET_SOURCES) $(HEADERS) makefile
+	$(CC) $(CFLAGS) -o $(CTF_OFFSET_TARGET) $(INCLUDES) $(CTF_OFFSET_SOURCES) $(LIB)
+
 clean:
-	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET)
