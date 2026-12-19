@@ -1,6 +1,6 @@
 # e-Motion Magnet Calibration Jig (Power HD 1201MG)
 
-Hands-free 3D-printable replacement for the wooden calibration block in `../../docs/hardware-photos/magnet-calibration-3.jpg`. Designed in OpenSCAD (`2021.01+`).
+Hands-free 3D-printable replacement for the wooden calibration block in `../../data/photos/magnet-calibration-3.jpg`. Designed in OpenSCAD (`2021.01+`).
 
 ## Files
 
@@ -29,7 +29,7 @@ Hands-free 3D-printable replacement for the wooden calibration block in `../../d
 
 ## Test-Print Caliper Checklist
 
-Default values come from the Power HD 1201MG datasheet and photo measurements (`../../docs/hardware-photos/magnet-calibration-1.jpg`, `magnet-calibration-2.jpg`, `magnet-calibration-3.jpg`, `IMG_20150414_181524.jpg`). Confirm these with calipers if the first test print needs tuning:
+Default values come from the Power HD 1201MG datasheet and photo measurements (`../../data/photos/magnet-calibration-1.jpg`, `magnet-calibration-2.jpg`, `magnet-calibration-3.jpg`, `IMG_20150414_181524.jpg`). Confirm these with calipers if the first test print needs tuning:
 
 | Parameter | Default (mm / deg) | What to Measure |
 | :--- | :---: | :--- |

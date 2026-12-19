@@ -1635,13 +1635,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--params",
         type=Path,
         default=default_params_path(),
-        help="Path to fitted_params.json (default: docs/model-v2/fitted_params.json)",
+        help="Path to fitted_params.json (default: bundled irt_cli/model/fitted_params.json)",
     )
     parser.add_argument(
         "--out",
         type=Path,
         default=default_output_dir() / "dashboard.html",
-        help="Output HTML file path (default: docs/model-v2/dashboard.html)",
+        help="Output HTML file path (default: plans/research/model-v2/dashboard.html)",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
 

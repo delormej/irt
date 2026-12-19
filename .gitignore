@@ -33,12 +33,10 @@ cli/dist/
 # Local-only large binary assets (kept on disk, excluded from Git)
 # =========================
 data/research/
+data/photos/
 data/bench_2026/*.csv
 data/bench_2026/*.jsonl
 cad/**/*.stl
-docs/hardware-photos/*.jpg
-docs/hardware-photos/*.jpeg
-docs/hardware-photos/*.png
 
 # =========================
 # OS & Editor detritus

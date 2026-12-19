@@ -562,7 +562,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--out-dir",
         type=Path,
         default=default_output_dir(),
-        help="Output directory for fitted_params.json and optional plots (default: docs/model-v2/)",
+        help="Output directory for fitted_params.json and optional plots (default: plans/research/model-v2/)",
     )
     parser.add_argument(
         "--no-plots",

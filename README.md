@@ -2,9 +2,16 @@
 
 Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUSB ANT+ / Web Bluetooth DFU Progressive Web App, Python CLI & offline physics modeling toolkit, and 3D-printable calibration hardware.
 
-## Live PWA & Interactive Reference
+## Live PWA & Documentation
 
-- **Web App:** [https://delormej.github.io/irt/](https://delormej.github.io/irt/) (WebUSB ANT+ FE-C control, spin-down calibration, workout/calibration player, BLE DFU updater, interactive Settings Reference, and Model Explorer — usable in any browser with no hardware attached).
+- **Live Web App:** [https://delormej.github.io/irt/](https://delormej.github.io/irt/) — WebUSB ANT+ FE-C control, spin-down calibration, workout/calibration player, BLE DFU updater, interactive Settings Reference, and Model Explorer (usable in any browser with no hardware attached).
+- **User Guides & Reference (`docs/`):**
+  - [Bootloader v1.3.1 OTA Update Guide](docs/bootloader-ota-update.md) — Upgrade an nRF51 roller to bootloader v1.3.1 (Web Bluetooth DFU UUID) over BLE without a J-Link.
+- **Component Guides:**
+  - [Firmware Build & Architecture](firmware/README.md) · [Firmware Changelog](firmware/CHANGELOG.txt)
+  - [PWA Guide](pwa/README.md) · [Python CLI & Model Analysis](cli/README.md)
+  - [3D-Printable Magnet Calibration Jig](cad/magnet-cal-jig/README.md)
+  - [Engineering Master Plan & Research](plans/master_plan.md)
 
 ## Repository Layout
 
@@ -16,11 +23,11 @@ Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUS
 | `firmware/nrf51sdk_7.2/` | Vendored Nordic nRF51 SDK 7.2 and SoftDevice `s310_nrf51422_2.0.1_softdevice.hex`. |
 | `python/deploy/` | DFU `.zip` packaging script (`deploy.py`) invoked by `firmware/emotion/Makefile`. |
 | `pwa/` | React 19 + Vite + TypeScript WebUSB ANT+ & Web Bluetooth DFU PWA. |
-| `cli/` | Python `irt-cli` package for ANT+ FE-C control, BLE DFU flashing, and offline physics modeling (`irt analyze`, `irt coastdown`, `irt dashboard` via optional `[analysis]` / `[plots]` extras). |
+| `cli/` | Python `irt-cli` package for ANT+ FE-C control, BLE DFU flashing, and offline physics modeling (`irt analyze`, `irt coastdown`, `irt dashboard` via optional `[analysis]` / `[plots]` extras, with bundled `fitted_params.json`). |
 | `cad/magnet-cal-jig/` | Parametric OpenSCAD magnet calibration jig (`magnet_cal_jig.scad`) for Power HD 1201MG servo alignment. |
-| `plans/` | Engineering master plan, phase specs, audits, and research reports (`plans/master_plan.md`). |
-| `docs/model-v2/` | Fitted Phase 2 model parameters (`fitted_params.json`), validation reports, plots, and interactive HTML dashboard. |
-| `data/` | Local ride/calibration datasets (`data/bench_2026/`, `data/research/` — raw logs gitignored). |
+| `docs/` | User-facing guides and hardware/flashing documentation. |
+| `plans/` | Engineering master plan, phase specs, research reports & `model-v2` plots/validation outputs, audits, and archives (`plans/master_plan.md`). |
+| `data/` | Local-only ride/calibration datasets, 2014 research corpus, and hardware photos (gitignored; see [`data/README.md`](data/README.md)). |
 
 ## Quick Start
 

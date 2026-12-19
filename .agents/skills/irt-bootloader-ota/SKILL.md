@@ -14,7 +14,7 @@ Upgrades an Inside Ride e-Motion roller's nRF51422 bootloader over Bluetooth LE 
 
 > **Important:** `firmware/bootloader` uses single-bank DFU (`dfu_single_bank.c`). Flashing a bootloader stages the image in Bank 0 and **erases the application firmware** while leaving `bank_0` marked valid in bootloader settings (`0x3FC00`). **Right after the flash finishes, the board will go completely dark and appear bricked—even after a normal battery disconnect/reconnect.** It is **not** bricked: you must **hold the pushbutton down while reconnecting the battery** to force `dfu_start = true`, then re-flash the application `.zip`.
 >
-> Human-readable guide: [BOOTLOADER_v1-3-1_UPDATE.md](../../../firmware/BOOTLOADER_v1-3-1_UPDATE.md).
+> Human-readable guide: [docs/bootloader-ota-update.md](../../../docs/bootloader-ota-update.md).
 >
 > **Do not use `irt dfu` for the bootloader `.bin`:** `irt dfu` hardcodes application mode (`0x04`). Always use `flash_bootloader_ota.py` (mode `0x02`) for the bootloader, then `irt dfu` or the PWA for the app `.zip`.
 

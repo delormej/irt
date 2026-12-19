@@ -36,13 +36,13 @@ def default_research_dir() -> Path:
 
 
 def default_output_dir() -> Path:
-    """Default directory for model-v2 reference outputs (``docs/model-v2/``)."""
-    return find_repo_root() / "docs" / "model-v2"
+    """Default directory for model-v2 research plots/reports (``plans/research/model-v2/``)."""
+    return find_repo_root() / "plans" / "research" / "model-v2"
 
 
 def default_params_path() -> Path:
-    """Default path to ``fitted_params.json``."""
-    return default_output_dir() / "fitted_params.json"
+    """Default path to bundled ``fitted_params.json`` inside ``irt_cli.model``."""
+    return Path(__file__).resolve().parent / "fitted_params.json"
 
 
 __all__ = [
