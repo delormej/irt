@@ -44,7 +44,7 @@ uv run irt resistance 25
 uv run irt power 200
 
 # Flash firmware over BLE DFU (optionally rebooting into DFU over ANT+ first)
-uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
+uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_3.zip
 ```
 
 ## 3. Offline Physics Model & Calibration Analysis (Optional Extras)

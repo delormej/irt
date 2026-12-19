@@ -83,14 +83,14 @@ What the script does:
 1. **Disconnect the battery** (and any external power) and wait **2–3 seconds**.
 2. **Press and HOLD the pushbutton down** (GPIO 22).
 3. **While still holding the pushbutton down, reconnect the battery** and hold for **1–2 seconds** — this forces `dfu_start = true` and brings up the **single solid back red LED** advertising the new `1.3.1` custom UUID (`00001530-6972-4d30-a1b2-496e73696465`). Release the button.
-4. Flash the application `.zip` (latest build, e.g. `IRT_V2_REV_A1_C_2_1_2.zip`):
+4. Flash the application `.zip` (latest build, e.g. `IRT_V2_REV_A1_C_2_1_3.zip`):
 
 - **Via CLI:**
   ```bash
   cd cli
-  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_2.zip
+  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_3.zip
   ```
-- **Or via PWA:** open the PWA in Chrome/Chromium, pick `IRT_V2_REV_A1_C_2_1_2.zip`, and click **2. Connect BLE & Flash** → select **`IRT DFU`** / **`E-Motion`**.
+- **Or via PWA:** open the PWA in Chrome/Chromium, pick `IRT_V2_REV_A1_C_2_1_3.zip`, and click **2. Connect BLE & Flash** → select **`IRT DFU`** / **`E-Motion`**.
 
 Confirm the roller reboots into normal application mode (green power LED).
 
