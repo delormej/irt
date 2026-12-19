@@ -27,6 +27,6 @@ Builds and host unit tests run inside a reproducible Docker container (`arm-none
 
 - `emotion/` — Main ANT+ FE-C / BLE Cycling Power application firmware.
 - `emotion_test/` — Host-side CuTest unit test suite.
-- `bootloader_v2/` — BLE DFU bootloader.
+- `bootloader_v2/` — BLE DFU bootloader (see [BOOTLOADER_v1-3-1_UPDATE.md](BOOTLOADER_v1-3-1_UPDATE.md) for the OTA upgrade procedure).
 - `nrf51sdk_7.2/` — Vendored Nordic nRF51 SDK 7.2 & S310 SoftDevice.
 - `Dockerfile`, `docker-build.sh` — Containerized build & test harness.
