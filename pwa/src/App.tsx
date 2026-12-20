@@ -84,6 +84,7 @@ import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
 import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
 import {
+  BatteryChargingIcon,
   BikeIcon,
   BluetoothIcon,
   BoltIcon,
@@ -94,6 +95,7 @@ import {
   LinkIcon,
   MemoryIcon,
   MoonIcon,
+  PowerSettingsIcon,
   RecordDotIcon,
   ScienceIcon,
   SensorsIcon,
@@ -358,7 +360,22 @@ export function App() {
   const [gapOffset, setGapOffset] = useState('0');
   const [persistSettings, setPersistSettings] = useState(true);
   const [showSettingsRef, setShowSettingsRef] = useState(false);
+  const [showSleepConfirm, setShowSleepConfirm] = useState(false);
   const [showAdvancedCalibration, setShowAdvancedCalibration] = useState(false);
+
+  useEffect(() => {
+    if (!showSleepConfirm) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSleepConfirm(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showSleepConfirm]);
   const [skipWarmup, setSkipWarmup] = useState(false);
   const [calibrationLabOpen, setCalibrationLabOpen] = useState(false);
 
@@ -1445,42 +1462,15 @@ export function App() {
                           </div>
                           <div className="md-setup-tile-actions">
                             {ant.deviceConnectionState === 'connected' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="md-btn md-btn-tonal sm"
-                                  onClick={() => void ant.blinkLed()}
-                                  disabled={ant.busy}
-                                  title="Blink the status LED on this roller to identify it"
-                                >
-                                  Blink LED
-                                </button>
-                                <button
-                                  type="button"
-                                  className="md-btn md-btn-outlined sm"
-                                  onClick={() => void ant.toggleBatteryCharger()}
-                                  disabled={ant.busy || isSpinDownActive}
-                                  title="Blind toggle (0xF0/0x67/0x15) — no-op on rollers without battery charger hardware; charger state is not reported back"
-                                >
-                                  Toggle Charger
-                                </button>
-                                <button
-                                  type="button"
-                                  className="md-btn md-btn-outlined sm"
-                                  onClick={() => {
-                                    const confirmed = window.confirm(
-                                      'Put this roller into deep sleep?\n\nAccelerometer wake is disabled on e-Motion firmware — you will need to press the physical button on the roller board to wake it back up.',
-                                    );
-                                    if (confirmed) {
-                                      void ant.putDeviceToSleep();
-                                    }
-                                  }}
-                                  disabled={ant.busy || isSpinDownActive}
-                                  title="Put the roller into deep sleep (press physical board button to wake)"
-                                >
-                                  Sleep
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                className="md-btn md-btn-tonal sm"
+                                onClick={() => void ant.blinkLed()}
+                                disabled={ant.busy}
+                                title="Blink the status LED on this roller to identify it"
+                              >
+                                Blink LED
+                              </button>
                             )}
                             {ant.deviceConnectionState === 'lost' && (
                               <button
@@ -3662,7 +3652,146 @@ export function App() {
                 onClose={() => setShowSettingsRef(false)}
               />
 
-              {/* 4. Advanced Debug (collapsed by default) */}
+              {/* 4. Power Controls (Battery Charger & Deep Sleep) */}
+              <section className="md-card md-span-2" aria-label="Power Controls">
+                <div className="md-card-header">
+                  <div className="md-card-title-group">
+                    <span className="md-card-icon">
+                      <PowerSettingsIcon size={22} />
+                    </span>
+                    <div>
+                      <h2>Power Controls</h2>
+                      <p className="md-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+                        One-shot roller hardware power actions (not affected by Persist to Flash)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="md-list">
+                  <div className="md-list-item md-action-list-item">
+                    <div className="md-list-leading">
+                      <span className="md-list-avatar">
+                        <BatteryChargingIcon size={20} />
+                      </span>
+                      <div className="md-list-text">
+                        <span className="md-list-headline">Battery Charger</span>
+                        <span className="md-list-supporting">
+                          Sends a blind toggle (0xF0/0x67/0x15). Charger state is not reported
+                          back; no-op on rollers without charger hardware.
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="md-btn md-btn-tonal sm"
+                      onClick={() => void ant.toggleBatteryCharger()}
+                      disabled={
+                        !ant.activeDevice ||
+                        ant.deviceConnectionState !== 'connected' ||
+                        ant.busy ||
+                        isSpinDownActive
+                      }
+                    >
+                      Toggle Charger
+                    </button>
+                  </div>
+
+                  <div className="md-list-item md-action-list-item">
+                    <div className="md-list-leading">
+                      <span className="md-list-avatar danger">
+                        <PowerSettingsIcon size={20} />
+                      </span>
+                      <div className="md-list-text">
+                        <span className="md-list-headline">Deep Sleep</span>
+                        <span className="md-list-supporting">
+                          Powers the roller down (0xF0/0x67/0x1B). Accelerometer wake is disabled
+                          — press the physical board button to wake it back up.
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="md-btn md-btn-danger sm"
+                      onClick={() => setShowSleepConfirm(true)}
+                      disabled={
+                        !ant.activeDevice ||
+                        ant.deviceConnectionState !== 'connected' ||
+                        ant.busy ||
+                        isSpinDownActive
+                      }
+                    >
+                      Sleep
+                    </button>
+                  </div>
+                </div>
+
+                {(!ant.activeDevice || ant.deviceConnectionState !== 'connected') && (
+                  <p className="md-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+                    Connect to a roller to send power commands.
+                  </p>
+                )}
+                {isSpinDownActive && (
+                  <p className="md-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+                    Power controls are disabled while spin-down calibration is active.
+                  </p>
+                )}
+              </section>
+
+              {showSleepConfirm && (
+                <div
+                  className="md-modal-backdrop"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setShowSleepConfirm(false);
+                  }}
+                >
+                  <section
+                    className="md-dialog"
+                    role="alertdialog"
+                    aria-modal="true"
+                    aria-labelledby="sleep-dialog-title"
+                    aria-describedby="sleep-dialog-desc"
+                  >
+                    <div className="md-dialog-icon" aria-hidden="true">
+                      <PowerSettingsIcon size={22} />
+                    </div>
+                    <h2 id="sleep-dialog-title" className="md-dialog-title">
+                      Put roller to sleep?
+                    </h2>
+                    <p id="sleep-dialog-desc" className="md-dialog-content">
+                      This sends the deep sleep command to{' '}
+                      <strong>
+                        {ant.activeDevice?.deviceId
+                          ? `Roller #${ant.activeDevice.deviceId}`
+                          : 'the connected roller'}
+                      </strong>
+                      . Accelerometer wake is disabled on e-Motion firmware — you will need to
+                      press the physical button on the roller board to wake it back up.
+                    </p>
+                    <div className="md-dialog-actions">
+                      <button
+                        type="button"
+                        className="md-btn md-btn-text"
+                        onClick={() => setShowSleepConfirm(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="md-btn md-btn-danger"
+                        onClick={() => {
+                          setShowSleepConfirm(false);
+                          void ant.putDeviceToSleep();
+                        }}
+                      >
+                        Put to Sleep
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* 5. Advanced Debug (collapsed by default) */}
               <section className="md-card md-span-2">
                 <details>
                   <summary
@@ -3704,7 +3833,7 @@ export function App() {
                 </details>
               </section>
 
-              {/* 5. Raw ANT+ Packet Log (collapsed by default) */}
+              {/* 6. Raw ANT+ Packet Log (collapsed by default) */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
                   <button

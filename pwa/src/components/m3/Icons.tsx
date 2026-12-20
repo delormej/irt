@@ -289,3 +289,19 @@ export function ThermostatIcon(props: IconProps) {
     </SvgIcon>
   );
 }
+
+export function BatteryChargingIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4zM11 20v-5.5H9L13 7v5.5h2L11 20z" />
+    </SvgIcon>
+  );
+}
+
+export function PowerSettingsIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7A6.995 6.995 0 0 1 7.58 6.58L6.17 5.17A8.932 8.932 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z" />
+    </SvgIcon>
+  );
+}
