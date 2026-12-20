@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 430" width="980" height="430" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <!-- Gradients matching PWA ServoModelExplorerView M3 palette -->
+    <radialGradient id="fwOuterGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="55%" stop-color="#e3e6eb"/>
+      <stop offset="100%" stop-color="#c3cad4"/>
+    </radialGradient>
+    <radialGradient id="fwRecessGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f3f5f8"/>
+      <stop offset="80%" stop-color="#e8ecf1"/>
+      <stop offset="100%" stop-color="#d5dbe3"/>
+    </radialGradient>
+    <radialGradient id="eddyGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cutMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#cfd6df"/>
+      <stop offset="100%" stop-color="#b4becb"/>
+    </linearGradient>
+    <pattern id="hatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#64748b" stroke-width="1" stroke-opacity="0.45"/>
+    </pattern>
+    <clipPath id="fwFaceClip">
+      <circle cx="160" cy="212" r="95.5"/>
+    </clipPath>
+    <marker id="arr" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 7 4 L 1 6.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 7 4 L 1 6.5 z" fill="#0b57d0"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="4" y="4" width="972" height="422" rx="18" fill="#fbfcfe" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="28" y="34" font-size="16" font-weight="700" fill="#0f172a">Inside Ride e-Motion — Flywheel, Drive &amp; Magnet Assembly</text>
+  <text x="28" y="52" font-size="11.5" fill="#475569">Face-on schematic (PWA Model Explorer style), A–A cross-section, and Big vs. Small magnet carriers. Measured &amp; derived dimensions in mm / cm.</text>
+  <line x1="28" y1="64" x2="952" y2="64" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Panel dividers -->
+  <line x1="366" y1="78" x2="366" y2="394" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="690" y1="78" x2="690" y2="394" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- ===================================================================== -->
+  <!-- PANEL 1: FACE-ON VIEW (scale: 1.5 px/mm)                              -->
+  <!-- Flywheel OD=127.3mm -> r=95.5px, ID=77.3mm -> r=58.0px, hub=30mm->22.5-->
+  <!-- ===================================================================== -->
+  <text x="28" y="88" font-size="12" font-weight="700" fill="#1e293b">A. Face-On View (Big Magnet Swept Arm)</text>
+  <text x="28" y="103" font-size="10.5" fill="#64748b">Scale 1.5 px/mm · looking from outside frame</text>
+
+  <!-- Vertical section cut line A-A -->
+  <line x1="160" y1="106" x2="160" y2="322" stroke="#64748b" stroke-width="1" stroke-dasharray="8 3 2 3" opacity="0.65"/>
+  <text x="165" y="112" font-size="9.5" font-weight="700" fill="#475569">A</text>
+  <text x="165" y="324" font-size="9.5" font-weight="700" fill="#475569">A</text>
+
+  <!-- Flywheel body -->
+  <g transform="translate(160, 212)">
+    <!-- Outer thick mass ring -->
+    <circle cx="0" cy="0" r="95.5" fill="url(#fwOuterGrad)" stroke="#475569" stroke-width="2"/>
+    <!-- Inner recessed cavity (ID = 77.3 mm => r = 58.0 px) -->
+    <circle cx="0" cy="0" r="58.0" fill="url(#fwRecessGrad)" stroke="#64748b" stroke-width="1.3"/>
+    <!-- Eddy-current track centerline -->
+    <circle cx="0" cy="0" r="76.7" fill="none" stroke="#94a3b8" stroke-width="1" stroke-dasharray="5 5"/>
+    <!-- Subtle spoke/machining cues -->
+    <line x1="-54" y1="0" x2="54" y2="0" stroke="#94a3b8" stroke-width="1" opacity="0.35"/>
+    <line x1="0" y1="-54" x2="0" y2="54" stroke="#94a3b8" stroke-width="1" opacity="0.35"/>
+    <!-- Center bearing hub / axle holder (OD = 30 mm => r = 22.5 px) -->
+    <circle cx="0" cy="0" r="22.5" fill="#dde3ea" stroke="#475569" stroke-width="1.8"/>
+    <circle cx="0" cy="0" r="11" fill="#f1f5f9" stroke="#64748b" stroke-width="1.1"/>
+    <circle cx="0" cy="0" r="4.5" fill="#0b57d0"/>
+  </g>
+
+  <!-- Sweep arc guide (pivot at 285, 232; armLen = 36.2 * 1.5 = 54.3 px) -->
+  <path d="M 296.3 285.1 A 54.3 54.3 0 0 1 230.7 232.0" fill="none" stroke="#64748b" stroke-width="1.3" stroke-dasharray="3 3"/>
+
+  <!-- Eddy-current glow at ~1100 position (154.5 deg) -->
+  <g clip-path="url(#fwFaceClip)">
+    <circle cx="236.0" cy="255.4" r="34" fill="url(#eddyGlow)"/>
+    <circle cx="236.0" cy="255.4" r="19.1" fill="#f59e0b" fill-opacity="0.22" stroke="#d97706" stroke-width="1.4" stroke-dasharray="3 2"/>
+  </g>
+
+  <!-- Big Magnet teardrop arm rotated to ~1100 (154.5 deg) -->
+  <g transform="translate(285, 232) rotate(154.5)">
+    <path d="M -2.4 15.3 L 50.5 23.7 A 24 24 0 1 0 50.5 -23.7 L -2.4 -15.3 A 15.5 15.5 0 0 0 -2.4 15.3 Z"
+          fill="#d3e3fd" fill-opacity="0.92" stroke="#0b57d0" stroke-width="1.6"/>
+    <!-- 4-bolt servo horn pattern -->
+    <circle cx="-5" cy="-5" r="1.4" fill="#334155"/>
+    <circle cx="5" cy="-5" r="1.4" fill="#334155"/>
+    <circle cx="-5" cy="5" r="1.4" fill="#334155"/>
+    <circle cx="5" cy="5" r="1.4" fill="#334155"/>
+    <!-- Pivot center -->
+    <circle cx="0" cy="0" r="3.6" fill="#0b57d0"/>
+    <!-- 25.4mm (1.00") neodymium disc magnet -->
+    <circle cx="54.3" cy="0" r="19.1" fill="#cbd5e1" stroke="#334155" stroke-width="1.6"/>
+    <circle cx="54.3" cy="0" r="13.5" fill="none" stroke="#64748b" stroke-width="0.9" stroke-dasharray="2 2"/>
+    <text x="54.3" y="3.5" text-anchor="middle" transform="rotate(-154.5 54.3 0)" font-size="8.5" font-weight="700" fill="#1e293b">Ø25.4</text>
+  </g>
+
+  <!-- Sweep labels -->
+  <text x="218" y="227" font-size="9.5" font-family="ui-monospace, SFMono-Regular, monospace" font-weight="600" fill="#475569">800</text>
+  <text x="249" y="294" font-size="9.5" font-family="ui-monospace, SFMono-Regular, monospace" font-weight="600" fill="#475569">1600</text>
+  <text x="292" y="297" font-size="9.5" font-family="ui-monospace, SFMono-Regular, monospace" font-weight="600" fill="#475569">2000</text>
+  <text x="303" y="216" font-size="9.2" fill="#0b57d0" font-weight="600">Servo</text>
+  <text x="303" y="227" font-size="8.8" fill="#475569">HD-1201MG</text>
+
+  <!-- Face-on Dimension: OD = 127.3 mm (40 cm circ) -->
+  <line x1="64.5" y1="336" x2="255.5" y2="336" stroke="#475569" stroke-width="1" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <line x1="64.5" y1="215" x2="64.5" y2="342" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <line x1="255.5" y1="215" x2="255.5" y2="342" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <rect x="92" y="326" width="136" height="18" rx="4" fill="#fbfcfe"/>
+  <text x="160" y="339" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">Ø127.3 mm (40 cm circ.)</text>
+
+  <!-- Face-on Dimension: Outer ring thickness 25 mm -->
+  <line x1="64.5" y1="158" x2="102.0" y2="158" stroke="#0b57d0" stroke-width="1.2" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+  <line x1="68" y1="138" x2="83" y2="158" stroke="#0b57d0" stroke-width="0.9"/>
+  <rect x="18" y="116" width="76" height="24" rx="4" fill="#fbfcfe" fill-opacity="0.92"/>
+  <text x="22" y="126" font-size="9.2" font-weight="600" fill="#0b57d0">Ring: 25 mm</text>
+  <text x="22" y="137" font-size="8.2" fill="#475569">(2.5 cm radial)</text>
+
+  <!-- Face-on Dimension: Hub OD 30 mm -->
+  <line x1="137.5" y1="255" x2="182.5" y2="255" stroke="#475569" stroke-width="1" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="160" y="267" text-anchor="middle" font-size="9.5" font-weight="600" fill="#1e293b">Ø30 mm</text>
+  <text x="160" y="277" text-anchor="middle" font-size="8.5" fill="#64748b">axle holder</text>
+
+  <!-- Legend pill at bottom -->
+  <text x="28" y="374" font-size="9.5" fill="#475569">● 2 optical ticks / flywheel rev · 11.5 cm virtual road / rev</text>
+  <text x="28" y="388" font-size="9.5" fill="#475569">● Active sweep shown near servo <tspan font-family="ui-monospace, monospace">1100</tspan> (~60% overlap)</text>
+
+  <!-- ===================================================================== -->
+  <!-- PANEL 2: CROSS-SECTION A-A (scale: 1.5 px/mm vertically, 2.2 px/mm x) -->
+  <!-- Back face x=450, Front face x=538 (width 40mm * 2.2 = 88px)           -->
+  <!-- Web thickness 7mm = 15.4px -> recess floor x=465.4, depth=33mm=72.6px -->
+  <!-- Center y=220; OD r=95.5, ID r=58.0, Hub r=22.5, Pulley r=23.9 (31.8mm)-->
+  <!-- ===================================================================== -->
+  <text x="386" y="88" font-size="12" font-weight="700" fill="#1e293b">B. Cross-Section A–A (Flywheel &amp; Pulley)</text>
+  <text x="386" y="103" font-size="10.5" fill="#64748b">Side profile · outer face on right, belt side on left</text>
+
+  <!-- Centerline -->
+  <line x1="388" y1="220" x2="660" y2="220" stroke="#64748b" stroke-width="1" stroke-dasharray="10 3 2 3" opacity="0.65"/>
+
+  <!-- Flywheel cut profile (monolithic cross-section) -->
+  <!-- Top half + web + hub + bottom half -->
+  <path d="M 458 124.5 L 546 124.5 L 546 162.0 L 473.4 162.0 L 473.4 197.5 L 546 197.5 L 546 213 L 458 213 Z"
+        fill="url(#cutMetal)" stroke="#334155" stroke-width="1.6"/>
+  <path d="M 458 124.5 L 546 124.5 L 546 162.0 L 473.4 162.0 L 473.4 197.5 L 546 197.5 L 546 213 L 458 213 Z"
+        fill="url(#hatch)"/>
+
+  <path d="M 458 315.5 L 546 315.5 L 546 278.0 L 473.4 278.0 L 473.4 242.5 L 546 242.5 L 546 227 L 458 227 Z"
+        fill="url(#cutMetal)" stroke="#334155" stroke-width="1.6"/>
+  <path d="M 458 315.5 L 546 315.5 L 546 278.0 L 473.4 278.0 L 473.4 242.5 L 546 242.5 L 546 227 L 458 227 Z"
+        fill="url(#hatch)"/>
+
+  <!-- Axle shaft running through center -->
+  <rect x="410" y="213" width="144" height="14" rx="1.5" fill="#94a3b8" stroke="#334155" stroke-width="1.2"/>
+
+  <!-- Drive pulley on back/belt side (10 cm circ => ~31.8 mm OD => r=23.9 px) -->
+  <rect x="424" y="196.1" width="26" height="16.9" rx="2" fill="#475569" stroke="#1e293b" stroke-width="1.2"/>
+  <rect x="424" y="227" width="26" height="16.9" rx="2" fill="#475569" stroke="#1e293b" stroke-width="1.2"/>
+  <!-- Belt indicator -->
+  <rect x="429" y="191.5" width="16" height="5" rx="1" fill="#1e293b"/>
+  <rect x="429" y="243.5" width="16" height="5" rx="1" fill="#1e293b"/>
+
+  <!-- Magnet face reference floating beside outer face (right) -->
+  <rect x="556" y="138" width="11" height="38" rx="2" fill="#cbd5e1" stroke="#334155" stroke-width="1.3"/>
+  <rect x="567" y="129" width="16" height="56" rx="3" fill="#d3e3fd" stroke="#0b57d0" stroke-width="1.3"/>
+  <text x="590" y="152" font-size="9.5" font-weight="600" fill="#0b57d0">Magnet</text>
+  <text x="590" y="163" font-size="8.5" fill="#475569">fixed air gap</text>
+  <text x="590" y="173" font-size="8.5" fill="#475569">(gap_offset)</text>
+  <line x1="546" y1="157" x2="556" y2="157" stroke="#d97706" stroke-width="1.6" stroke-dasharray="2 1"/>
+
+  <!-- Flush line callout -->
+  <line x1="546" y1="118" x2="546" y2="322" stroke="#0b57d0" stroke-width="1" stroke-dasharray="3 3" opacity="0.6"/>
+  <text x="546" y="114" text-anchor="middle" font-size="8.5" font-weight="600" fill="#0b57d0">flush face</text>
+
+  <!-- Dimension: Total width = 40 mm (4.0 cm) -->
+  <line x1="458" y1="336" x2="546" y2="336" stroke="#475569" stroke-width="1" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <line x1="458" y1="318" x2="458" y2="342" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <line x1="546" y1="318" x2="546" y2="342" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <text x="502" y="350" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">40 mm (4.0 cm)</text>
+  <text x="502" y="361" text-anchor="middle" font-size="8.5" fill="#64748b">total width</text>
+
+  <!-- Dimension: Recess depth = 33 mm (3.3 cm) -->
+  <line x1="473.4" y1="178" x2="546" y2="178" stroke="#0b57d0" stroke-width="1.1" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+  <text x="510" y="174" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0b57d0">33 mm (3.3 cm)</text>
+  <text x="510" y="189" text-anchor="middle" font-size="8.2" fill="#475569">ring depth</text>
+
+  <!-- Dimension: Back web = 7 mm (derived) -->
+  <line x1="458" y1="262" x2="473.4" y2="262" stroke="#475569" stroke-width="1" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <rect x="448" y="266" width="36" height="12" rx="3" fill="#fbfcfe" fill-opacity="0.95"/>
+  <text x="466" y="275" text-anchor="middle" font-size="8.5" font-weight="600" fill="#334155">7 mm*</text>
+
+  <!-- Dimension: Ring thickness = 25 mm (2.5 cm) -->
+  <line x1="600" y1="278" x2="600" y2="315.5" stroke="#0b57d0" stroke-width="1.1" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+  <line x1="549" y1="278" x2="606" y2="278" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <line x1="549" y1="315.5" x2="606" y2="315.5" stroke="#94a3b8" stroke-width="0.8" stroke-dasharray="2 2"/>
+  <text x="610" y="295" font-size="9.5" font-weight="600" fill="#0b57d0">25 mm</text>
+  <text x="610" y="306" font-size="8.5" fill="#475569">(2.5 cm)</text>
+
+  <!-- Pulley callout -->
+  <line x1="437" y1="191" x2="420" y2="176" stroke="#475569" stroke-width="0.9"/>
+  <text x="378" y="138" font-size="9.2" font-weight="600" fill="#1e293b">Pulley + Belt</text>
+  <text x="378" y="149" font-size="8.2" fill="#475569">10 cm pulley</text>
+  <text x="378" y="160" font-size="8.2" fill="#475569">22.5 cm drum</text>
+  <text x="378" y="171" font-size="8.2" fill="#0b57d0" font-weight="600">1 : 2.25 ratio</text>
+
+  <!-- Derived note -->
+  <text x="386" y="388" font-size="9" fill="#64748b">* Derived: 40 − 33 = 7 mm back web; ID ≈ 77.3 mm.</text>
+
+  <!-- ===================================================================== -->
+  <!-- PANEL 3: MAGNET CARRIERS COMPARISON (scale: 1.4 px/mm)                -->
+  <!-- ===================================================================== -->
+  <text x="710" y="88" font-size="12" font-weight="700" fill="#1e293b">C. Magnet Carriers (Top-Down)</text>
+  <text x="710" y="103" font-size="10.5" fill="#64748b">Scale 1.4 px/mm · active vs. legacy sketch</text>
+
+  <!-- BIG MAGNET (supported) -->
+  <text x="710" y="128" font-size="10.5" font-weight="700" fill="#0b57d0">Big Magnet — Active (Eddy v2)</text>
+  <text x="710" y="140" font-size="8.8" fill="#475569">From magnet_cal_jig.scad (photo est.)</text>
+
+  <!-- Centerline at y=194; pivot x=748, mag x=748+72.4=820.4 (36.2mm * 2) -->
+  <!-- pivot_r=14.5mm(29px) -> scale 1.4 px/mm for clean fit: pivot_r=20.3, mag_r=31.9, d=50.7 -->
+  <g transform="translate(744, 192)">
+    <path d="M -4.7 19.7 L 43.4 31.1 A 31.9 31.9 0 1 0 43.4 -31.1 L -4.7 -19.7 A 20.3 20.3 0 0 0 -4.7 19.7 Z"
+          fill="#d3e3fd" stroke="#0b57d0" stroke-width="1.6"/>
+    <!-- Pivot -->
+    <circle cx="0" cy="0" r="3.2" fill="#0b57d0"/>
+    <!-- 25.4 mm magnet disc (r = 17.8 px at 1.4 px/mm) -->
+    <circle cx="50.7" cy="0" r="17.8" fill="#cbd5e1" stroke="#334155" stroke-width="1.4"/>
+    <text x="50.7" y="3" text-anchor="middle" font-size="8" font-weight="700" fill="#1e293b">Ø25.4</text>
+    <!-- Center distance -->
+    <line x1="0" y1="0" x2="50.7" y2="0" stroke="#475569" stroke-width="0.9" stroke-dasharray="2 2"/>
+    <!-- Dimensions -->
+    <text x="25.3" y="-36" text-anchor="middle" font-size="9" font-weight="600" fill="#1e293b">36.2 mm c–c</text>
+    <text x="90" y="-8" font-size="8.8" fill="#334155" font-weight="600">W = 45.6 mm</text>
+    <text x="90" y="3" font-size="8.5" fill="#64748b">(r = 22.8 mm)</text>
+    <text x="90" y="16" font-size="8.5" fill="#64748b">tip r = 59.0 mm</text>
+    <text x="0" y="33" text-anchor="middle" font-size="8.5" fill="#475569">Ø29 mm</text>
+  </g>
+
+  <line x1="710" y1="244" x2="950" y2="244" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- SMALL MAGNET (not yet supported) -->
+  <text x="710" y="264" font-size="10.5" font-weight="700" fill="#b45309">Small Magnet — Sketch (Unsupported)</text>
+  <text x="710" y="276" font-size="8.8" fill="#475569">From attached hand sketch (Dec 2026)</text>
+
+  <!-- Scale 1.4 px/mm: total length 55mm=77px, wide end 33mm(r=23.1px), narrow end ~10mm(r=7px), mid ~22mm -->
+  <g transform="translate(744, 318)">
+    <!-- Sketch outline: wide circle on right, tapering to small end on left -->
+    <path d="M 6 -12.5 L 44 -22.5 A 23.1 23.1 0 1 1 44 22.5 L 6 12.5 A 7.5 7.5 0 0 1 6 -12.5 Z"
+          fill="#fef3c7" stroke="#d97706" stroke-width="1.6" stroke-dasharray="4 2"/>
+    <!-- Magnet circle placeholder (unmeasured diameter) -->
+    <circle cx="49" cy="0" r="14" fill="#fde68a" fill-opacity="0.55" stroke="#b45309" stroke-width="1.2" stroke-dasharray="3 2"/>
+    <text x="49" y="3" text-anchor="middle" font-size="7.5" font-weight="700" fill="#92400e">TBD</text>
+    <!-- Pivot hole placeholder -->
+    <circle cx="9" cy="0" r="3" fill="#fffbeb" stroke="#b45309" stroke-width="1.3"/>
+    <!-- Overall length = 55 mm -->
+    <line x1="-1.5" y1="36" x2="72" y2="36" stroke="#92400e" stroke-width="1" marker-start="url(#arr)" marker-end="url(#arr)"/>
+    <text x="35" y="48" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">55 mm long</text>
+    <!-- Wide end 33 mm -->
+    <text x="86" y="-8" font-size="8.8" fill="#92400e" font-weight="600">W = 33 mm</text>
+    <text x="86" y="4" font-size="8.5" fill="#78350f">Mid ≈ 22 mm</text>
+    <text x="86" y="16" font-size="8.5" fill="#78350f">End = 10 mm*</text>
+  </g>
+
+  <text x="710" y="388" font-size="8.8" fill="#78350f">* Handwritten sketch reads "10cm" — verify w/ calipers.</text>
+</svg>

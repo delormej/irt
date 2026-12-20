@@ -8,6 +8,7 @@ Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUS
 - **User Guides & Reference (`docs/`):**
   - [Bootloader v1.3.1 OTA Update Guide](docs/bootloader-ota-update.md) — Upgrade an nRF51 roller to bootloader v1.3.1 (Web Bluetooth DFU UUID) over BLE without a J-Link.
   - [3D-Printable Magnet Calibration Jig](docs/mag-calibration-cad/README.md) — Parametric OpenSCAD jig (`magnet_cal_jig.scad`) for Power HD 1201MG servo alignment.
+  - [Hardware Reference & Diagrams](docs/hardware-reference.md) — Flywheel dimensions, belt ratios, drum thermal ODE, servo specs, and Big vs. Small magnet carrier reference.
 - **Component Guides:**
   - [Firmware Build & Architecture](firmware/README.md) · [Firmware Changelog](firmware/CHANGELOG.txt)
   - [PWA Guide](pwa/README.md) · [Python CLI & Model Analysis](cli/README.md)
