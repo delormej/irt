@@ -218,7 +218,7 @@ uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 		}
 	}
 
-	if (smooth_steps > 0)
+	if (smooth_steps > 0 && m_last_us != 0)
 	{
 		// Setup smoothing.
 		pwm_smooth_pulse(pulse_width_us, smooth_steps);
@@ -304,6 +304,9 @@ bool pwm_is_moving(void)
 void pwm_init(uint32_t pwm_pin_output_number)
 {
     m_pwm_pin_output = pwm_pin_output_number;
+    m_last_us = 0;
+    m_target_us = 0;
+    m_step_us = 0;
 
     pwm_gpiote_init();
     pwm_ppi_init();

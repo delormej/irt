@@ -1,9 +1,52 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.1.5 down to 1.15.6 (newest first)
+Releases covered: 2.1.6 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.1.6  (2026-12-19)  [tag: 2.1.6]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed cold-boot servo parking in `libraries/resistance.c`
+    (`resistance_position_set()`): detects uninitialized PWM state
+    (`pwm_get_servo_position() == 0u`) before applying the no-op/threshold
+    move guard so `resistance_init()` -> `resistance_level_set(0)` always
+    issues the initial physical PWM park command instead of skipping it when
+    `resistance_servo_position()` reports `MAGNET_POSITION_OFF` (`2000`).
+    Forces `smooth_steps = 0` and avoids arming `m_servo_ramping` on the
+    first uninitialized move while keeping `resistance_servo_position()`
+    telemetry/clamping readback unchanged.
+  - Hardened `libraries/nrf_pwm.c`: `pwm_init()` explicitly resets
+    `m_last_us`, `m_target_us`, and `m_step_us` to `0`, and `pwm_set_servo()`
+    guards smoothing with `smooth_steps > 0 && m_last_us != 0` so
+    `pwm_smooth_pulse()` can never ramp from `m_last_us == 0`.
+
+Added
+  - Added 3 cold-boot / uninitialized servo regression CuTest unit tests in
+    `emotion_test/libraries/test_resistance.c`
+    (`test_boot_parks_servo_at_level0_default_and_offsets`,
+    `test_boot_parks_servo_custom_level0_and_clamping`,
+    `test_uninitialized_position_set_forces_unsmoothed_move_and_ignores_threshold`)
+    and updated the host `pwm_init()` stub to initialize `s_pwm_pos = 0u`
+    to match cold-boot `nrf_pwm.c` hardware state.
+
+Changed
+  - Bumped `SW_REVISION_BLD` to `6` in `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_1_6.bin`: 42,264 B (up from 42,196 B
+    in 2.1.5, an increase of 68 B).
+  - DFU package `IRT_V2_REV_A1_C_2_1_6.zip`: 42,767 B (up from 42,699 B
+    in 2.1.5, an increase of 68 B).
+  - `arm-none-eabi-size`: text 41,936 B, data 328 B, bss 3,364 B.
+  - Flash headroom: 79,592 B free under the 121,856 B DFU ceiling.
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 808 B (0 B delta vs. 2.1.5).
+  - Host unit tests: 122/122 passing (`test.exe`: 72, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    10, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
 
 --------------------------------------------------------------------------------
 Version 2.1.5  (2026-12-19)  [tag: 2.1.5]

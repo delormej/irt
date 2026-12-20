@@ -250,18 +250,22 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 	}
 
 	// Check if we actually need to move.
-	if ( (current_servo_pos != servo_pos) 
-		&& ABOVE_TRESHOLD(servo_pos, current_servo_pos) )
+	bool servo_uninitialized = (pwm_get_servo_position() == 0u);
+	if ( servo_uninitialized ||
+		((current_servo_pos != servo_pos) && ABOVE_TRESHOLD(servo_pos, current_servo_pos)) )
 	{
-		// Don't smooth if we're in erg mode and reducing resistance.
-		if (m_resistance_state.mode == RESISTANCE_SET_ERG && servo_pos > current_servo_pos)
+		// Don't smooth on first servo move after boot or when reducing resistance in erg mode.
+		if (servo_uninitialized ||
+			(m_resistance_state.mode == RESISTANCE_SET_ERG && servo_pos > current_servo_pos))
+		{
 			smooth_steps = 0;
+		}
 
 		// Issue a command to move the servo.
 		err_code = pwm_set_servo(actual_servo_pos, smooth_steps);
 		APP_ERROR_CHECK(err_code);
 
-		if (should_reset_power_avg(servo_pos, current_servo_pos))
+		if (!servo_uninitialized && should_reset_power_avg(servo_pos, current_servo_pos))
 		{
 			m_servo_ramping = true;
 		}

@@ -19,7 +19,7 @@ static app_timer_timeout_handler_t s_timer_cb = NULL;
 static uint32_t s_timer_start_count = 0;
 static uint32_t s_timer_stop_count = 0;
 
-static uint16_t s_pwm_pos = MAGNET_POSITION_OFF;
+static uint16_t s_pwm_pos = 0u;
 static uint8_t  s_pwm_last_smooth = 0;
 static uint32_t s_pwm_set_count = 0;
 static bool     s_pwm_moving = false;
@@ -80,7 +80,7 @@ uint32_t app_timer_stop(app_timer_id_t timer_id)
 void pwm_init(uint32_t pwm_pin_output_number)
 {
     (void)pwm_pin_output_number;
-    s_pwm_pos = MAGNET_POSITION_OFF;
+    s_pwm_pos = 0u;
     s_pwm_last_smooth = 0;
     s_pwm_set_count = 0;
     s_pwm_moving = false;
@@ -1027,6 +1027,127 @@ static void test_resistance_servo_position_clamping(CuTest* tc)
     CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
 }
 
+// 24. Cold-boot resistance_init() always issues an unsmoothed PWM park command at level 0
+//     across zero, positive, and negative servo_offset values, without arming m_servo_ramping.
+static void test_boot_parks_servo_at_level0_default_and_offsets(CuTest* tc)
+{
+    const int16_t offsets[] = { 0, 351, -150 };
+    for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
+    {
+        setup_fixture(offsets[i], true);
+
+        CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+        CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+        CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+        CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+        CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+        s_pwm_moving = false;
+        resistance_poll();
+        CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+        // Repeated level-0 / park requests after initialization must be no-ops.
+        resistance_level_set(0);
+        resistance_position_set(MAGNET_POSITION_OFF, 0u);
+        CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+        CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+        CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+    }
+}
+
+// 25. Cold-boot resistance_init() with custom level-0 positions applies servo_offset and
+//     PWM_PULSE_MIN clamping cleanly without arming m_servo_ramping.
+static void test_boot_parks_servo_custom_level0_and_clamping(CuTest* tc)
+{
+    // Case A: positions[0] = 1600, servo_offset = +351 -> physical 1951, logical 1600.
+    setup_fixture(351, true);
+    s_profile.servo_positions.positions[0] = 1600u;
+    s_pm_reset_count = 0;
+    s_app_error_count = 0u;
+    resistance_init(0, &s_profile, &s_ctx);
+
+    CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1951, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 1600, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Case B: positions[0] = 800, servo_offset = -150 -> clamps to PWM_PULSE_MIN (699), logical 849.
+    setup_fixture(-150, true);
+    s_profile.servo_positions.positions[0] = 800u;
+    s_pm_reset_count = 0;
+    s_app_error_count = 0u;
+    resistance_init(0, &s_profile, &s_ctx);
+
+    CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, (int)PWM_PULSE_MIN, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 849, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Repeated level-0 set stays a no-op after clamping back-calculation.
+    resistance_level_set(0);
+    CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+}
+
+// 26. When PWM is uninitialized (pwm_get_servo_position() == 0), resistance_position_set()
+//     bypasses MIN_THRESHOLD_MOVE, forces smooth_steps = 0, and does not arm m_servo_ramping;
+//     subsequent moves restore smoothing and m_servo_ramping.
+static void test_uninitialized_position_set_forces_unsmoothed_move_and_ignores_threshold(CuTest* tc)
+{
+    setup_fixture(0, true);
+
+    // Simulate uninitialized PWM state (s_pwm_pos == 0) and request a position within
+    // MIN_THRESHOLD_MOVE (2) of MAGNET_POSITION_OFF (2000) with smoothing enabled.
+    pwm_init(0);
+    s_pm_reset_count = 0;
+    s_app_error_count = 0u;
+    resistance_position_set(1999u, 4u);
+
+    CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1999, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Reset to uninitialized PWM state and request a large move (> 25 counts) with smoothing.
+    pwm_init(0);
+    s_pm_reset_count = 0;
+    s_app_error_count = 0u;
+    resistance_position_set(1400u, 4u);
+
+    CuAssertIntEquals(tc, 1, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1400, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 0, (int)s_pm_reset_count);
+
+    // Normal initialized move restores smoothing and arms m_servo_ramping.
+    resistance_position_set(1200u, 4u);
+    CuAssertIntEquals(tc, 2, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1200, (int)s_pwm_pos);
+    CuAssertIntEquals(tc, 4, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_count);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, 1, (int)s_pm_reset_count);
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1053,5 +1174,8 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_negative_servo_offset_erg_smoothing_bypass);
     SUITE_ADD_TEST(suite, test_extreme_negative_servo_offset_no_underflow);
     SUITE_ADD_TEST(suite, test_resistance_servo_position_clamping);
+    SUITE_ADD_TEST(suite, test_boot_parks_servo_at_level0_default_and_offsets);
+    SUITE_ADD_TEST(suite, test_boot_parks_servo_custom_level0_and_clamping);
+    SUITE_ADD_TEST(suite, test_uninitialized_position_set_forces_unsmoothed_move_and_ignores_threshold);
     return suite;
 }
