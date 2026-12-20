@@ -1,13 +1,17 @@
 # Phase 13 (Future) — Legacy Small Magnet (17×10 mm) Support in Single Firmware
 
-**Status:** 💡 Idea / Research Complete — Pending 17×10 mm Bench Sweep before Locking LUT  
+**Status:** 📝 Planned — Decisions Locked (#1–#4); Split into **13A → 13B → 13C** to break the chicken-and-egg sweep dependency  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** Future release post-`v2.1.2` (coordinates cleanly with [Phase 8 — Page `0xF5`](phase-8-magnet-calibration-readback.md) and [Phase 11 — Negative `servo_offset`](phase-11-negative-servo-offset.md))  
+**Target Firmware Version:** `v2.1.6` *(13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
 **In Scope:**
-- `irt/python/model_v2/` (17×10 mm speed-sweep ingestion, Smythe fit, 33-pt LUT generation)
-- `irt/firmware/emotion/` & `irt/firmware/emotion_test/` (dual LUT + 1-byte `magnet_type` selector in `mag_calibration_factors_t`)
-- `irt_pwa/` (`magnetServoModel.ts`, `ServoModelExplorerView.tsx`, Bench UI, `irtProtocol.ts`, `settingsBackup.ts`, `SettingsReferenceCard.tsx`, Vitest suite)
-- `irt_pwa/cli/` **and** `irt_cli/` (both Python CLI packages & pytest suites)
+- `cli/src/irt_cli/model/` (provisional 2014-corpus LUT fit in 13A; final 17×10 mm bench-sweep refit in 13B)
+- `firmware/emotion/` & `firmware/emotion_test/` (`mag_spec_t` dual LUT + 1-byte `magnet_type` in `mag_calibration_factors_t` + `resistance_pct_set()` `0..1` fix)
+- `pwa/` (`magnetServoModel.ts`, `ServoModelExplorerView.tsx`, Bench UI, `irtProtocol.ts`, `settingsBackup.ts`, `SettingsReferenceCard.tsx`, Vitest suite)
+- `cli/` (`irt_cli` `mag-cal` command, `irt_cli.model`, pytest suite)
+
+**Already Shipped Dependencies (No Longer Blocking):**
+- Phase 8 — Page `0xF5` magnet calibration readback (`v2.1.4`)
+- Phase 9 / 11 — Negative `servo_offset` & `699 µs` PWM clamp (`v2.1.5`)
 
 **Strictly Out of Scope:**
 - Maintaining separate firmware binaries (`-DSMALL_MAG` compile-time builds) — single firmware binary only
@@ -26,7 +30,7 @@ This document captures:
 1. **First-principles electromagnetic & eddy-current analysis** of 17×10 mm vs. 30×13–15 mm cylindrical magnets over the e-Motion flywheel rim.
 2. **2D sweep geometry analysis** explaining why small-magnet power is **not** a simple linear multiplier of the large-magnet curve.
 3. **Empirical validation** against Inside Ride's own 2014 Big vs. Small Magnet dyno corpus (`Visual Recordings.xlsx`, `180lb_small_mag_zeroing_mag_range.csv`, `SmallMag-Balance Test (Jennifer).xlsx`).
-4. **A clean single-firmware implementation plan** adding full small-magnet support with **66 bytes of flash, 0 bytes of RAM, zero flash ABI breakage, and full compatibility with Phase 6 Mag-ON spin-down calibration**.
+4. **A clean single-firmware implementation plan** adding full small-magnet support with **~58–60 bytes of flash (Option A `x_peak..1600` LUT), 0 bytes of RAM, zero flash ABI breakage, and full compatibility with Phase 6 Mag-ON spin-down calibration**.
 
 ---
 
@@ -221,16 +225,27 @@ Even as a rough workaround on current `v2.1.x` firmware:
 
 ---
 
-## 13.5 Prerequisite Empirical Step (Before Locking `MAG_LUT_SMALL_A10`)
+## 13.5 Sub-Phase Breakdown (Breaking the Chicken-and-Egg Dependency)
 
-Before hardcoding the 33-entry small-magnet LUT into firmware, run **one ~10-minute Calibration Lab session** on an actual **17×10 mm** roller with a reference power meter (following the exact Phase 1/2 pipeline):
+Waiting on a real 17×10 mm roller sweep before shipping small-magnet support creates a chicken-and-egg problem: you cannot cleanly ride, sweep, or run Mag-ON spin-down on a small-magnet unit while the firmware still assumes the 30 mm LUT (`~23 W` RMSE, `k_gap` guardrails rejecting `< 0.50`, and no `magnet_type` selector).
 
-1. **Mag-OFF baseline (`servo = 2000`):** 20 s steady holds at 10, 15, 20, 25 mph + 2–3 coastdowns (confirming `F_rr`, `K_drag`, `M_eff`).
-2. **Mag-ON speed & position sweep:** Lock servo at **`800, 850, 900, 950, 1000, 1100, 1200, 1300, 1400, 1500`** across **10, 15, 20, 25+ mph** (keeping intervals brief or running in interleaved order so the drum stays cool and thermal ODE cleanly isolates cold `v_pk0`).
-3. **Fit in `irt/python/model_v2/`:**
-   - Verify whether the actual 17×10 mm unit lands at ~38% or ~45% of the 30 mm LUT (resolving whether the 2014 "Small Magnet" was 17 mm or 3/4" / 19 mm).
-   - Identify the exact peak servo position ($x_{\text{peak}}$, expected ~875–950) and magnitude of any inner-rim droop below $x_{\text{peak}}$.
-   - Fit cold `v_pk0` (expected ~8.0–9.0 m/s) and generate the strictly monotonic 33-point `MAG_LUT_SMALL_A10[33]` (`800..1600`, step `25`, `×10` scale).
+Phase 13 is therefore split into **three sequential sub-phases**:
+
+1. **Phase 13A — Provisional Small-Magnet Support (Ship First, Zero Hardware Wait):**
+   - Generate a **provisional** strictly decreasing `MAG_LUT_SMALL_A10` (`x_peak..1600`, step `25`, provisional `x_peak = 900u` from §13.4.2–§13.4.3), provisional cold `MAG_SMALL_V_PK0_MPS` (from §13.4.1 / §13.4.4 2014 small-magnet fits, ~`8.5–9.2 m/s` — `~6.8 W` RMSE vs. `22.8 W` on the 30 mm LUT), and provisional `target_time_mag_on_ms = 2750u` using the 2014 corpus already in the repo (`cli/src/irt_cli/model/`).
+   - Ship the **full** `mag_spec_t` firmware architecture, `magnet_type` flash field, Page `0xF5` Byte 7 readback, `0xF0 / 0x67 / 0x21` write command, Option A peak stop, `resistance_pct_set()` `0..1` fix, PWA UI/preset/Model Explorer/backup, CLI `mag-cal --magnet-type`, and all CuTest/Vitest/pytest suites.
+   - Exit gate: Clean release build + tests pass; small-magnet roller can be toggled to `SMALL_17MM`, ridden safely, and calibrated with Mag-ON spin-down centered near `k_gap ≈ 1.0`.
+2. **Phase 13B — On-Roller 17×10 mm Calibration Sweep & Final LUT Refit:**
+   - Flash **Phase 13A** onto a physical **17×10 mm** roller, switch `magnet_type = SMALL_17MM`, and run one **~10-minute Calibration Lab session** with a reference power meter:
+     - **Mag-OFF baseline (`servo = 2000`):** 20 s steady holds at 10, 15, 20, 25 mph + 2–3 coastdowns (confirming `F_rr`, `K_drag`, `M_eff`).
+     - **Mag-ON speed & position sweep:** Lock servo at **`800, 850, 900, 950, 1000, 1100, 1200, 1300, 1400, 1500`** across **10, 15, 20, 25+ mph** (interleaved/brief holds so drum stays cool and thermal ODE isolates cold `v_pk0`).
+   - Fit in `cli/src/irt_cli/model/`:
+     - Confirm whether the physical 17×10 mm unit lands at ~38% or ~45% of the 30 mm LUT (resolving whether the 2014 "Small Magnet" was 17 mm or 3/4" / 19 mm).
+     - Lock final `x_peak` (expected `~875u–950u`), cold `MAG_SMALL_V_PK0_MPS` (expected `~8.0–9.0 m/s`), and strictly decreasing `MAG_LUT_SMALL_A10` (`x_peak..1600`, step `25`, `×10` scale).
+     - Confirm `CALIBRATION_SERVO_MAG_ON = 1100u` deceleration SNR and measure actual Mag-ON spin-down duration to replace provisional `2750u`.
+3. **Phase 13C — Finalize Constants, Parity & Verification Ride (Data-Only Patch):**
+   - Swap the provisional constants/table in `magnet.c`, `pwa/src/model/magnetServoModel.ts`, and `cli/src/irt_cli/model/` with the locked Phase 13B fit — **zero flash ABI, protocol, or UI changes**.
+   - Re-run all test suites + clean release build, OTA flash, run Phase 6 Mag-OFF + Mag-ON spin-down (confirm `k_gap ≈ 1.00`), and ride a **10–15 min PM-paired verification ride** (`RMSE < 10 W`, clean `TARGET_SPEED_TOO_LOW` ceiling without inner-rim droop hunting).
 
 ---
 
@@ -259,74 +274,113 @@ typedef struct mag_calibration_factors_s
 
 - Existing rollers upgrading OTA have `reserved[0] == 0x00` (from `memset` in `magnet_get_default_factors()`) or `0xFF` (erased flash) — **both map safely to `MAG_TYPE_LARGE_30MM`** with zero migration needed.
 
-### Dual LUT & Physics in `magnet.c`
+### Dual LUT, `mag_spec_t` & Physics in `magnet.c`
 
-- Add `static const uint16_t MAG_LUT_SMALL_A10[MAG_LUT_LEN]` (**66 bytes of flash, 0 bytes of RAM**).
-- Add a tiny helper:
-  ```c
-  static const uint16_t* active_lut(void)
-  {
-      if (mp_mag_calibration_factors != NULL &&
-          mp_mag_calibration_factors->magnet_type == (uint8_t)MAG_TYPE_SMALL_17MM)
-      {
-          return MAG_LUT_SMALL_A10;
-      }
-      return MAG_LUT_A10;
-  }
-  ```
-- Both `eddy_a_of_x()` and `magnet_position_thermal()` index `active_lut()` instead of hardcoded `MAG_LUT_A10`:
-  - Preserves the exact 5-step binary search and zero transcendental math calls on Cortex-M0.
-  - Because `MAG_LUT_SMALL_A10` is strictly decreasing (monotonically clamped at/above any inner-rim droop), binary search remains exact and guaranteed non-div-by-zero (`span >= 1`).
-- **Default `v_pk0` selection:** In `eddy_speed_factor()`, fall back to `MAG_SMALL_V_PK0_MPS` (TBD from §13.5, ~8.5 m/s) when `magnet_type == MAG_TYPE_SMALL_17MM` and `v_pk0` is unset (`NaN` / `<= 1.0f`), or update `v_pk0` to the active magnet's default whenever `magnet_type` is switched.
+Store only the strictly decreasing region from `x_peak` to `1600` (step `25`, `×10` scale). For example, if §13.5 places `x_peak` at `900`, `MAG_LUT_SMALL_A10` holds 29 entries (**`58 B` flash, `0 B` RAM**); at `875`, 30 entries (**`60 B` flash**).
+
+Wrap each magnet's geometry, cold speed parameter, and Mag-ON spin-down hint in a descriptor struct (`mag_spec_t`) and export `magnet_max_resistance_pos()` and `magnet_target_time_mag_on_ms()` in `magnet.h`:
+
+```c
+typedef struct
+{
+    const uint16_t* lut;
+    uint8_t         len;
+    uint16_t        max_res_pos;          // 800u for 30mm; 900u provisional (13A), refined in 13B
+    float           v_pk0;                // 7.195f for 30mm; provisional 2014 fit (13A), refined in 13B
+    uint16_t        target_time_mag_on_ms;// 1830u for 30mm; 2750u provisional (13A), measured in 13B
+} mag_spec_t;
+
+static const mag_spec_t* active_spec(void)
+{
+    if (mp_mag_calibration_factors != NULL &&
+        mp_mag_calibration_factors->magnet_type == (uint8_t)MAG_TYPE_SMALL_17MM)
+    {
+        return &MAG_SPEC_SMALL;
+    }
+    return &MAG_SPEC_LARGE;
+}
+
+uint16_t magnet_max_resistance_pos(void)
+{
+    return active_spec()->max_res_pos;
+}
+
+uint16_t magnet_target_time_mag_on_ms(void)
+{
+    return active_spec()->target_time_mag_on_ms;
+}
+```
+
+- Four functions in `magnet.c` switch from hardcoded `MAG_LUT_A10` / `MAG_LUT_LEN` / `MAGNET_POSITION_MAX_RESISTANCE` to `active_spec()` (preserving the exact 5-step binary search, `span >= 1`, and zero transcendental math calls on Cortex-M0):
+  - **`eddy_a_of_x()`:** Clamp `position <= spec->max_res_pos` to `spec->lut[0] * 0.1f`, and index with `offset = position - spec->max_res_pos`. (User positions in `800..spec->max_res_pos` saturate flat at `spec->lut[0]`.)
+  - **`eddy_speed_factor()`:** Fall back to `spec->v_pk0` when `mp_mag_calibration_factors->v_pk0` is unset (`NaN` / `<= 1.0f`).
+  - **`magnet_position_thermal()`:** Binary-search `0 .. spec->len - 1u`, add `spec->max_res_pos` when converting index to user servo ticks, and clamp/return `spec->max_res_pos` with `TARGET_SPEED_TOO_LOW` whenever `denom <= 0.0f` or `a_target10 > spec->lut[0]`.
+  - **`magnet_position_adjust()`:** Clamp `current_x` to `spec->max_res_pos` and flag `TARGET_SPEED_TOO_LOW` when `clamped_x <= spec->max_res_pos && err > 0.0f`, so closed-loop PM ERG stops cleanly at peak braking instead of hunting into the inner-rim droop zone.
+- **`servo_offset` compatibility:** Because `max_res_pos` is a **user** position (before adding `servo_offset`), mechanical horn calibration tracks `max_res_pos + servo_offset` automatically, clamped to `PWM_PULSE_MIN` (`699 µs`) in `resistance_position_set()`.
 - **Orthogonal per-unit calibration (`k_gap` stays centered near `1.00`):**
   - Because `MAG_LUT_SMALL_A10` carries the small magnet's true nominal amplitude and shape, **`k_gap` stays near `1.00`** on both large- and small-magnet units.
   - **Phase 6 Mag-ON Spin-Down (`calibration.c`) works automatically** on small-magnet units: `accumulate_step()` calls `eddy_a_of_x(CALIBRATION_SERVO_MAG_ON)` and `eddy_speed_factor()`, which automatically use the active magnet's LUT and `v_pk0`, and fits `k_gap ∈ [0.50, 2.00]` cleanly—compensating for the 17 mm magnet's tighter air-gap sensitivity.
 
-### ANT+ Wire Contract (Coordinated with Phase 8 Page `0xF5`)
+### ANT+ Wire Contract (Locked — Extends Shipped Page `0xF5`)
 
-- **Readback (Page `0xF5`, `ANT_IRT_PAGE_MAG_CAL`):** Use Byte 7 (currently `0xFF` reserved in [Phase 8 §8.2](phase-8-magnet-calibration-readback.md#L33-L45)) to report `magnet_type` (`0x00` = Large 30 mm, `0x01` = Small 17 mm, `0xFF` = legacy FW / unknown). Zero new ANT+ page IDs needed.
-- **Write:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 34u` (`0x22`, next free ID after `IRT_MSG_SUBPAGE_POWER_METER_ID = 33u` in `irt_common.h:102`) handled by `on_set_parameter()` over `0xF0 / 0x67 / 0x22` (payload byte 3 = `magnet_type`), updating `ca_mag_factors.magnet_type`, setting `ca_mag_factors.v_pk0` to the selected magnet's cold default, setting `ca_mag_factors.version = MAG_CAL_VERSION`, calling `magnet_init()`, and persisting via `user_profile_store()`. *(Alternatively, if Phase 8 Option B bidirectional `0xF5` is adopted first, write `magnet_type` directly via `0xF5` RX.)*
+- **Readback (Page `0xF5`, `ANT_IRT_PAGE_MAG_CAL`):** Use Byte 7 (currently `0xFF` reserved in `magnet_encode_page_f5()`) to report `magnet_type` (`0x00` = Large 30 mm, `0x01` = Small 17 mm, `0xFF` = legacy FW / unknown). Zero new ANT+ page IDs needed.
+- **Write:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u` (`0x21`, next free ID immediately after `IRT_MSG_SUBPAGE_GAP_OFFSET = 32u` in `irt_common.h:92`) handled by `on_set_parameter()` over `0xF0 / 0x67 / 0x21` (payload byte 3 = `magnet_type`). Keeps Page `0xF5` cleanly read-only and matches the existing `SET_PARAMETER_COMMAND` pattern. Handler validates `<= MAG_TYPE_SMALL_17MM`, updates `ca_mag_factors.magnet_type`, resets `ca_mag_factors.v_pk0` to `active_spec()->v_pk0`, sets `ca_mag_factors.version = MAG_CAL_VERSION`, calls `magnet_init()`, and persists via `user_profile_store()`.
 
-### Decisions to Lock Before Coding
+### Locked Design Decisions (All Resolved)
 
-1. **Handling the inner-rim peak/droop (`800..900`):**
-   - **Option A (Recommended):** Enforce a logical small-magnet max-resistance stop at $x_{\text{peak}}$ (e.g., `875` or `900`, confirmed by §13.5 sweep) in `magnet_position_thermal()` / `MAG_LUT_SMALL_A10` so ERG mode caps cleanly at true peak braking and reports `TARGET_SPEED_TOO_LOW` rather than wasting travel into the inner-rim droop zone.
-   - **Option B:** Keep `800..1600` range with a gently monotonic synthetic tail (`span >= 1` per 25-tick step) between `900` and `800` so `resistance_pct_get()` stays `0..100%` over `1600..800`.
-2. **Default Standard Resistance Levels (`servo_positions_t`) for Small Magnet:**
-   - Decide whether switching `magnet_type` leaves user-configured standard levels untouched (safest) and let `irt_pwa` offer a one-click "Apply Small-Magnet Level Preset" (e.g., evenly spaced over `1400..900` instead of `1300..800`, where Levels 5 and 6 at `900` and `800` would otherwise feel identical).
-3. **Mag-ON Spin-Down Calibration (`calibration.c`) target time & servo hold:**
-   - Verify during §13.5 whether `CALIBRATION_SERVO_MAG_ON = 1100u` gives clean deceleration SNR on the small magnet (`1100` is ~76% of small-magnet peak, ~145 W @ 20 mph — very strong deceleration, ~2× base drag, so `1100` should work well!) and whether `CALIBRATION_TARGET_TIME_MAG_ON_MS` (`1830 ms` hint in Page `0x02`) should switch to the small-magnet expected spin-down time (~2,500–3,000 ms).
-4. **Write transport:** `0xF0 / 0x67 / 0x22` (`IRT_MSG_SUBPAGE_MAGNET_TYPE`, matching `gap_offset` at `0x20`) vs. bidirectional Page `0xF5` RX.
+1. **Inner-rim peak/droop (`800..900`) — ✅ Locked: Option A (`mag_spec_t` peak stop):**
+   - Enforce a logical small-magnet max-resistance stop at `x_peak` (`900u` provisional in 13A; finalized in 13B) via `mag_spec_t` and `magnet_max_resistance_pos()`.
+   - Store only the strictly decreasing `x_peak..1600` region in `MAG_LUT_SMALL_A10` (`58 B` flash at `900u`, `60 B` at `875u`), saturate `eddy_a_of_x()` flat at `lut[0]` for `800..x_peak`, cap ERG / PM-assisted adjustment at `x_peak` with `TARGET_SPEED_TOO_LOW`, clamp runtime servo commands in `resistance_position_set()`, and map `resistance_pct_get()` / `resistance_pct_set()` over `1600..x_peak`.
+   - Keep `resistance_positions_validate()` at `MAGNET_POSITION_MAX_RESISTANCE` (`800u`) so switching `magnet_type` does not reject previously saved `servo_positions_t` presets (runtime clamping handles them safely).
+   - *(Rejected Option B: synthetic monotonic tail over `900..800`, which would send the servo into a weaker droop zone.)*
+2. **Default Standard Resistance Levels (`servo_positions_t`) — ✅ Locked: Leave Saved Levels Untouched + PWA Preset:**
+   - Switching `magnet_type` never silently overwrites user-configured `servo_positions_t` (safest, reversible).
+   - `pwa/` offers an explicit one-click **"Apply Small-Magnet Level Preset"** (evenly spaced across `1400..x_peak`, e.g., `1400..900`, avoiding duplicate feel at `900`/`800`).
+3. **Mag-ON Spin-Down Calibration (`calibration.c`) — ✅ Locked: Keep `1100u` + Per-Magnet Time Hint:**
+   - Keep `CALIBRATION_SERVO_MAG_ON = 1100u` as-is (`~76%` of small-magnet peak, ~145 W @ 20 mph — strong deceleration SNR).
+   - Replace the hardcoded `CALIBRATION_TARGET_TIME_MAG_ON_MS` ternary at `calibration.c:728` with `magnet_target_time_mag_on_ms()` (`1830u` for large, provisional `2750u` for small in 13A; updated from measured Phase 13B spin-downs in 13C).
+4. **Write transport — ✅ Locked: `0xF0 / 0x67 / 0x21` (`IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u`):**
+   - Matches `gap_offset` (`0x20`) and keeps Page `0xF5` cleanly read-only with no new bidirectional TX/RX page semantics.
 
 ---
 
 ## 13.7 Implementation & Verification Plan
 
-### Firmware (`irt/firmware/emotion/` & `emotion_test/`)
-1. **`libraries/magnet.h` & `magnet.c`:** Add `mag_type_e`, `magnet_type` field at offset 8 of `mag_calibration_factors_t` (preserving `sizeof == 40u` static assert), `MAG_SMALL_V_PK0_MPS`, `MAG_LUT_SMALL_A10[33]`, `active_lut()`, and `magnet_type_get()`. Update `magnet_encode_page_f5()` (from Phase 8) to encode `magnet_type` in Byte 7.
-2. **`libraries/irt_common.h` & `main.c`:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 34u` and `on_set_parameter()` handler validating `<= MAG_TYPE_SMALL_17MM`, updating `magnet_type` + default `v_pk0` + `version = MAG_CAL_VERSION`, calling `magnet_init()`, and persisting.
-3. **`libraries/calibration.c`:** Confirm Mag-ON spin-down automatically uses `active_lut()` and `eddy_speed_factor()`; optionally select magnet-appropriate `CALIBRATION_TARGET_TIME_MAG_ON_MS`.
-4. **Host tests (`emotion_test/`):**
-   - `libraries/test_magnet.c`: verify `0x00` and `0xFF` both select `MAG_LUT_A10`; verify `MAG_TYPE_SMALL_17MM` selects `MAG_LUT_SMALL_A10` and `MAG_SMALL_V_PK0_MPS`; verify forward/inverse round-trip across `800..1600`, `k_gap` scaling, thermal shift, and `0xF5` Byte 7 encoding.
-   - `libraries/test_calibration.c`: add Mag-ON spin-down test with `magnet_type = MAG_TYPE_SMALL_17MM` verifying `k_gap ≈ 1.00` recovery on simulated small-magnet coastdowns.
+### Phase 13A — Firmware (`firmware/emotion/` & `emotion_test/`)
+1. **`libraries/magnet.h` & `magnet.c`:** Add `mag_type_e`, `magnet_type` field at offset 8 of `mag_calibration_factors_t` (preserving `sizeof == 40u` static assert), `mag_spec_t` (`MAG_SPEC_LARGE` / `MAG_SPEC_SMALL`), provisional `MAG_SMALL_V_PK0_MPS` and `MAG_LUT_SMALL_A10` (`900..1600`, step `25`, derived from the 2014 corpus in `cli/src/irt_cli/model/`), `active_spec()`, `magnet_max_resistance_pos()`, `magnet_target_time_mag_on_ms()`, and `magnet_type_get()`. Update `eddy_a_of_x()`, `eddy_speed_factor()`, `magnet_position_thermal()`, and `magnet_position_adjust()` to read from `active_spec()`. Update `magnet_encode_page_f5()` to encode `magnet_type` in Byte 7.
+2. **`libraries/resistance.c`:**
+   - Replace `MAGNET_POSITION_MAX_RESISTANCE` with `magnet_max_resistance_pos()` in `resistance_position_set()` (line 229), `resistance_pct_get()` (lines 334–348), and `resistance_pct_set()` (lines 350–382) so all modes respect the active magnet's peak stop and `0..100%` Basic Resistance maps cleanly over `1600..max_res_pos`.
+   - Leave `resistance_positions_validate()` (line 293) validating against `MAGNET_POSITION_MAX_RESISTANCE` (`800u`) so switching `magnet_type` does not invalidate saved `servo_positions_t` presets.
+   - **Bug fix bundled in 13A — `resistance_pct_set()` threshold scale (lines 365–378):** Both callers pass normalized `0.0..1.0` (`wahoo_resistance_pct_decode()` and `ant_fec.c:502` `buffer[7] / 200.0f`), but the current code checks `percent == 0.0f` and `else if (percent > 99.9f)`. Fix to `percent <= 0.0f` → `MAGNET_POSITION_OFF` and `else if (percent >= 0.999f)` → `magnet_max_resistance_pos()`, eliminating out-of-range values for invalid FE-C bytes (`201..255` → `1.005..1.275`) or negative Wahoo values.
+3. **`libraries/irt_common.h` & `main.c`:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u` (`0x21`) and `on_set_parameter()` handler validating `<= MAG_TYPE_SMALL_17MM`, updating `magnet_type` + default `v_pk0` + `version = MAG_CAL_VERSION`, calling `magnet_init()`, and persisting.
+4. **`libraries/calibration.c`:** Swap `CALIBRATION_TARGET_TIME_MAG_ON_MS` at line 728 to `magnet_target_time_mag_on_ms()`, and confirm Mag-ON spin-down automatically uses `active_spec()` and `eddy_speed_factor()`.
+5. **Host tests (`emotion_test/`):**
+   - `libraries/test_magnet.c`: verify `0x00` and `0xFF` both select `MAG_SPEC_LARGE` (`max_res_pos = 800`, `1830 ms`); verify `MAG_TYPE_SMALL_17MM` selects `MAG_SPEC_SMALL` (`max_res_pos = 900` provisional, `MAG_SMALL_V_PK0_MPS`, `2750 ms`); verify `eddy_a_of_x()` saturates flat at `lut[0]` across `800..x_peak`; verify forward/inverse round-trip across `x_peak..1600`, `k_gap` scaling, thermal shift, `TARGET_SPEED_TOO_LOW` clamping in both `magnet_position_thermal()` and `magnet_position_adjust()`, and `0xF5` Byte 7 encoding.
+   - `libraries/test_resistance.c` (or matching resistance suite): verify `resistance_position_set()`, `resistance_pct_get()`, and `resistance_pct_set()` use `magnet_max_resistance_pos()` (including `<= 0.0f`, `0.5f`, `>= 0.999f`, and `> 1.0f` out-of-range inputs for `resistance_pct_set()`), and verify `resistance_positions_validate()` still accepts `800u` when `MAG_TYPE_SMALL_17MM` is active.
+   - `libraries/test_calibration.c`: add Mag-ON spin-down test with `magnet_type = MAG_TYPE_SMALL_17MM` verifying `k_gap ≈ 1.00` recovery on simulated small-magnet coastdowns and `magnet_target_time_mag_on_ms()` Page `0x02` output.
 
-### PWA (`irt_pwa/`)
-1. **Model (`src/model/magnetServoModel.ts`):** Add `MagnetType = 'large' | 'small'`, `MAG_LUT_SMALL_A10`, `MAG_SMALL_V_PK0_MPS`, and thread `magnetType` through `ModelSettings`, `eddyAOfX()`, `thermalVPkMps()`, `magnetResistanceWatts()`, `solveServoForMagWatts()`, and `evaluateOperatingPoint()`.
-2. **Protocol (`src/ant/irtProtocol.ts`):** Decode `magnetType` from Page `0xF5` Byte 7 in `decodeFecMagCal()` and add `encodeFecWriteMagnetType(type)` (`0xF0 / 0x67 / 0x22`).
+### Phase 13A — PWA (`pwa/`)
+1. **Model (`src/model/magnetServoModel.ts`):** Add `MagnetType = 'large' | 'small'`, magnet spec table mirroring firmware (`{ lut, maxResistancePos, vPk0, targetTimeMagOnMs }`), `MAG_LUT_SMALL_A10`, and `MAG_SMALL_V_PK0_MPS`. Thread `magnetType` through `ModelSettings`, `eddyAOfX()`, `thermalVPkMps()`, `magnetResistanceWatts()`, `solveServoForMagWatts()`, `userPosFromBasicPercent()`, and `evaluateOperatingPoint()`.
+2. **Protocol (`src/ant/irtProtocol.ts`):** Decode `magnetType` from Page `0xF5` Byte 7 in `decodeFecMagCal()` and add `encodeFecWriteMagnetType(type)` (`0xF0 / 0x67 / 0x21`).
 3. **UI & Backup:**
-   - **Bench tab (`src/App.tsx`):** Add Large (30 mm) / Small (17 mm) selector with automatic `0xF5` readback verification after write.
+   - **Bench tab (`src/App.tsx`):** Add Large (30 mm) / Small (17 mm) selector with automatic `0xF5` readback verification after write, plus explicit one-click **"Apply Small-Magnet Level Preset"** (`1400..x_peak`).
    - **Model Explorer (`src/components/ServoModelExplorerView.tsx`):** Add Magnet Size toggle (auto-loaded from connected roller's `0xF5`), visually resizing the magnet disc in `MagnetDrumSchematic` (`17 mm` vs `30 mm`) and updating power envelope, LUT curve, and ERG ceiling live!
    - **Settings Backup (`src/ant/settingsBackup.ts`) & Reference (`SettingsReferenceCard.tsx`):** Include `magnetType` in `fec.magCal` backup/restore and document it in Settings Reference.
 4. **Vitest suite:** Update `magnetServoModel.test.ts`, `protocol.test.ts`, and backup tests.
 
-### Python CLIs (`irt_pwa/cli/` & `irt_cli/`)
-- Update `decode_irt_mag_cal()` and `mag-cal` CLI command in both packages to display and optionally set `--magnet-type large|small`, with golden-vector pytest coverage.
+### Phase 13A — Python CLI (`cli/`)
+- Mirror the `{ lut, max_res_pos, v_pk0, target_time_mag_on_ms }` spec in `cli/src/irt_cli/model/`.
+- Update `decode_irt_mag_cal()` and `mag-cal` CLI command to display and optionally set `--magnet-type large|small` (`0xF0 / 0x67 / 0x21`), with golden-vector pytest coverage.
 
-### Verification Sequence
-1. Run §13.5 10-minute Calibration Lab sweep on a physical 17×10 mm roller and fit `MAG_LUT_SMALL_A10` + cold `v_pk0` in `irt/python/model_v2/`.
-2. Firmware: `./docker-build.sh test` and `./docker-build.sh`; confirm flash delta (~66–200 B) and RAM delta (`0 B`).
-3. PWA & CLIs: `npm test`, `npm run build`, and `pytest` in both CLI packages.
-4. On-bike verification on a 17×10 mm roller:
-   - Set `magnet_type = SMALL_17MM`, confirm `0xF5` readback survives power cycle.
+### Verification Sequence (Across 13A → 13B → 13C)
+1. **13A (Software & Provisional Release):**
+   - Fit provisional `MAG_LUT_SMALL_A10` (`900..1600`) & `MAG_SMALL_V_PK0_MPS` from the 2014 corpus in `cli/src/irt_cli/model/`.
+   - Firmware: `./docker-build.sh test`, clean release build, debug build (restore release); confirm flash delta (~100–250 B), RAM delta (`0 B`), zero `__aeabi_d*`.
+   - PWA & CLI: `cd pwa && npm test && npm run build` and `cd cli && uv run pytest`.
+2. **13B (Hardware Sweep on 17×10 mm Roller):**
+   - OTA flash 13A release, set `magnet_type = SMALL_17MM`, confirm `0xF5` readback survives power cycle.
+   - Run the ~10-min Calibration Lab sweep (§13.5) with a reference power meter + Mag-OFF / Mag-ON spin-down; fit final `MAG_LUT_SMALL_A10`, `x_peak`, `MAG_SMALL_V_PK0_MPS`, and `target_time_mag_on_ms` in `cli/src/irt_cli/model/`.
+3. **13C (Data-Only Finalization & Verification Ride):**
+   - Replace provisional constants in `magnet.c`, `magnetServoModel.ts`, and `cli/src/irt_cli/model/` with 13B fit; re-run all tests + clean release build + OTA flash.
    - Run Phase 6 Mag-OFF + Mag-ON spin-down calibration; verify `k_gap` converges cleanly near `1.00`.
    - Ride a 10–15 min verification ride against a reference power meter across low/mid/max resistance and ERG targets (confirming steady RMSE < 10 W and clean `TARGET_SPEED_TOO_LOW` ceiling behavior without inner-rim droop hunting).
