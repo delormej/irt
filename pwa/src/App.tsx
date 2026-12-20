@@ -3028,16 +3028,6 @@ export function App() {
                             onChange={(e) => setDragVal(e.target.value)}
                             style={{ width: '100%' }}
                           />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={0.004}
-                            max={0.035}
-                            step={0.0005}
-                            value={clampSliderValue(dragVal, 0.004, 0.035, 0.015728)}
-                            onChange={(e) => setDragVal(Number(e.target.value).toFixed(4))}
-                            aria-label="Drag coefficient slider"
-                          />
                           {fecDragErr && <span className="md-field-error">{fecDragErr}</span>}
                         </div>
                         <div className="md-cal-slider-item">
@@ -3051,16 +3041,6 @@ export function App() {
                             value={rrVal}
                             onChange={(e) => setRrVal(e.target.value)}
                             style={{ width: '100%' }}
-                          />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={5}
-                            max={30}
-                            step={0.25}
-                            value={clampSliderValue(rrVal, 5, 30, 15.018)}
-                            onChange={(e) => setRrVal(Number(e.target.value).toFixed(2))}
-                            aria-label="Rolling resistance slider"
                           />
                           {fecRrErr && <span className="md-field-error">{fecRrErr}</span>}
                         </div>
@@ -3086,28 +3066,6 @@ export function App() {
                               )
                             }
                             style={{ width: '100%' }}
-                          />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={SERVO_OFFSET_MIN_FEC}
-                            max={SERVO_OFFSET_MAX}
-                            step={1}
-                            value={clampSliderValue(
-                              servoOffset,
-                              SERVO_OFFSET_MIN_FEC,
-                              SERVO_OFFSET_MAX,
-                              0,
-                            )}
-                            onChange={(e) => {
-                              let nextVal = Math.round(Number(e.target.value));
-                              if (nextVal === -1) {
-                                const prevVal = Number(servoOffset);
-                                nextVal = Number.isFinite(prevVal) && prevVal < -1 ? 0 : -2;
-                              }
-                              setServoOffset(String(nextVal));
-                            }}
-                            aria-label="Servo offset slider"
                           />
                           {(fecServoOffsetErr || fecServoOffsetFwErr) && (
                             <span className="md-field-error">
@@ -3187,27 +3145,6 @@ export function App() {
                             onChange={(e) => setWeightInput(e.target.value)}
                             style={{ width: '100%' }}
                           />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={weightUnit === 'lbs' ? 75 : 35}
-                            max={weightUnit === 'lbs' ? 330 : 150}
-                            step={weightUnit === 'lbs' ? 1 : 0.5}
-                            value={clampSliderValue(
-                              weightInput,
-                              weightUnit === 'lbs' ? 75 : 35,
-                              weightUnit === 'lbs' ? 330 : 150,
-                              weightUnit === 'lbs' ? 165 : 75,
-                            )}
-                            onChange={(e) =>
-                              setWeightInput(
-                                weightUnit === 'lbs'
-                                  ? String(Math.round(Number(e.target.value)))
-                                  : Number(e.target.value).toFixed(1),
-                              )
-                            }
-                            aria-label={`Rider weight slider (${weightUnit})`}
-                          />
                           {fecRiderWeightErr && (
                             <span className="md-field-error">{fecRiderWeightErr}</span>
                           )}
@@ -3223,23 +3160,6 @@ export function App() {
                             value={bikeWeightInput}
                             onChange={(e) => setBikeWeightInput(e.target.value)}
                             style={{ width: '100%' }}
-                          />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={0}
-                            max={weightUnit === 'lbs' ? 55 : 25}
-                            step={weightUnit === 'lbs' ? 0.2 : 0.1}
-                            value={clampSliderValue(
-                              bikeWeightInput,
-                              0,
-                              weightUnit === 'lbs' ? 55 : 25,
-                              weightUnit === 'lbs' ? 20 : 9,
-                            )}
-                            onChange={(e) =>
-                              setBikeWeightInput(Number(e.target.value).toFixed(1))
-                            }
-                            aria-label={`Bike weight slider (${weightUnit})`}
                           />
                           {fecBikeWeightErr && (
                             <span className="md-field-error">{fecBikeWeightErr}</span>
@@ -3294,16 +3214,6 @@ export function App() {
                             value={wheelMm}
                             onChange={(e) => setWheelMm(e.target.value)}
                             style={{ width: '100%' }}
-                          />
-                          <input
-                            type="range"
-                            className="md-slider"
-                            min={1000}
-                            max={3000}
-                            step={1}
-                            value={clampSliderValue(wheelMm, 1000, 3000, 2105)}
-                            onChange={(e) => setWheelMm(String(Math.round(Number(e.target.value))))}
-                            aria-label="Wheel size slider (mm)"
                           />
                           <span className="md-field-hint">
                             Circumference (1 rev). Common 700c road:
@@ -3386,24 +3296,6 @@ export function App() {
                           value={gapOffset}
                           onChange={(e) => setGapOffset(e.target.value)}
                           style={{ width: 120 }}
-                        />
-                        <input
-                          type="range"
-                          className="md-slider"
-                          min={-200}
-                          max={200}
-                          step={1}
-                          value={clampSliderValue(gapOffset, -200, 200, 0)}
-                          onChange={(e) => {
-                            let nextVal = Math.round(Number(e.target.value));
-                            if (nextVal === -1) {
-                              const prevVal = Number(gapOffset);
-                              nextVal = Number.isFinite(prevVal) && prevVal < -1 ? 0 : -2;
-                            }
-                            setGapOffset(String(nextVal));
-                          }}
-                          aria-label="Magnet gap offset slider (0.1% steps)"
-                          style={{ flex: '1 1 200px', minWidth: 160 }}
                         />
                         <button
                           type="button"
