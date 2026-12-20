@@ -90,6 +90,14 @@ export const SERVO_LIMITS = {
   PARKED_OFF: 2000,
 } as const;
 
+export const SERVO_CALIBRATION_PRESETS = [
+  { position: SERVO_LIMITS.PARKED_OFF, label: '2000 (Park)', variant: 'outlined' },
+  { position: 1300, label: '1300', variant: 'tonal' },
+  { position: 1150, label: '1150', variant: 'tonal' },
+  { position: 1000, label: '1000', variant: 'tonal' },
+  { position: SERVO_LIMITS.MAX_RESISTANCE, label: '800 (Max)', variant: 'tonal' },
+] as const;
+
 export const MIN_WIND_SPEC_FW = '2.1.5';
 export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
 

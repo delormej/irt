@@ -3,7 +3,7 @@ import {
   BikePowerTelemetry,
   IrtExtraInfo,
   RESISTANCE_MODE_LABELS,
-  SERVO_LIMITS,
+  SERVO_CALIBRATION_PRESETS,
   TrainerMode,
   TrainerTelemetry,
 } from '../ant/irtProtocol';
@@ -607,39 +607,18 @@ export function RideView({
             <label className="md-field-label">
               Quick Servo Stops{trainerMode === 'standard' ? ' · Standard Active' : ''}
             </label>
-            <div className="md-row">
-              <button
-                type="button"
-                className="md-btn md-btn-tonal sm"
-                disabled={controlsDisabled}
-                onClick={() => void onMoveServo(SERVO_LIMITS.MAX_RESISTANCE)}
-              >
-                800 (Max)
-              </button>
-              <button
-                type="button"
-                className="md-btn md-btn-tonal sm"
-                disabled={controlsDisabled}
-                onClick={() => void onMoveServo(1200)}
-              >
-                1200 (Mid)
-              </button>
-              <button
-                type="button"
-                className="md-btn md-btn-tonal sm"
-                disabled={controlsDisabled}
-                onClick={() => void onMoveServo(SERVO_LIMITS.MIN_RESISTANCE)}
-              >
-                1600 (Min)
-              </button>
-              <button
-                type="button"
-                className="md-btn md-btn-outlined sm"
-                disabled={controlsDisabled}
-                onClick={() => void onMoveServo(SERVO_LIMITS.PARKED_OFF)}
-              >
-                2000 (Park)
-              </button>
+            <div className="md-row" aria-label="Calibration servo presets">
+              {SERVO_CALIBRATION_PRESETS.map((preset) => (
+                <button
+                  key={preset.position}
+                  type="button"
+                  className={`md-btn md-btn-${preset.variant} sm`}
+                  disabled={controlsDisabled}
+                  onClick={() => void onMoveServo(preset.position)}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>

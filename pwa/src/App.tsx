@@ -5,6 +5,7 @@ import {
   AntPage,
   DeviceType,
   RESISTANCE_MODE_LABELS,
+  SERVO_CALIBRATION_PRESETS,
   SERVO_LIMITS,
   TrainerMode,
   resistanceModeToTrainerMode,
@@ -2511,48 +2512,25 @@ export function App() {
                     >
                       Move Servo
                     </button>
-                    <button
-                      type="button"
-                      className="md-btn md-btn-tonal sm"
-                      onClick={() => {
-                        servoEditingRef.current = false;
-                        setServoInput(SERVO_LIMITS.MAX_RESISTANCE);
-                        void ant
-                          .moveServo(SERVO_LIMITS.MAX_RESISTANCE)
-                          .then(scheduleServoSync, () => {});
-                      }}
-                      disabled={!ant.activeDevice || ant.busy}
-                    >
-                      800 (Max)
-                    </button>
-                    <button
-                      type="button"
-                      className="md-btn md-btn-tonal sm"
-                      onClick={() => {
-                        servoEditingRef.current = false;
-                        setServoInput(SERVO_LIMITS.MIN_RESISTANCE);
-                        void ant
-                          .moveServo(SERVO_LIMITS.MIN_RESISTANCE)
-                          .then(scheduleServoSync, () => {});
-                      }}
-                      disabled={!ant.activeDevice || ant.busy}
-                    >
-                      1600 (Min)
-                    </button>
-                    <button
-                      type="button"
-                      className="md-btn md-btn-outlined sm"
-                      onClick={() => {
-                        servoEditingRef.current = false;
-                        setServoInput(SERVO_LIMITS.PARKED_OFF);
-                        void ant
-                          .moveServo(SERVO_LIMITS.PARKED_OFF)
-                          .then(scheduleServoSync, () => {});
-                      }}
-                      disabled={!ant.activeDevice || ant.busy}
-                    >
-                      2000 (Park)
-                    </button>
+                  </div>
+                  <div className="md-row" aria-label="Calibration servo presets">
+                    {SERVO_CALIBRATION_PRESETS.map((preset) => (
+                      <button
+                        key={preset.position}
+                        type="button"
+                        className={`md-btn md-btn-${preset.variant} sm`}
+                        onClick={() => {
+                          servoEditingRef.current = false;
+                          setServoInput(preset.position);
+                          void ant
+                            .moveServo(preset.position)
+                            .then(scheduleServoSync, () => {});
+                        }}
+                        disabled={!ant.activeDevice || ant.busy}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                   </div>
                   {servoErr && <span className="md-field-error">{servoErr}</span>}
                 </div>
