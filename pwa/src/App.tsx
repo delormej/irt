@@ -150,7 +150,7 @@ function getSignalInfo(device: {
   return null;
 }
 
-type NavTab = 'ride' | 'calibration' | 'explorer' | 'bench';
+type NavTab = 'ride' | 'calibration' | 'explorer' | 'bench' | 'firmware';
 type ThemeMode = 'dark' | 'light';
 
 const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; title: string }[] = [
@@ -168,6 +168,12 @@ const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; title: string 
     title: 'Magnet Servo Model Explorer',
   },
   { id: 'bench', label: 'Bench & Settings', shortLabel: 'Bench', title: 'Bench & Settings' },
+  {
+    id: 'firmware',
+    label: 'Firmware Update',
+    shortLabel: 'Firmware',
+    title: 'Firmware Update',
+  },
 ];
 
 const WHEEL_SIZE_PRESETS = [
@@ -366,8 +372,9 @@ export function App() {
   const [pmSmoothing, setPmSmoothing] = useState('4');
   const [pmMinSpeed, setPmMinSpeed] = useState('0.0');
 
-  // Log filter
+  // Log filter & collapsed state
   const [logFilter, setLogFilter] = useState<'all' | 'tx' | 'irt' | 'pm'>('all');
+  const [packetLogExpanded, setPacketLogExpanded] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   // BLE DFU firmware update state (bootloader v1.3+ custom Inside Ride UUID)
@@ -812,6 +819,7 @@ export function App() {
     if (id === 'ride') return <BikeIcon size={22} />;
     if (id === 'calibration') return <ScienceIcon size={22} />;
     if (id === 'explorer') return <InsightsIcon size={22} />;
+    if (id === 'firmware') return <MemoryIcon size={22} />;
     return <TuneIcon size={22} />;
   };
 
@@ -2123,6 +2131,284 @@ export function App() {
               weightUnit={weightUnit}
               onWeightUnitChange={handleWeightUnitChange}
             />
+          ) : activeTab === 'firmware' ? (
+            <div className="md-stack">
+              <section className="md-card">
+                <div className="md-card-header">
+                  <div className="md-card-title-group">
+                    <span className="md-card-icon">
+                      <BluetoothIcon size={22} />
+                    </span>
+                    <h2>Firmware Update (BLE DFU · Bootloader v1.3+)</h2>
+                  </div>
+                  <div className="md-row">
+                    {dfuFlashing && wakeLock.active && (
+                      <span className="md-chip ok">Screen Awake</span>
+                    )}
+                    <span className={`md-chip ${webBleSupported ? 'ok' : 'warn'}`}>
+                      <BluetoothIcon size={16} />
+                      {webBleSupported ? 'Web Bluetooth Ready' : 'Web Bluetooth Unavailable'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="md-metrics">
+                  <div className="md-metric">
+                    <div className="md-metric-label">Current Firmware</div>
+                    <div className="md-metric-value">{ant.productInfo?.swRevision ?? '—'}</div>
+                  </div>
+                  <div className="md-metric">
+                    <div className="md-metric-label">Serial</div>
+                    <div className="md-metric-value">
+                      {ant.productInfo ? ant.productInfo.serialNumber : '—'}
+                    </div>
+                  </div>
+                  <div className="md-metric">
+                    <div className="md-metric-label">HW / Model</div>
+                    <div className="md-metric-value">
+                      {ant.manufacturerInfo
+                        ? `${ant.manufacturerInfo.hwRevision} / ${ant.manufacturerInfo.modelNumber}`
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <p className="md-muted" style={{ margin: 0, fontSize: '0.875rem' }}>
+                  Step 1 uses the ANT+ connection above to reboot the roller into DFU mode. Step 2
+                  flashes over Web Bluetooth and works without ANT+ if the roller is already in DFU
+                  mode.
+                </p>
+
+                {!webBleSupported && (
+                  <div className="md-banner error">
+                    <span className="md-banner-icon">
+                      <WarningIcon size={18} />
+                    </span>
+                    <span>
+                      Web Bluetooth is disabled in this browser. On Linux Chromium, enable{' '}
+                      <code>chrome://flags/#enable-web-bluetooth</code> and restart (on Android
+                      Chrome it works out of the box).
+                    </span>
+                  </div>
+                )}
+
+                {dfuError && (
+                  <div className="md-banner error">
+                    <span className="md-banner-icon">
+                      <WarningIcon size={18} />
+                    </span>
+                    <div>
+                      <div>{dfuError}</div>
+                      {dfuFallbackUrl && (
+                        <div style={{ marginTop: 6 }}>
+                          <a
+                            href={dfuFallbackUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ fontWeight: 600 }}
+                          >
+                            Download .zip directly from GitHub
+                          </a>{' '}
+                          and then switch to <strong>Local File</strong> to load it.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {ghWarning && dfuSource === 'github' && (
+                  <div className="md-banner warn">
+                    <span className="md-banner-icon">
+                      <WarningIcon size={18} />
+                    </span>
+                    <span>{ghWarning}</span>
+                  </div>
+                )}
+
+                <div className="md-row">
+                  <div className="md-segmented" role="group" aria-label="DFU firmware source">
+                    <button
+                      type="button"
+                      className={`md-segmented-btn ${dfuSource === 'local' ? 'selected' : ''}`}
+                      disabled={dfuFlashing || ghDownloading}
+                      onClick={() => {
+                        setDfuSource('local');
+                        setDfuError(null);
+                        setDfuFallbackUrl(null);
+                      }}
+                    >
+                      {dfuSource === 'local' && <CheckIcon size={16} />}
+                      Local File
+                    </button>
+                    <button
+                      type="button"
+                      className={`md-segmented-btn ${dfuSource === 'github' ? 'selected' : ''}`}
+                      disabled={dfuFlashing || ghDownloading}
+                      onClick={() => setDfuSource('github')}
+                    >
+                      {dfuSource === 'github' && <CheckIcon size={16} />}
+                      GitHub Releases ({IRT_GITHUB_SLUG})
+                    </button>
+                  </div>
+
+                  {dfuSource === 'github' && (
+                    <>
+                      <button
+                        type="button"
+                        className="md-btn md-btn-tonal sm"
+                        disabled={ghLoadingList || ghDownloading || dfuFlashing}
+                        onClick={() => void loadGithubReleases()}
+                      >
+                        {ghLoadingList ? 'Checking…' : 'Refresh'}
+                      </button>
+                      <a
+                        href={IRT_RELEASES_PAGE_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="md-btn md-btn-text sm"
+                      >
+                        View releases ↗
+                      </a>
+                    </>
+                  )}
+                </div>
+
+                {dfuSource === 'local' ? (
+                  <div className="md-row">
+                    <input
+                      type="file"
+                      className="md-file-input"
+                      accept=".zip,.bin"
+                      disabled={dfuFlashing}
+                      onChange={(e) => void handleDfuFileChange(e.target.files?.[0] ?? null)}
+                    />
+                  </div>
+                ) : ghLoadingList && ghReleases.length === 0 ? (
+                  <div className="md-muted">
+                    Fetching releases from github.com/{IRT_GITHUB_SLUG}…
+                  </div>
+                ) : ghReleases.length === 0 ? (
+                  <div className="md-muted">
+                    No published releases with <code>.zip</code> DFU binaries found in{' '}
+                    <a href={IRT_RELEASES_PAGE_URL} target="_blank" rel="noreferrer">
+                      github.com/{IRT_GITHUB_SLUG}/releases
+                    </a>
+                    .
+                  </div>
+                ) : (
+                  <div className="md-row">
+                    <select
+                      className="md-select"
+                      value={selectedGhRelease?.tagName ?? ''}
+                      disabled={ghDownloading || dfuFlashing}
+                      onChange={(e) => {
+                        const nextTag = e.target.value;
+                        setSelectedReleaseTag(nextTag);
+                        const nextRel = ghReleases.find((r) => r.tagName === nextTag);
+                        setSelectedAssetName(nextRel?.assets[0]?.name ?? '');
+                      }}
+                    >
+                      {ghReleases.map((rel) => {
+                        const dateTag = rel.publishedAt ? ` · ${rel.publishedAt.slice(0, 10)}` : '';
+                        const preTag = rel.prerelease ? ' (pre-release)' : '';
+                        const label =
+                          rel.name && rel.name !== rel.tagName
+                            ? `${rel.tagName} — ${rel.name}${dateTag}${preTag}`
+                            : `${rel.tagName}${dateTag}${preTag}`;
+                        return (
+                          <option key={rel.tagName} value={rel.tagName}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                    </select>
+
+                    {selectedGhRelease && selectedGhRelease.assets.length > 1 ? (
+                      <select
+                        className="md-select"
+                        value={selectedGhAsset?.name ?? ''}
+                        disabled={ghDownloading || dfuFlashing}
+                        onChange={(e) => setSelectedAssetName(e.target.value)}
+                      >
+                        {selectedGhRelease.assets.map((asset) => (
+                          <option key={asset.name} value={asset.name}>
+                            {asset.name} ({formatBytes(asset.size)})
+                          </option>
+                        ))}
+                      </select>
+                    ) : selectedGhAsset ? (
+                      <span className="md-muted">
+                        <code>{selectedGhAsset.name}</code> ({formatBytes(selectedGhAsset.size)})
+                      </span>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      className="md-btn md-btn-tonal sm"
+                      disabled={!selectedGhAsset || ghDownloading || dfuFlashing}
+                      onClick={() => void handleLoadGithubAsset()}
+                    >
+                      {ghDownloading ? 'Downloading…' : 'Load .zip'}
+                    </button>
+                  </div>
+                )}
+
+                <div className="md-row">
+                  <button
+                    type="button"
+                    className="md-btn md-btn-danger"
+                    disabled={!ant.activeDevice || ant.busy || dfuFlashing || ghDownloading}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Reboot the roller into BLE DFU bootloader mode? (ANT+ will disconnect while in DFU mode.)',
+                        )
+                      ) {
+                        void ant.enterDfu();
+                      }
+                    }}
+                  >
+                    1. Reboot to DFU (ANT+)
+                  </button>
+                  <button
+                    type="button"
+                    className="md-btn md-btn-filled"
+                    disabled={!dfuPackage || !webBleSupported || dfuFlashing || ghDownloading}
+                    onClick={() => void handleFlashDfu()}
+                  >
+                    <BluetoothIcon size={18} />
+                    {dfuFlashing ? 'Flashing…' : '2. Connect BLE & Flash'}
+                  </button>
+                </div>
+
+                {dfuPackage && (
+                  <div className="md-muted">
+                    Loaded <strong>{dfuPackage.fileName}</strong> ({dfuPackage.source.toUpperCase()}
+                    ) · Firmware: <code>{dfuPackage.firmware.length.toLocaleString()} bytes</code> ·
+                    Init packet: <code>{dfuPackage.initPacket.length} bytes</code> · CRC16:{' '}
+                    <code>0x{dfuPackage.crc16.toString(16).toUpperCase().padStart(4, '0')}</code>
+                  </div>
+                )}
+
+                {dfuProgress && (
+                  <div className="md-stack" style={{ gap: 8 }}>
+                    <div
+                      className="md-progress-track"
+                      role="progressbar"
+                      aria-valuenow={dfuProgress.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className="md-progress-fill"
+                        style={{ width: `${dfuProgress.percent}%` }}
+                      />
+                    </div>
+                    <div className="md-muted">{dfuProgress.message}</div>
+                  </div>
+                )}
+              </section>
+            </div>
           ) : (
             <div className="md-grid">
               {/* 1. Servo & Resistance Mode */}
@@ -2663,14 +2949,14 @@ export function App() {
                 canRequestStatus={Boolean(ant.activeDevice) && !ant.busy && !isSpinDownActive}
               />
 
-              {/* 3. Firmware & Calibration */}
+              {/* 3. Device Settings */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
                   <div className="md-card-title-group">
                     <span className="md-card-icon">
                       <MemoryIcon size={22} />
                     </span>
-                    <h2>Firmware &amp; Calibration</h2>
+                    <h2>Device Settings</h2>
                   </div>
                   <div className="md-row">
                     <button
@@ -3398,257 +3684,7 @@ export function App() {
                 onClose={() => setShowSettingsRef(false)}
               />
 
-              {/* 4. Firmware Update (BLE DFU — Bootloader v1.3+) */}
-              <section className="md-card md-span-2">
-                <div className="md-card-header">
-                  <div className="md-card-title-group">
-                    <span className="md-card-icon">
-                      <BluetoothIcon size={22} />
-                    </span>
-                    <h2>Firmware Update (BLE DFU · Bootloader v1.3+)</h2>
-                  </div>
-                  <div className="md-row">
-                    {dfuFlashing && wakeLock.active && (
-                      <span className="md-chip ok">Screen Awake</span>
-                    )}
-                    <span className={`md-chip ${webBleSupported ? 'ok' : 'warn'}`}>
-                      <BluetoothIcon size={16} />
-                      {webBleSupported ? 'Web Bluetooth Ready' : 'Web Bluetooth Unavailable'}
-                    </span>
-                  </div>
-                </div>
-
-                {!webBleSupported && (
-                  <div className="md-banner error">
-                    <span className="md-banner-icon">
-                      <WarningIcon size={18} />
-                    </span>
-                    <span>
-                      Web Bluetooth is disabled in this browser. On Linux Chromium, enable{' '}
-                      <code>chrome://flags/#enable-web-bluetooth</code> and restart (on Android
-                      Chrome it works out of the box).
-                    </span>
-                  </div>
-                )}
-
-                {dfuError && (
-                  <div className="md-banner error">
-                    <span className="md-banner-icon">
-                      <WarningIcon size={18} />
-                    </span>
-                    <div>
-                      <div>{dfuError}</div>
-                      {dfuFallbackUrl && (
-                        <div style={{ marginTop: 6 }}>
-                          <a
-                            href={dfuFallbackUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ fontWeight: 600 }}
-                          >
-                            Download .zip directly from GitHub
-                          </a>{' '}
-                          and then switch to <strong>Local File</strong> to load it.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {ghWarning && dfuSource === 'github' && (
-                  <div className="md-banner warn">
-                    <span className="md-banner-icon">
-                      <WarningIcon size={18} />
-                    </span>
-                    <span>{ghWarning}</span>
-                  </div>
-                )}
-
-                <div className="md-row">
-                  <div className="md-segmented" role="group" aria-label="DFU firmware source">
-                    <button
-                      type="button"
-                      className={`md-segmented-btn ${dfuSource === 'local' ? 'selected' : ''}`}
-                      disabled={dfuFlashing || ghDownloading}
-                      onClick={() => {
-                        setDfuSource('local');
-                        setDfuError(null);
-                        setDfuFallbackUrl(null);
-                      }}
-                    >
-                      {dfuSource === 'local' && <CheckIcon size={16} />}
-                      Local File
-                    </button>
-                    <button
-                      type="button"
-                      className={`md-segmented-btn ${dfuSource === 'github' ? 'selected' : ''}`}
-                      disabled={dfuFlashing || ghDownloading}
-                      onClick={() => setDfuSource('github')}
-                    >
-                      {dfuSource === 'github' && <CheckIcon size={16} />}
-                      GitHub Releases ({IRT_GITHUB_SLUG})
-                    </button>
-                  </div>
-
-                  {dfuSource === 'github' && (
-                    <>
-                      <button
-                        type="button"
-                        className="md-btn md-btn-tonal sm"
-                        disabled={ghLoadingList || ghDownloading || dfuFlashing}
-                        onClick={() => void loadGithubReleases()}
-                      >
-                        {ghLoadingList ? 'Checking…' : 'Refresh'}
-                      </button>
-                      <a
-                        href={IRT_RELEASES_PAGE_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="md-btn md-btn-text sm"
-                      >
-                        View releases ↗
-                      </a>
-                    </>
-                  )}
-                </div>
-
-                {dfuSource === 'local' ? (
-                  <div className="md-row">
-                    <input
-                      type="file"
-                      className="md-file-input"
-                      accept=".zip,.bin"
-                      disabled={dfuFlashing}
-                      onChange={(e) => void handleDfuFileChange(e.target.files?.[0] ?? null)}
-                    />
-                  </div>
-                ) : ghLoadingList && ghReleases.length === 0 ? (
-                  <div className="md-muted">
-                    Fetching releases from github.com/{IRT_GITHUB_SLUG}…
-                  </div>
-                ) : ghReleases.length === 0 ? (
-                  <div className="md-muted">
-                    No published releases with <code>.zip</code> DFU binaries found in{' '}
-                    <a href={IRT_RELEASES_PAGE_URL} target="_blank" rel="noreferrer">
-                      github.com/{IRT_GITHUB_SLUG}/releases
-                    </a>
-                    .
-                  </div>
-                ) : (
-                  <div className="md-row">
-                    <select
-                      className="md-select"
-                      value={selectedGhRelease?.tagName ?? ''}
-                      disabled={ghDownloading || dfuFlashing}
-                      onChange={(e) => {
-                        const nextTag = e.target.value;
-                        setSelectedReleaseTag(nextTag);
-                        const nextRel = ghReleases.find((r) => r.tagName === nextTag);
-                        setSelectedAssetName(nextRel?.assets[0]?.name ?? '');
-                      }}
-                    >
-                      {ghReleases.map((rel) => {
-                        const dateTag = rel.publishedAt ? ` · ${rel.publishedAt.slice(0, 10)}` : '';
-                        const preTag = rel.prerelease ? ' (pre-release)' : '';
-                        const label =
-                          rel.name && rel.name !== rel.tagName
-                            ? `${rel.tagName} — ${rel.name}${dateTag}${preTag}`
-                            : `${rel.tagName}${dateTag}${preTag}`;
-                        return (
-                          <option key={rel.tagName} value={rel.tagName}>
-                            {label}
-                          </option>
-                        );
-                      })}
-                    </select>
-
-                    {selectedGhRelease && selectedGhRelease.assets.length > 1 ? (
-                      <select
-                        className="md-select"
-                        value={selectedGhAsset?.name ?? ''}
-                        disabled={ghDownloading || dfuFlashing}
-                        onChange={(e) => setSelectedAssetName(e.target.value)}
-                      >
-                        {selectedGhRelease.assets.map((asset) => (
-                          <option key={asset.name} value={asset.name}>
-                            {asset.name} ({formatBytes(asset.size)})
-                          </option>
-                        ))}
-                      </select>
-                    ) : selectedGhAsset ? (
-                      <span className="md-muted">
-                        <code>{selectedGhAsset.name}</code> ({formatBytes(selectedGhAsset.size)})
-                      </span>
-                    ) : null}
-
-                    <button
-                      type="button"
-                      className="md-btn md-btn-tonal sm"
-                      disabled={!selectedGhAsset || ghDownloading || dfuFlashing}
-                      onClick={() => void handleLoadGithubAsset()}
-                    >
-                      {ghDownloading ? 'Downloading…' : 'Load .zip'}
-                    </button>
-                  </div>
-                )}
-
-                <div className="md-row">
-                  <button
-                    type="button"
-                    className="md-btn md-btn-danger"
-                    disabled={!ant.activeDevice || ant.busy || dfuFlashing || ghDownloading}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          'Reboot the roller into BLE DFU bootloader mode? (ANT+ will disconnect while in DFU mode.)',
-                        )
-                      ) {
-                        void ant.enterDfu();
-                      }
-                    }}
-                  >
-                    1. Reboot to DFU (ANT+)
-                  </button>
-                  <button
-                    type="button"
-                    className="md-btn md-btn-filled"
-                    disabled={!dfuPackage || !webBleSupported || dfuFlashing || ghDownloading}
-                    onClick={() => void handleFlashDfu()}
-                  >
-                    <BluetoothIcon size={18} />
-                    {dfuFlashing ? 'Flashing…' : '2. Connect BLE & Flash'}
-                  </button>
-                </div>
-
-                {dfuPackage && (
-                  <div className="md-muted">
-                    Loaded <strong>{dfuPackage.fileName}</strong> ({dfuPackage.source.toUpperCase()}
-                    ) · Firmware: <code>{dfuPackage.firmware.length.toLocaleString()} bytes</code> ·
-                    Init packet: <code>{dfuPackage.initPacket.length} bytes</code> · CRC16:{' '}
-                    <code>0x{dfuPackage.crc16.toString(16).toUpperCase().padStart(4, '0')}</code>
-                  </div>
-                )}
-
-                {dfuProgress && (
-                  <div className="md-stack" style={{ gap: 8 }}>
-                    <div
-                      className="md-progress-track"
-                      role="progressbar"
-                      aria-valuenow={dfuProgress.percent}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <div
-                        className="md-progress-fill"
-                        style={{ width: `${dfuProgress.percent}%` }}
-                      />
-                    </div>
-                    <div className="md-muted">{dfuProgress.message}</div>
-                  </div>
-                )}
-              </section>
-
-              {/* 4b. Advanced Debug (collapsed by default) */}
+              {/* 4. Advanced Debug (collapsed by default) */}
               <section className="md-card md-span-2">
                 <details>
                   <summary
@@ -3690,10 +3726,16 @@ export function App() {
                 </details>
               </section>
 
-              {/* 5. Raw ANT+ Packet Log */}
+              {/* 5. Raw ANT+ Packet Log (collapsed by default) */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
-                  <div className="md-card-title-group">
+                  <button
+                    type="button"
+                    className="md-scan-card-toggle"
+                    aria-expanded={packetLogExpanded}
+                    aria-controls="raw-packet-log-panel"
+                    onClick={() => setPacketLogExpanded((prev) => !prev)}
+                  >
                     <span className="md-card-icon">
                       <TerminalIcon size={22} />
                     </span>
@@ -3704,7 +3746,15 @@ export function App() {
                         {ant.recordingMode === 'stream' ? 'Streaming' : 'Buffered'}
                       </span>
                     )}
-                  </div>
+                    {!packetLogExpanded && ant.logPaused && (
+                      <span className="md-chip warn">Paused</span>
+                    )}
+                    <span
+                      className={`md-scan-chevron ${packetLogExpanded ? 'expanded' : ''}`}
+                    >
+                      <ChevronDownIcon size={18} />
+                    </span>
+                  </button>
                   <div className="md-row">
                     {!ant.recording ? (
                       <button
@@ -3726,71 +3776,79 @@ export function App() {
                         Stop &amp; Save
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="md-btn md-btn-tonal sm"
-                      onClick={() => ant.setLogPaused(!ant.logPaused)}
-                    >
-                      {ant.logPaused ? 'Resume' : 'Pause'}
-                    </button>
-                    <button
-                      type="button"
-                      className="md-btn md-btn-text sm"
-                      onClick={ant.clearLogs}
-                    >
-                      Clear
-                    </button>
+                    {packetLogExpanded && (
+                      <>
+                        <button
+                          type="button"
+                          className="md-btn md-btn-tonal sm"
+                          onClick={() => ant.setLogPaused(!ant.logPaused)}
+                        >
+                          {ant.logPaused ? 'Resume' : 'Pause'}
+                        </button>
+                        <button
+                          type="button"
+                          className="md-btn md-btn-text sm"
+                          onClick={ant.clearLogs}
+                        >
+                          Clear
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* M3 Filter Chips for Packet Log */}
-                <div className="md-row" role="group" aria-label="Filter packet log">
-                  {(
-                    [
-                      ['all', 'All packets'],
-                      ['irt', 'IRT & Calibration'],
-                      ['pm', 'Power Meter (Ch 1)'],
-                      ['tx', 'TX only'],
-                    ] as const
-                  ).map(([value, label]) => {
-                    const selected = logFilter === value;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        className={`md-filter-chip ${selected ? 'selected' : ''}`}
-                        aria-pressed={selected}
-                        onClick={() => setLogFilter(value)}
-                      >
-                        {selected && <CheckIcon size={16} />}
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {packetLogExpanded && (
+                  <div id="raw-packet-log-panel" className="md-stack" style={{ gap: 12 }}>
+                    {/* M3 Filter Chips for Packet Log */}
+                    <div className="md-row" role="group" aria-label="Filter packet log">
+                      {(
+                        [
+                          ['all', 'All packets'],
+                          ['irt', 'IRT & Calibration'],
+                          ['pm', 'Power Meter (Ch 1)'],
+                          ['tx', 'TX only'],
+                        ] as const
+                      ).map(([value, label]) => {
+                        const selected = logFilter === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            className={`md-filter-chip ${selected ? 'selected' : ''}`}
+                            aria-pressed={selected}
+                            onClick={() => setLogFilter(value)}
+                          >
+                            {selected && <CheckIcon size={16} />}
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                <div className="md-log-box">
-                  {visibleLogs.length === 0 ? (
-                    <div className="md-muted">No packets logged yet.</div>
-                  ) : (
-                    visibleLogs.map((entry) => (
-                      <div className="md-log-line" key={entry.id}>
-                        <span className="md-muted">
-                          {new Date(entry.timestampMs).toISOString().slice(11, 23)}
-                        </span>
-                        <span className={entry.direction === 'TX' ? 'md-log-tx' : 'md-log-rx'}>
-                          {entry.direction}
-                        </span>
-                        <span className="md-muted">
-                          {entry.channel === ANT_CHANNEL_POWER_METER ? 'PM' : 'IRT'}
-                        </span>
-                        <span>p=0x{entry.page.toString(16).toUpperCase().padStart(2, '0')}</span>
-                        <span>[{formatHex(entry.data)}]</span>
-                        {entry.note && <span className="md-muted">— {entry.note}</span>}
-                      </div>
-                    ))
-                  )}
-                </div>
+                    <div className="md-log-box">
+                      {visibleLogs.length === 0 ? (
+                        <div className="md-muted">No packets logged yet.</div>
+                      ) : (
+                        visibleLogs.map((entry) => (
+                          <div className="md-log-line" key={entry.id}>
+                            <span className="md-muted">
+                              {new Date(entry.timestampMs).toISOString().slice(11, 23)}
+                            </span>
+                            <span className={entry.direction === 'TX' ? 'md-log-tx' : 'md-log-rx'}>
+                              {entry.direction}
+                            </span>
+                            <span className="md-muted">
+                              {entry.channel === ANT_CHANNEL_POWER_METER ? 'PM' : 'IRT'}
+                            </span>
+                            <span>p=0x{entry.page.toString(16).toUpperCase().padStart(2, '0')}</span>
+                            <span>[{formatHex(entry.data)}]</span>
+                            {entry.note && <span className="md-muted">— {entry.note}</span>}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </section>
             </div>
           )}
