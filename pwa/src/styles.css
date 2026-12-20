@@ -2035,6 +2035,103 @@ fieldset.md-field-group:disabled {
   color: color-mix(in srgb, var(--md-sys-color-on-tertiary-container) 80%, transparent);
 }
 
+.md-metric.erg-card {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.md-metric.erg-card .md-metric-label,
+.md-metric.erg-card .md-metric-sub,
+.md-metric.erg-card .md-unit {
+  color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 82%, transparent);
+}
+
+.md-metric.erg-card .md-metric-value.hero {
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.md-metric-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.md-metric-header-row .md-chip.sm {
+  min-height: 20px;
+  padding: 0 7px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.md-erg-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 16%, transparent);
+  margin: 4px 0 2px;
+  overflow: visible;
+}
+
+.md-erg-track-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-ext-color-success) 32%, transparent);
+}
+
+.md-erg-track-center {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 55%, transparent);
+}
+
+.md-erg-track-fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 999px;
+  background: var(--md-sys-color-on-secondary-container);
+  transition: left 160ms ease, width 160ms ease;
+}
+
+.md-erg-track-marker {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--md-sys-color-secondary-container);
+  background: var(--md-sys-color-on-secondary-container);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: left 160ms ease;
+}
+
+.md-erg-track-fill.tone-success,
+.md-erg-track-marker.tone-success {
+  background: var(--md-ext-color-success);
+}
+
+.md-erg-track-fill.tone-warning,
+.md-erg-track-marker.tone-warning {
+  background: var(--md-ext-color-warning);
+}
+
+.md-erg-track-fill.tone-danger,
+.md-erg-track-marker.tone-danger {
+  background: var(--md-sys-color-error);
+}
+
 .md-metric-label {
   font-size: 0.75rem;
   font-weight: 500;

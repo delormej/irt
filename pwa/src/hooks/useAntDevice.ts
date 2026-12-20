@@ -32,6 +32,7 @@ import {
   ManufacturerInfo,
   ProductInfo,
   SpinDownUiStage,
+  TrainerMode,
   TrainerTelemetry,
   accumulateRollover8,
   decodeBatteryStatus,
@@ -70,6 +71,8 @@ import {
   encodeToggleCharger,
   encodeTrackResistance,
   encodeWindResistance,
+  isPowerOnErgTarget,
+  resistanceModeToTrainerMode,
   supportsNegativeServoOffset,
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
@@ -519,6 +522,7 @@ export interface RideSample {
   cadenceRpm: number | null;
   servoPos: number | null;
   target: number | null;
+  mode: TrainerMode | null;
 }
 
 export interface RideStats {
@@ -528,6 +532,8 @@ export interface RideStats {
   powerAvg10s: number;
   powerAvg30s: number;
   maxPowerW: number;
+  ergSamplesTotal: number;
+  ergSamplesOnTarget: number;
 }
 
 const MAX_LOG_ENTRIES = 200;
@@ -573,6 +579,8 @@ export function useAntDevice() {
     powerAvg10s: 0,
     powerAvg30s: 0,
     maxPowerW: 0,
+    ergSamplesTotal: 0,
+    ergSamplesOnTarget: 0,
   });
 
   // Refs for rollover accumulation & 1 Hz ride chart sampling
@@ -581,6 +589,8 @@ export function useAntDevice() {
   const accumElapsedQtrRef = useRef(0);
   const accumDistMetersRef = useRef(0);
   const maxPowerRef = useRef(0);
+  const ergSamplesTotalRef = useRef(0);
+  const ergSamplesOnTargetRef = useRef(0);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
   const latestExtraRef = useRef<IrtExtraInfo | null>(null);
   const powerHistoryRef = useRef<Array<{ t: number; w: number }>>([]);
@@ -858,6 +868,8 @@ export function useAntDevice() {
     accumElapsedQtrRef.current = 0;
     accumDistMetersRef.current = 0;
     maxPowerRef.current = 0;
+    ergSamplesTotalRef.current = 0;
+    ergSamplesOnTargetRef.current = 0;
     powerHistoryRef.current = [];
     lastSampleMsRef.current = 0;
     setRideSamples([]);
@@ -868,6 +880,8 @@ export function useAntDevice() {
       powerAvg10s: 0,
       powerAvg30s: 0,
       maxPowerW: 0,
+      ergSamplesTotal: 0,
+      ergSamplesOnTarget: 0,
     });
   }, []);
 
@@ -899,17 +913,17 @@ export function useAntDevice() {
       return count > 0 ? Math.round(sum / count) : 0;
     };
 
-    setRideStats({
-      elapsedSeconds: accumElapsedQtrRef.current / 4,
-      distanceMeters: accumDistMetersRef.current,
-      powerAvg3s: avgWindow(3),
-      powerAvg10s: avgWindow(10),
-      powerAvg30s: avgWindow(30),
-      maxPowerW: maxPowerRef.current,
-    });
+    const powerAvg3s = avgWindow(3);
 
     if (now - lastSampleMsRef.current >= 1000) {
       lastSampleMsRef.current = now;
+      const mode = resistanceModeToTrainerMode(ex?.resistanceMode);
+      if (mode === 'erg' && ex?.target !== undefined && t.instantPowerW !== undefined) {
+        ergSamplesTotalRef.current += 1;
+        if (isPowerOnErgTarget(powerAvg3s, ex.target)) {
+          ergSamplesOnTargetRef.current += 1;
+        }
+      }
       const pmCadence =
         pmConnectionStateRef.current === 'connected'
           ? pmLatestTelemetryRef.current?.cadenceRpm
@@ -921,12 +935,24 @@ export function useAntDevice() {
         cadenceRpm: pmCadence ?? t.cadenceRpm ?? null,
         servoPos: ex?.servoPosition ?? null,
         target: ex?.target ?? null,
+        mode,
       };
       setRideSamples((prev) => {
         const next = [...prev, sample];
         return next.length > MAX_RIDE_SAMPLES ? next.slice(next.length - MAX_RIDE_SAMPLES) : next;
       });
     }
+
+    setRideStats({
+      elapsedSeconds: accumElapsedQtrRef.current / 4,
+      distanceMeters: accumDistMetersRef.current,
+      powerAvg3s,
+      powerAvg10s: avgWindow(10),
+      powerAvg30s: avgWindow(30),
+      maxPowerW: maxPowerRef.current,
+      ergSamplesTotal: ergSamplesTotalRef.current,
+      ergSamplesOnTarget: ergSamplesOnTargetRef.current,
+    });
   }, []);
 
   const handlePage = useCallback(

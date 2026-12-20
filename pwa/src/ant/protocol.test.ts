@@ -47,6 +47,8 @@ import {
   resistanceModeToTrainerMode,
   supportsNegativeServoOffset,
   supportsStandardWindSpeed,
+  getErgOnTargetToleranceW,
+  isPowerOnErgTarget,
 } from './irtProtocol';
 
 describe('ANT serial framer', () => {
@@ -100,6 +102,17 @@ describe('IRT FE-C protocol decoders', () => {
     expect(resistanceModeToTrainerMode(4)).toBeNull();
   });
 
+  it('computes ERG on-target tolerance band and checks power membership', () => {
+    expect(getErgOnTargetToleranceW(0)).toBe(5);
+    expect(getErgOnTargetToleranceW(60)).toBe(5);
+    expect(getErgOnTargetToleranceW(200)).toBe(10);
+    expect(isPowerOnErgTarget(210, 200)).toBe(true);
+    expect(isPowerOnErgTarget(190, 200)).toBe(true);
+    expect(isPowerOnErgTarget(211, 200)).toBe(false);
+    expect(isPowerOnErgTarget(55, 60)).toBe(true);
+    expect(isPowerOnErgTarget(54, 60)).toBe(false);
+  });
+
   it('decodes product info (firmware 2.0.1, serial 0x3B152846)', () => {
     const prod = decodeProductInfo([0x51, 0xff, 0x01, 0x20, 0x46, 0x28, 0x15, 0x3b]);
     expect(prod.swRevision).toBe('2.0.1');
@@ -112,7 +125,19 @@ describe('IRT FE-C protocol decoders', () => {
     expect(batt.statusLabel).toBe('Good');
     expect(
       decodeTrainerTelemetry([0x19, 1, 80, 0, 0, 0x04, 0x01, 0x30], DeviceType.FEC),
-    ).toEqual({ cadenceRpm: 80, instantPowerW: 260 });
+    ).toEqual({ cadenceRpm: 80, instantPowerW: 260, targetPowerLimit: 'at_power' });
+    expect(
+      decodeTrainerTelemetry([0x19, 2, 60, 0, 0, 0x64, 0x00, 0x31], DeviceType.FEC)
+        .targetPowerLimit,
+    ).toBe('speed_too_low');
+    expect(
+      decodeTrainerTelemetry([0x19, 3, 100, 0, 0, 0x2c, 0x01, 0x32], DeviceType.FEC)
+        .targetPowerLimit,
+    ).toBe('speed_too_high');
+    expect(
+      decodeTrainerTelemetry([0x19, 4, 0, 0, 0, 0x00, 0x00, 0x23], DeviceType.FEC)
+        .targetPowerLimit,
+    ).toBe('undetermined');
     expect(accumulateRollover8(null, 10)).toBe(0);
     expect(accumulateRollover8(10, 14)).toBe(4);
     expect(accumulateRollover8(254, 2)).toBe(4);

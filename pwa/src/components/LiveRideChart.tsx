@@ -1,13 +1,76 @@
 import { RideSample } from '../hooks/useAntDevice';
 import { SpeedIcon } from './m3/Icons';
 
+export interface ErgTargetChartData {
+  /** SVG path string with M/H/V commands split across non-ERG gaps. */
+  pathD: string;
+  /** Isolated single-sample ERG points so a 1-sample target is still visible. */
+  singlePoints: Array<{ x: number; y: number }>;
+}
+
+/**
+ * Build a stepped SVG path for ERG target power, breaking the path whenever
+ * a sample is not in ERG mode so mode switches never draw misleading ramps.
+ */
+export function buildErgTargetPath(
+  samples: RideSample[],
+  xAt: (index: number) => number,
+  yPower: (watts: number) => number,
+): ErgTargetChartData {
+  const pathParts: string[] = [];
+  const singlePoints: Array<{ x: number; y: number }> = [];
+
+  let runPoints: Array<{ x: number; y: number }> = [];
+
+  const flushRun = () => {
+    if (runPoints.length === 1) {
+      singlePoints.push(runPoints[0]);
+    } else if (runPoints.length > 1) {
+      const seg: string[] = [`M ${runPoints[0].x.toFixed(1)},${runPoints[0].y.toFixed(1)}`];
+      let prevY = runPoints[0].y;
+      for (let j = 1; j < runPoints.length; j++) {
+        const pt = runPoints[j];
+        if (Math.abs(pt.y - prevY) > 0.05) {
+          seg.push(`H ${pt.x.toFixed(1)} V ${pt.y.toFixed(1)}`);
+        } else {
+          seg.push(`H ${pt.x.toFixed(1)}`);
+        }
+        prevY = pt.y;
+      }
+      pathParts.push(seg.join(' '));
+    }
+    runPoints = [];
+  };
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.mode === 'erg' && s.target !== null) {
+      runPoints.push({ x: xAt(i), y: yPower(s.target) });
+    } else {
+      flushRun();
+    }
+  }
+  flushRun();
+
+  return {
+    pathD: pathParts.join(' '),
+    singlePoints,
+  };
+}
+
 interface LiveRideChartProps {
   samples: RideSample[];
   showSpeed: boolean;
   showServo: boolean;
+  showTarget?: boolean;
 }
 
-export function LiveRideChart({ samples, showSpeed, showServo }: LiveRideChartProps) {
+export function LiveRideChart({
+  samples,
+  showSpeed,
+  showServo,
+  showTarget = true,
+}: LiveRideChartProps) {
   const width = 800;
   const height = 240;
   const padL = 48;
@@ -29,10 +92,12 @@ export function LiveRideChart({ samples, showSpeed, showServo }: LiveRideChartPr
     );
   }
 
-  const maxPower = Math.max(
-    250,
-    Math.ceil((Math.max(...samples.map((s) => s.powerW)) + 40) / 50) * 50,
+  const maxSeriesPower = Math.max(
+    ...samples.map((s) =>
+      showTarget && s.mode === 'erg' && s.target !== null ? Math.max(s.powerW, s.target) : s.powerW,
+    ),
   );
+  const maxPower = Math.max(250, Math.ceil((maxSeriesPower + 40) / 50) * 50);
   const maxSpeed = Math.max(
     25,
     Math.ceil((Math.max(...samples.map((s) => s.speedMph)) + 5) / 5) * 5,
@@ -63,6 +128,8 @@ export function LiveRideChart({ samples, showSpeed, showServo }: LiveRideChartPr
     )
     .filter(Boolean)
     .join(' ');
+
+  const ergTargetChart = showTarget ? buildErgTargetPath(samples, xAt, yPower) : null;
 
   const gridTicks = [0, 0.25, 0.5, 0.75, 1];
   const spanSec = Math.round(
@@ -134,6 +201,27 @@ export function LiveRideChart({ samples, showSpeed, showServo }: LiveRideChartPr
           strokeWidth="2.4"
           strokeLinejoin="round"
         />
+
+        {/* ERG Target power stepped line */}
+        {ergTargetChart && ergTargetChart.pathD && (
+          <path
+            d={ergTargetChart.pathD}
+            fill="none"
+            stroke="var(--md-sys-color-secondary)"
+            strokeWidth="2"
+            strokeDasharray="6 4"
+            strokeLinecap="round"
+          />
+        )}
+        {ergTargetChart?.singlePoints.map((pt, idx) => (
+          <circle
+            key={idx}
+            cx={pt.x}
+            cy={pt.y}
+            r="3"
+            fill="var(--md-sys-color-secondary)"
+          />
+        ))}
 
         {/* Speed line */}
         {showSpeed && (

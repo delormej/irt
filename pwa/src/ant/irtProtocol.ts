@@ -163,6 +163,19 @@ export function resistanceModeToTrainerMode(mode?: number): TrainerMode | null {
   }
 }
 
+/**
+ * Half-width of the ERG "on target" band in watts: ±max(5 W, 5% of target).
+ */
+export function getErgOnTargetToleranceW(targetW: number): number {
+  const clamped = Math.max(0, Math.round(targetW));
+  return Math.max(5, Math.round(clamped * 0.05));
+}
+
+export function isPowerOnErgTarget(actualW: number, targetW: number): boolean {
+  const tolW = getErgOnTargetToleranceW(targetW);
+  return Math.abs(Math.round(actualW) - Math.max(0, Math.round(targetW))) <= tolW;
+}
+
 export interface IrtExtraInfo {
   page: number;
   servoPosition: number;
@@ -259,6 +272,12 @@ export interface BootDiagnostics {
   uptimeSaturated: boolean;
 }
 
+export type TargetPowerLimit =
+  | 'at_power'
+  | 'speed_too_low'
+  | 'speed_too_high'
+  | 'undetermined';
+
 export interface TrainerTelemetry {
   instantPowerW?: number;
   speedMps?: number;
@@ -266,6 +285,7 @@ export interface TrainerTelemetry {
   resistancePct?: number;
   elapsedTimeRaw?: number;
   distanceRaw?: number;
+  targetPowerLimit?: TargetPowerLimit;
 }
 
 export interface BikePowerTelemetry {
@@ -613,6 +633,13 @@ export function detectMidSessionReboot(
   return { rebooted: false };
 }
 
+const FEC_TARGET_POWER_LIMITS: readonly TargetPowerLimit[] = [
+  'at_power',
+  'speed_too_low',
+  'speed_too_high',
+  'undetermined',
+];
+
 export function decodeTrainerTelemetry(
   data: ArrayLike<number>,
   deviceType: number = DeviceType.FEC,
@@ -633,9 +660,11 @@ export function decodeTrainerTelemetry(
   }
   if (page === AntPage.SPECIFIC_TRAINER_DATA) {
     const cadence = data[2];
+    const limitCode = data[7] & 0x03;
     return {
       cadenceRpm: cadence === 0xff ? undefined : cadence,
       instantPowerW: ((data[6] & 0x0f) << 8) | data[5],
+      targetPowerLimit: FEC_TARGET_POWER_LIMITS[limitCode],
     };
   }
   return {};

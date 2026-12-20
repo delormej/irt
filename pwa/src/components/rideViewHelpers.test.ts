@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRideCadence } from './RideView';
+import type { RideSample } from '../hooks/useAntDevice';
+import { buildErgTargetPath } from './LiveRideChart';
+import { computeErgTracking, formatErgDelta, resolveRideCadence } from './RideView';
 
 describe('resolveRideCadence', () => {
   it('prefers connected App PM cadence when roller FE-C cadence is missing', () => {
@@ -46,5 +48,150 @@ describe('resolveRideCadence', () => {
         powerMeterConnectionState: 'searching',
       }),
     ).toEqual({ cadenceRpm: null, source: null });
+  });
+});
+
+describe('computeErgTracking', () => {
+  it('returns waiting state when no actual power is available', () => {
+    const info = computeErgTracking({ targetW: 200, actualW: null });
+    expect(info.status).toBe('waiting');
+    expect(info.tone).toBe('neutral');
+    expect(info.deltaW).toBeNull();
+    expect(info.deltaPct).toBeNull();
+    expect(info.meterNorm).toBe(0);
+    expect(info.badgeLabel).toBe('Waiting');
+  });
+
+  it('treats power within max(5 W, 5%) as on target', () => {
+    const high = computeErgTracking({ targetW: 200, actualW: 210 });
+    expect(high.status).toBe('on_target');
+    expect(high.tone).toBe('success');
+    expect(high.deltaW).toBe(10);
+    expect(high.deltaPct).toBe(5);
+    expect(high.onTargetTolW).toBe(10);
+    expect(high.halfSpanW).toBe(50);
+    expect(high.meterNorm).toBeCloseTo(0.2, 4);
+
+    // At low targets, minimum ±5 W floor applies
+    const lowTarget = computeErgTracking({ targetW: 60, actualW: 55 });
+    expect(lowTarget.status).toBe('on_target');
+    expect(lowTarget.onTargetTolW).toBe(5);
+  });
+
+  it('distinguishes warning and danger deviations above and below target', () => {
+    const warnLow = computeErgTracking({ targetW: 200, actualW: 182 });
+    expect(warnLow.status).toBe('low');
+    expect(warnLow.tone).toBe('warning');
+    expect(warnLow.deltaW).toBe(-18);
+    expect(warnLow.deltaPct).toBe(-9);
+
+    const farLow = computeErgTracking({ targetW: 200, actualW: 150 });
+    expect(farLow.status).toBe('far_low');
+    expect(farLow.tone).toBe('danger');
+    expect(farLow.meterNorm).toBe(-1);
+
+    const warnHigh = computeErgTracking({ targetW: 200, actualW: 218 });
+    expect(warnHigh.status).toBe('high');
+    expect(warnHigh.tone).toBe('warning');
+
+    const farHigh = computeErgTracking({ targetW: 200, actualW: 280 });
+    expect(farHigh.status).toBe('far_high');
+    expect(farHigh.tone).toBe('danger');
+    expect(farHigh.meterNorm).toBe(1);
+  });
+
+  it('surfaces FE-C hardware speed limit flags over band status', () => {
+    const tooLow = computeErgTracking({
+      targetW: 250,
+      actualW: 190,
+      targetPowerLimit: 'speed_too_low',
+    });
+    expect(tooLow.status).toBe('speed_too_low');
+    expect(tooLow.tone).toBe('warning');
+    expect(tooLow.badgeLabel).toBe('Speed low');
+
+    const tooHigh = computeErgTracking({
+      targetW: 100,
+      actualW: 150,
+      targetPowerLimit: 'speed_too_high',
+    });
+    expect(tooHigh.status).toBe('speed_too_high');
+    expect(tooHigh.tone).toBe('warning');
+    expect(tooHigh.badgeLabel).toBe('Speed high');
+  });
+
+  it('handles 0 W target without dividing by zero', () => {
+    const zero = computeErgTracking({ targetW: 0, actualW: 12 });
+    expect(zero.deltaW).toBe(12);
+    expect(zero.deltaPct).toBeNull();
+    expect(formatErgDelta(zero.deltaW!, zero.deltaPct)).toBe('Δ +12 W');
+  });
+
+  it('formats signed watt and percentage deltas', () => {
+    expect(formatErgDelta(8, 4)).toBe('Δ +8 W (+4%)');
+    expect(formatErgDelta(-12, -6)).toBe('Δ -12 W (-6%)');
+    expect(formatErgDelta(0, 0)).toBe('Δ 0 W (0%)');
+  });
+});
+
+function makeSample(overrides: Partial<RideSample>): RideSample {
+  return {
+    timestampMs: 0,
+    powerW: 0,
+    speedMph: 0,
+    cadenceRpm: null,
+    servoPos: null,
+    target: null,
+    mode: null,
+    ...overrides,
+  };
+}
+
+describe('buildErgTargetPath', () => {
+  const xAt = (i: number) => i * 10;
+  const yPower = (w: number) => 200 - w;
+
+  it('ignores non-ERG samples and returns empty output when none are ERG', () => {
+    const result = buildErgTargetPath(
+      [
+        makeSample({ mode: 'standard', target: 5 }),
+        makeSample({ mode: 'simulation', target: 0 }),
+        makeSample({ mode: null, target: 200 }),
+      ],
+      xAt,
+      yPower,
+    );
+    expect(result).toEqual({ pathD: '', singlePoints: [] });
+  });
+
+  it('draws isolated single-sample ERG points in singlePoints only', () => {
+    const result = buildErgTargetPath(
+      [
+        makeSample({ mode: 'standard', target: 3 }),
+        makeSample({ mode: 'erg', target: 150 }),
+        makeSample({ mode: 'resistance', target: 0 }),
+      ],
+      xAt,
+      yPower,
+    );
+    expect(result.pathD).toBe('');
+    expect(result.singlePoints).toEqual([{ x: 10, y: 50 }]);
+  });
+
+  it('builds stepped segments and breaks path across mode switches', () => {
+    const result = buildErgTargetPath(
+      [
+        makeSample({ mode: 'erg', target: 150 }),
+        makeSample({ mode: 'erg', target: 150 }),
+        makeSample({ mode: 'erg', target: 200 }),
+        makeSample({ mode: 'standard', target: 4 }),
+        makeSample({ mode: 'erg', target: 120 }),
+        makeSample({ mode: 'erg', target: 120 }),
+      ],
+      xAt,
+      yPower,
+    );
+    expect(result.singlePoints).toEqual([]);
+    expect(result.pathD).toBe('M 0.0,50.0 H 10.0 H 20.0 V 0.0 M 40.0,80.0 H 50.0');
   });
 });

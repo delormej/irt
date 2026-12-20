@@ -4,8 +4,10 @@ import {
   IrtExtraInfo,
   RESISTANCE_MODE_LABELS,
   SERVO_CALIBRATION_PRESETS,
+  TargetPowerLimit,
   TrainerMode,
   TrainerTelemetry,
+  getErgOnTargetToleranceW,
 } from '../ant/irtProtocol';
 import {
   validateCrr,
@@ -34,6 +36,116 @@ function formatElapsed(totalSeconds: number): string {
   const mm = String(m).padStart(2, '0');
   const ss = String(s).padStart(2, '0');
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export type ErgTrackingStatus =
+  | 'waiting'
+  | 'speed_too_low'
+  | 'speed_too_high'
+  | 'on_target'
+  | 'low'
+  | 'high'
+  | 'far_low'
+  | 'far_high';
+
+export interface ErgTrackingInfo {
+  targetW: number;
+  actualW: number | null;
+  deltaW: number | null;
+  deltaPct: number | null;
+  /** Tolerance in watts around targetW considered "on target" (±max(5 W, 5%)). */
+  onTargetTolW: number;
+  /** Half-span of the deviation bar in watts (±max(25 W, 25%)). */
+  halfSpanW: number;
+  /** Half-width of the green "on target" band as a fraction of halfSpanW (0..1). */
+  onTargetZoneFrac: number;
+  /** Normalized marker position in [-1, 1], where 0 is exactly on target. */
+  meterNorm: number;
+  status: ErgTrackingStatus;
+  tone: 'neutral' | 'success' | 'warning' | 'danger';
+  badgeLabel: string;
+}
+
+export function computeErgTracking(params: {
+  targetW: number;
+  actualW: number | null;
+  targetPowerLimit?: TargetPowerLimit;
+}): ErgTrackingInfo {
+  const targetW = Math.max(0, Math.round(params.targetW));
+  const onTargetTolW = getErgOnTargetToleranceW(targetW);
+  const warnTolW = Math.max(15, Math.round(targetW * 0.12));
+  const halfSpanW = Math.max(25, Math.round(targetW * 0.25));
+  const onTargetZoneFrac = Math.min(1, onTargetTolW / halfSpanW);
+
+  if (params.actualW === null) {
+    return {
+      targetW,
+      actualW: null,
+      deltaW: null,
+      deltaPct: null,
+      onTargetTolW,
+      halfSpanW,
+      onTargetZoneFrac,
+      meterNorm: 0,
+      status: 'waiting',
+      tone: 'neutral',
+      badgeLabel: 'Waiting',
+    };
+  }
+
+  const actualW = Math.round(params.actualW);
+  const deltaW = actualW - targetW;
+  const deltaPct = targetW > 0 ? Math.round((deltaW / targetW) * 100) : null;
+  const meterNorm = Math.max(-1, Math.min(1, deltaW / halfSpanW));
+
+  let status: ErgTrackingStatus;
+  let tone: ErgTrackingInfo['tone'];
+  let badgeLabel: string;
+
+  if (params.targetPowerLimit === 'speed_too_low') {
+    status = 'speed_too_low';
+    tone = 'warning';
+    badgeLabel = 'Speed low';
+  } else if (params.targetPowerLimit === 'speed_too_high') {
+    status = 'speed_too_high';
+    tone = 'warning';
+    badgeLabel = 'Speed high';
+  } else if (Math.abs(deltaW) <= onTargetTolW) {
+    status = 'on_target';
+    tone = 'success';
+    badgeLabel = 'On target';
+  } else if (deltaW < 0) {
+    const isFar = Math.abs(deltaW) > warnTolW;
+    status = isFar ? 'far_low' : 'low';
+    tone = isFar ? 'danger' : 'warning';
+    badgeLabel = 'Low';
+  } else {
+    const isFar = deltaW > warnTolW;
+    status = isFar ? 'far_high' : 'high';
+    tone = isFar ? 'danger' : 'warning';
+    badgeLabel = 'High';
+  }
+
+  return {
+    targetW,
+    actualW,
+    deltaW,
+    deltaPct,
+    onTargetTolW,
+    halfSpanW,
+    onTargetZoneFrac,
+    meterNorm,
+    status,
+    tone,
+    badgeLabel,
+  };
+}
+
+export function formatErgDelta(deltaW: number, deltaPct: number | null): string {
+  const sign = deltaW > 0 ? '+' : '';
+  const pct =
+    deltaPct !== null ? ` (${deltaPct > 0 ? '+' : ''}${deltaPct}%)` : '';
+  return `Δ ${sign}${deltaW} W${pct}`;
 }
 
 export function resolveRideCadence(params: {
@@ -138,6 +250,7 @@ export function RideView({
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showSpeed, setShowSpeed] = useState(true);
   const [showServo, setShowServo] = useState(true);
+  const [showTarget, setShowTarget] = useState(true);
 
   const speedMph = telemetry.speedMps !== undefined ? telemetry.speedMps * MPS_TO_MPH : null;
   const speedKph = telemetry.speedMps !== undefined ? telemetry.speedMps * 3.6 : null;
@@ -161,6 +274,27 @@ export function RideView({
       : avgWindow === 10
         ? rideStats.powerAvg10s
         : rideStats.powerAvg30s;
+  const isErgMode = trainerMode === 'erg' && extraInfo?.target !== undefined;
+  const hasErgSamples = rideSamples.some((s) => s.mode === 'erg' && s.target !== null);
+  const ergOnTargetPct =
+    rideStats.ergSamplesTotal > 0
+      ? Math.round((rideStats.ergSamplesOnTarget / rideStats.ergSamplesTotal) * 100)
+      : null;
+  const ergTracking = isErgMode
+    ? computeErgTracking({
+        targetW: extraInfo.target,
+        actualW: telemetry.instantPowerW !== undefined ? avgPower : null,
+        targetPowerLimit: telemetry.targetPowerLimit,
+      })
+    : null;
+  const ergBadgeClass =
+    ergTracking?.tone === 'success'
+      ? 'ok'
+      : ergTracking?.tone === 'warning'
+        ? 'warn'
+        : ergTracking?.tone === 'danger'
+          ? 'danger'
+          : '';
 
   const controlsDisabled = !activeDevice || busy || calibrationActive;
   const crrErr = validateCrr(crrInput);
@@ -280,13 +414,88 @@ export function RideView({
             </div>
           )}
 
+          {ergTracking && (
+            <div className="md-metric erg-card">
+              <div className="md-metric-header-row">
+                <div className="md-metric-label">ERG Target</div>
+                <span className={`md-chip sm ${ergBadgeClass}`}>{ergTracking.badgeLabel}</span>
+              </div>
+              <div className="md-metric-value hero">
+                {ergTracking.targetW}
+                <span className="md-unit"> W</span>
+              </div>
+              <div
+                className="md-erg-track"
+                role="meter"
+                aria-label="ERG power tracking deviation"
+                aria-valuemin={Math.max(0, ergTracking.targetW - ergTracking.halfSpanW)}
+                aria-valuemax={ergTracking.targetW + ergTracking.halfSpanW}
+                aria-valuenow={Math.max(
+                  Math.max(0, ergTracking.targetW - ergTracking.halfSpanW),
+                  Math.min(
+                    ergTracking.targetW + ergTracking.halfSpanW,
+                    ergTracking.actualW ?? ergTracking.targetW,
+                  ),
+                )}
+              >
+                <div
+                  className="md-erg-track-zone"
+                  style={{
+                    left: `${50 - ergTracking.onTargetZoneFrac * 50}%`,
+                    width: `${ergTracking.onTargetZoneFrac * 100}%`,
+                  }}
+                />
+                <div className="md-erg-track-center" />
+                {ergTracking.deltaW !== null && (
+                  <>
+                    <div
+                      className={`md-erg-track-fill tone-${ergTracking.tone}`}
+                      style={{
+                        left: `${Math.min(50, 50 + ergTracking.meterNorm * 50)}%`,
+                        width: `${Math.abs(ergTracking.meterNorm * 50)}%`,
+                      }}
+                    />
+                    <div
+                      className={`md-erg-track-marker tone-${ergTracking.tone}`}
+                      style={{ left: `${50 + ergTracking.meterNorm * 50}%` }}
+                    />
+                  </>
+                )}
+              </div>
+              <div className="md-metric-sub">
+                {ergTracking.deltaW === null
+                  ? 'Waiting for power'
+                  : ergTracking.status === 'speed_too_low'
+                    ? `Speed up · ${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)}`
+                    : ergTracking.status === 'speed_too_high'
+                      ? `Slow down · ${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)}`
+                      : `${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)} · ${avgWindow}s avg`}
+              </div>
+              {ergOnTargetPct !== null && (
+                <div
+                  className="md-metric-sub"
+                  title={`${rideStats.ergSamplesOnTarget} of ${rideStats.ergSamplesTotal} ERG seconds within ±max(5 W, 5%) (3s avg)`}
+                >
+                  On target: {ergOnTargetPct}% ({rideStats.ergSamplesOnTarget}/
+                  {rideStats.ergSamplesTotal}s)
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="md-metric">
             <div className="md-metric-label">{avgWindow}s Avg Power</div>
             <div className="md-metric-value tone-primary">
               {avgPower}
               <span className="md-unit"> W</span>
             </div>
-            <div className="md-metric-sub">Target: {extraInfo ? extraInfo.target : '—'}</div>
+            <div className="md-metric-sub">
+              {ergTracking
+                ? `Band: ${Math.max(0, ergTracking.targetW - ergTracking.onTargetTolW)}–${ergTracking.targetW + ergTracking.onTargetTolW} W`
+                : trainerMode === 'standard' && extraInfo
+                  ? `Level: ${extraInfo.target}`
+                  : 'Target: —'}
+            </div>
           </div>
 
           <div className="md-metric">
@@ -362,10 +571,26 @@ export function RideView({
               {showServo && <CheckIcon size={16} />}
               Servo
             </button>
+            {hasErgSamples && (
+              <button
+                type="button"
+                className={`md-filter-chip ${showTarget ? 'selected' : ''}`}
+                aria-pressed={showTarget}
+                onClick={() => setShowTarget((prev) => !prev)}
+              >
+                {showTarget && <CheckIcon size={16} />}
+                ERG Target
+              </button>
+            )}
           </div>
         </div>
 
-        <LiveRideChart samples={rideSamples} showSpeed={showSpeed} showServo={showServo} />
+        <LiveRideChart
+          samples={rideSamples}
+          showSpeed={showSpeed}
+          showServo={showServo}
+          showTarget={showTarget}
+        />
       </section>
 
       {/* Quick In-Ride Resistance Controls */}
