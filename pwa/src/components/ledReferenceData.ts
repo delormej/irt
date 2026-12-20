@@ -389,7 +389,7 @@ export const LED_REFERENCE: LedReferenceEntry[] = [
     oneShot: false,
     summary: 'Both 1 short red blink / 1.2 s',
     description:
-      'Defined in `irt_led.c` (1 short red blink on both LEDs every 1.2 s), though current `main.c` firmware does not invoke this state.',
+      'Reserved pattern (1 short red blink on both LEDs every 1.2 s) that is not currently used by the firmware.',
   },
 ];
 
