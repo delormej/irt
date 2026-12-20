@@ -146,9 +146,9 @@ export class WebUsbAntStick {
       try {
         await device.claimInterface(iface.interfaceNumber);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
         throw new Error(
-          `${msg} — On Linux, run setup-udev.sh to unbind the kernel usb_serial_simple driver from the ANT+ stick (and make sure no other tab/CLI is using it).`,
+          'Your ANT+ USB stick is already in use. Close any other browser tabs or apps that have it open, then try again.',
+          { cause: err },
         );
       }
 

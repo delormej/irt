@@ -79,6 +79,7 @@ import {
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
+import { LedReferenceModal } from './components/LedReferenceCard';
 import { RideView } from './components/RideView';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
@@ -92,6 +93,7 @@ import {
   ChevronDownIcon,
   InfoIcon,
   InsightsIcon,
+  LightbulbIcon,
   LinkIcon,
   MemoryIcon,
   MoonIcon,
@@ -360,6 +362,7 @@ export function App() {
   const [gapOffset, setGapOffset] = useState('0');
   const [persistSettings, setPersistSettings] = useState(true);
   const [showSettingsRef, setShowSettingsRef] = useState(false);
+  const [showLedRef, setShowLedRef] = useState(false);
   const [showSleepConfirm, setShowSleepConfirm] = useState(false);
   const [showAdvancedCalibration, setShowAdvancedCalibration] = useState(false);
 
@@ -1472,6 +1475,15 @@ export function App() {
                                 Blink LED
                               </button>
                             )}
+                            <button
+                              type="button"
+                              className="md-btn md-btn-text sm"
+                              onClick={() => setShowLedRef(true)}
+                              title="Open visual guide to roller LED colors, blink rates, and front/back orientation"
+                            >
+                              <LightbulbIcon size={15} />
+                              LED Guide
+                            </button>
                             {ant.deviceConnectionState === 'lost' && (
                               <button
                                 type="button"
@@ -1591,7 +1603,18 @@ export function App() {
                             >
                               Auto-pair any PM
                             </button>
-                            <span className="md-setup-bridge-note">or pick below</span>
+                            <a
+                              href="#nearby-devices"
+                              className="md-setup-bridge-note md-setup-bridge-link"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                document
+                                  .getElementById('nearby-devices')
+                                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                            >
+                              or pick below
+                            </a>
                           </>
                         )}
                       </div>
@@ -1697,6 +1720,7 @@ export function App() {
 
                 {/* Zone B: Nearby Devices (discovered via Scan) */}
                 <div
+                  id="nearby-devices"
                   className={`md-scan-section ${
                     ant.activeDevice || ant.powerMeterDevice ? 'with-divider' : ''
                   }`}
@@ -2936,6 +2960,14 @@ export function App() {
                       <InfoIcon size={16} />
                       Settings Reference
                     </button>
+                    <button
+                      type="button"
+                      className="md-btn md-btn-outlined sm"
+                      onClick={() => setShowLedRef(true)}
+                    >
+                      <LightbulbIcon size={16} />
+                      LED Guide
+                    </button>
                     <MdSwitch
                       checked={persistSettings}
                       onChange={setPersistSettings}
@@ -3878,6 +3910,8 @@ export function App() {
           );
         })}
       </nav>
+
+      <LedReferenceModal open={showLedRef} onClose={() => setShowLedRef(false)} />
     </div>
   );
 }
