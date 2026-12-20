@@ -209,14 +209,14 @@ function getInitialWeightUnit(): WeightUnit {
 }
 
 function getInitialSpeedUnit(): SpeedUnit {
-  if (typeof window === 'undefined') return 'kph';
+  if (typeof window === 'undefined') return 'mph';
   try {
     const saved = window.localStorage.getItem('irt-speed-unit');
     if (saved === 'kph' || saved === 'mph') return saved;
   } catch {
     // Ignore storage errors
   }
-  return 'kph';
+  return 'mph';
 }
 
 function getInitialNavHidden(): boolean {
@@ -1902,6 +1902,7 @@ export function App() {
                 connected={ant.activeDevice?.deviceType === DeviceType.FEC}
                 busy={ant.busy}
                 speedUnit={speedUnit}
+                onSpeedUnitChange={handleSpeedUnitChange}
                 liveSpeedMps={ant.telemetry.speedMps}
                 warmupTicks={ant.warmupTicks}
                 fecSettings={ant.fecSettings}

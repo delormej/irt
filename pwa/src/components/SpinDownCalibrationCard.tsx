@@ -29,6 +29,7 @@ export interface SpinDownCalibrationCardProps {
   connected: boolean;
   busy: boolean;
   speedUnit: SpeedUnit;
+  onSpeedUnitChange: (unit: SpeedUnit) => void;
   liveSpeedMps?: number;
   warmupTicks: number;
   fecSettings: FecIrtSettings | null;
@@ -177,6 +178,7 @@ export function SpinDownCalibrationCard({
   connected,
   busy,
   speedUnit,
+  onSpeedUnitChange,
   liveSpeedMps,
   warmupTicks,
   fecSettings,
@@ -333,7 +335,22 @@ export function SpinDownCalibrationCard({
     <section className="md-card md-sd-card">
       <div className="md-sd-header">
         <h2 className="md-sd-title">Roller Calibration</h2>
-        {statusChip}
+        <div className="md-row">
+          <div className="md-segmented" role="group" aria-label="Speed units">
+            {(['mph', 'kph'] as const).map((u) => (
+              <button
+                key={u}
+                type="button"
+                className={`md-segmented-btn ${speedUnit === u ? 'selected' : ''}`}
+                aria-pressed={speedUnit === u}
+                onClick={() => onSpeedUnitChange(u)}
+              >
+                {u}
+              </button>
+            ))}
+          </div>
+          {statusChip}
+        </div>
       </div>
 
       {stage === 'idle' && (

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  SpinDownCalibrationCard,
   computeCoastGaugeMetrics,
   computeValueDelta,
   computeWarmupCountdown,
@@ -77,5 +80,45 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(done.remainingTicks).toBe(0);
     expect(done.etaSeconds).toBe(0);
     expect(formatWarmupEta(done.etaSeconds)).toBe('0:00');
+  });
+
+  it('renders the mph/kph speed unit selector with the active unit pressed', () => {
+    const baseProps = {
+      connected: true,
+      busy: false,
+      warmupTicks: 0,
+      fecSettings: null,
+      previousRr: null,
+      fecMagCal: null,
+      previousKGap: null,
+      skipWarmup: false,
+      stage: 'idle' as const,
+      activeMode: null,
+      progress: null,
+      response: null,
+      refreshingSettings: false,
+      onSpeedUnitChange: vi.fn(),
+      onStartMagOff: vi.fn(async () => {}),
+      onStartMagOnKGap: vi.fn(async () => {}),
+      onAbort: vi.fn(async () => {}),
+      onClearResult: vi.fn(),
+    };
+
+    const mphHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, { ...baseProps, speedUnit: 'mph' }),
+    );
+    expect(mphHtml).toContain('aria-label="Speed units"');
+    expect(mphHtml).toMatch(/class="md-segmented-btn selected" aria-pressed="true">mph<\/button>/);
+    expect(mphHtml).toMatch(/class="md-segmented-btn " aria-pressed="false">kph<\/button>/);
+    expect(mphHtml).toContain('15.0 mph');
+    expect(mphHtml).toContain('25.0 mph');
+
+    const kphHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, { ...baseProps, speedUnit: 'kph' }),
+    );
+    expect(kphHtml).toMatch(/class="md-segmented-btn " aria-pressed="false">mph<\/button>/);
+    expect(kphHtml).toMatch(/class="md-segmented-btn selected" aria-pressed="true">kph<\/button>/);
+    expect(kphHtml).toContain('24.2 kph');
+    expect(kphHtml).toContain('40.2 kph');
   });
 });
