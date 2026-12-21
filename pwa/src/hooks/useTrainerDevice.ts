@@ -1,0 +1,343 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DeviceType,
+  TrainerMode,
+  resistanceModeToTrainerMode,
+  supportsStandardWindSpeed,
+} from '../ant/irtProtocol';
+import { ActiveDevice, DeviceConnectionState, useAntDevice } from './useAntDevice';
+import { useBleFtmsDevice } from './useBleFtmsDevice';
+
+export type TransportMode = 'ant' | 'ble';
+
+export const TRANSPORT_STORAGE_KEY = 'irt-transport-mode';
+
+const BLE_DFU_RELEASE_DELAY_MS = 300;
+const SWITCH_TOAST_DURATION_MS = 4000;
+
+export interface TrainerCapabilities {
+  canControlErg: boolean;
+  canControlSim: boolean;
+  canControlWind: boolean;
+  canControlDrafting: boolean;
+  canControlBasicResistance: boolean;
+  canControlPauseResume: boolean;
+  canSetWheelCircumference: boolean;
+  canMoveServo: boolean;
+  hasExtraInfo: boolean;
+  canSpinDown: boolean;
+  canReadWriteSettings: boolean;
+  canReadBootDiag: boolean;
+  canPowerControl: boolean;
+  canTriggerDfuOverTransport: boolean;
+}
+
+/**
+ * Resolve initial transport mode on app boot:
+ * 1. Honor saved preference if valid and supported by the current browser.
+ * 2. Fall back to BLE FTMS when WebUSB is unavailable and Web Bluetooth is available.
+ * 3. Default to ANT+ USB otherwise.
+ */
+export function resolveInitialTransportMode(opts: {
+  saved: string | null;
+  webUsbSupported: boolean;
+  webBleSupported: boolean;
+}): TransportMode {
+  if (opts.saved === 'ant' && opts.webUsbSupported) return 'ant';
+  if (opts.saved === 'ble' && opts.webBleSupported) return 'ble';
+  if (!opts.webUsbSupported && opts.webBleSupported) return 'ble';
+  return 'ant';
+}
+
+/**
+ * Derive explicit UI & control capability flags for the active transport and firmware.
+ */
+export function deriveTrainerCapabilities(opts: {
+  mode: TransportMode;
+  bleFtmsSupported: boolean;
+  swRevision?: string;
+}): TrainerCapabilities {
+  if (opts.mode === 'ant') {
+    const windSupported = supportsStandardWindSpeed(opts.swRevision);
+    return {
+      canControlErg: true,
+      canControlSim: true,
+      canControlWind: windSupported,
+      canControlDrafting: windSupported,
+      canControlBasicResistance: true,
+      canControlPauseResume: false,
+      canSetWheelCircumference: true,
+      canMoveServo: true,
+      hasExtraInfo: true,
+      canSpinDown: true,
+      canReadWriteSettings: true,
+      canReadBootDiag: true,
+      canPowerControl: true,
+      canTriggerDfuOverTransport: true,
+    };
+  }
+
+  const ftms = opts.bleFtmsSupported;
+  return {
+    canControlErg: ftms,
+    canControlSim: ftms,
+    canControlWind: ftms,
+    canControlDrafting: false,
+    canControlBasicResistance: ftms,
+    canControlPauseResume: ftms,
+    canSetWheelCircumference: ftms,
+    canMoveServo: false,
+    hasExtraInfo: false,
+    canSpinDown: false,
+    canReadWriteSettings: false,
+    canReadBootDiag: false,
+    canPowerControl: false,
+    canTriggerDfuOverTransport: false,
+  };
+}
+
+export async function teardownActiveTransportForSwitch(opts: {
+  currentMode: TransportMode;
+  ant: {
+    stickConnected: boolean;
+    activeDevice: ActiveDevice | null;
+    recording: boolean;
+    disconnectStick: () => Promise<void>;
+    disconnectDevice: () => Promise<void>;
+    stopRecording: () => Promise<void>;
+  };
+  ble: {
+    connectionState: DeviceConnectionState;
+    recording: boolean;
+    disconnect: () => Promise<void>;
+    stopRecording: () => Promise<void>;
+  };
+}): Promise<void> {
+  if (opts.currentMode === 'ant') {
+    if (opts.ant.stickConnected) {
+      await opts.ant.disconnectStick();
+    } else {
+      if (opts.ant.activeDevice) {
+        await opts.ant.disconnectDevice();
+      }
+      if (opts.ant.recording) {
+        await opts.ant.stopRecording();
+      }
+    }
+  } else if (opts.ble.connectionState !== 'disconnected' || opts.ble.recording) {
+    await opts.ble.disconnect();
+    if (opts.ble.recording) {
+      await opts.ble.stopRecording();
+    }
+  }
+}
+
+function readSavedTransportMode(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(TRANSPORT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveTransportMode(mode: TransportMode): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(TRANSPORT_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage quota / private-browsing errors
+  }
+}
+
+export function useTrainerDevice() {
+  const ant = useAntDevice();
+  const ble = useBleFtmsDevice();
+
+  const [transportMode, setTransportMode] = useState<TransportMode>(() =>
+    resolveInitialTransportMode({
+      saved: readSavedTransportMode(),
+      webUsbSupported: ant.webUsbSupported,
+      webBleSupported: ble.webBleSupported,
+    }),
+  );
+  const [switching, setSwitching] = useState(false);
+  const [switchStatusToast, setSwitchStatusToast] = useState<string | null>(null);
+  const switchToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (switchToastTimerRef.current !== null) {
+        clearTimeout(switchToastTimerRef.current);
+        switchToastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const showSwitchToast = useCallback((message: string) => {
+    if (switchToastTimerRef.current !== null) {
+      clearTimeout(switchToastTimerRef.current);
+    }
+    setSwitchStatusToast(message);
+    switchToastTimerRef.current = setTimeout(() => {
+      switchToastTimerRef.current = null;
+      setSwitchStatusToast(null);
+    }, SWITCH_TOAST_DURATION_MS);
+  }, []);
+
+  const switchTransportMode = useCallback(
+    async (next: TransportMode) => {
+      if (next === transportMode) return;
+      setSwitching(true);
+      try {
+        await teardownActiveTransportForSwitch({
+          currentMode: transportMode,
+          ant,
+          ble,
+        });
+        setTransportMode(next);
+        saveTransportMode(next);
+        showSwitchToast(
+          next === 'ble' ? 'Switched to BLE FTMS mode' : 'Switched to ANT+ USB mode',
+        );
+      } finally {
+        setSwitching(false);
+      }
+    },
+    [ant, ble, showSwitchToast, transportMode],
+  );
+
+  const prepareForBleDfu = useCallback(async () => {
+    if (ble.connectionState !== 'disconnected') {
+      await ble.disconnect();
+      await new Promise((resolve) => setTimeout(resolve, BLE_DFU_RELEASE_DELAY_MS));
+    }
+  }, [ble]);
+
+  const isBle = transportMode === 'ble';
+
+  const capabilities = useMemo(
+    () =>
+      deriveTrainerCapabilities({
+        mode: transportMode,
+        bleFtmsSupported: ble.ftmsSupported,
+        swRevision: isBle ? ble.productInfo?.swRevision : ant.productInfo?.swRevision,
+      }),
+    [transportMode, ble.ftmsSupported, ble.productInfo?.swRevision, ant.productInfo?.swRevision, isBle],
+  );
+
+  const bleActiveDevice = useMemo<ActiveDevice | null>(() => {
+    if (ble.connectionState !== 'connected') return null;
+    const serial = ble.disInfo?.serialNumber;
+    return {
+      deviceId: serial ? serial & 0xffff : 0,
+      deviceType: DeviceType.FEC,
+    };
+  }, [ble.connectionState, ble.disInfo?.serialNumber]);
+
+  const antTrainerMode: TrainerMode | null = resistanceModeToTrainerMode(
+    ant.extraInfo?.resistanceMode,
+  );
+  const antErgTargetW: number | null =
+    antTrainerMode === 'erg' ? (ant.extraInfo?.target ?? null) : null;
+
+  const setWheelCircumference = useCallback(
+    async (mm: number) => {
+      if (isBle) {
+        await ble.setWheelCircumference(mm);
+      } else {
+        await ant.writeFecUserConfig({ wheelSizeMm: mm });
+      }
+    },
+    [ant, ble, isBle],
+  );
+
+  const startOrResume = useCallback(async () => {
+    if (!isBle) {
+      throw new Error('Start / Resume is only supported in BLE FTMS mode.');
+    }
+    await ble.startOrResume();
+  }, [ble, isBle]);
+
+  const pauseTrainer = useCallback(async () => {
+    if (!isBle) {
+      throw new Error('Pause is only supported in BLE FTMS mode.');
+    }
+    await ble.pauseTrainer();
+  }, [ble, isBle]);
+
+  const stopTrainer = useCallback(async () => {
+    if (!isBle) {
+      throw new Error('Stop is only supported in BLE FTMS mode.');
+    }
+    await ble.stopTrainer();
+  }, [ble, isBle]);
+
+  const resetTrainer = useCallback(async () => {
+    if (!isBle) {
+      throw new Error('Reset Trainer is only supported in BLE FTMS mode.');
+    }
+    await ble.resetTrainer();
+  }, [ble, isBle]);
+
+  const activeDevice = isBle ? bleActiveDevice : ant.activeDevice;
+  const deviceConnectionState = isBle ? ble.connectionState : ant.deviceConnectionState;
+  const isConnected = deviceConnectionState === 'connected';
+  const webUsbSupported = ant.webUsbSupported;
+  const webBleSupported = ble.webBleSupported;
+  const anyTransportSupported = webUsbSupported || webBleSupported;
+
+  return {
+    transportMode,
+    switchTransportMode,
+    capabilities,
+    prepareForBleDfu,
+
+    webUsbSupported,
+    webBleSupported,
+    anyTransportSupported,
+
+    ant,
+    ble,
+
+    isConnected,
+    activeDevice,
+    deviceConnectionState,
+    busy: switching || (isBle ? ble.busy : ant.busy),
+    statusMessage: switchStatusToast ?? (isBle ? ble.statusMessage : ant.statusMessage),
+    error: isBle ? ble.error : ant.error,
+
+    telemetry: isBle ? ble.telemetry : ant.telemetry,
+    extraInfo: isBle ? null : ant.extraInfo,
+    trainerMode: isBle ? ble.trainerMode : antTrainerMode,
+    ergTargetW: isBle ? ble.ergTargetW : antErgTargetW,
+    trainerPaused: isBle ? ble.trainerPaused : false,
+
+    rideSamples: isBle ? ble.rideSamples : ant.rideSamples,
+    rideStats: isBle ? ble.rideStats : ant.rideStats,
+    resetRide: isBle ? ble.resetRide : ant.resetRide,
+
+    productInfo: isBle ? ble.productInfo : ant.productInfo,
+    manufacturerInfo: isBle ? ble.manufacturerInfo : ant.manufacturerInfo,
+
+    recording: isBle ? ble.recording : ant.recording,
+    recordingMode: isBle ? ble.recordingMode : ant.recordingMode,
+    recordingFilename: isBle ? ble.recordingFilename : ant.recordingFilename,
+    recordedPacketCount: isBle ? ble.recordedPacketCount : ant.recordedPacketCount,
+    fileSystemSaveSupported: isBle ? ble.fileSystemSaveSupported : ant.fileSystemSaveSupported,
+    startRecording: isBle ? ble.startRecording : ant.startRecording,
+    stopRecording: isBle ? ble.stopRecording : ant.stopRecording,
+    recordMarker: isBle ? ble.recordMarker : ant.recordMarker,
+
+    setBasicResistance: isBle ? ble.setBasicResistance : ant.setBasicResistance,
+    setTargetPower: isBle ? ble.setTargetPower : ant.setTargetPower,
+    setTrackResistance: isBle ? ble.setTrackResistance : ant.setTrackResistance,
+    setSimulation: isBle ? ble.setSimulation : ant.setSimulation,
+    setWheelCircumference,
+    startOrResume,
+    pauseTrainer,
+    stopTrainer,
+    resetTrainer,
+  };
+}

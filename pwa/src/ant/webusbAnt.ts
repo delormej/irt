@@ -85,7 +85,11 @@ interface PendingWaiter {
 }
 
 export function isWebUsbSupported(): boolean {
-  return typeof navigator !== 'undefined' && 'usb' in navigator;
+  return (
+    typeof navigator !== 'undefined' &&
+    'usb' in navigator &&
+    typeof navigator.usb?.requestDevice === 'function'
+  );
 }
 
 export const ANT_CHANNEL_TRAINER = 0;

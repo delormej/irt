@@ -1,6 +1,6 @@
 # Phase 10 — BLE FTMS (`0x1826`) Support (Zwift, TrainerRoad, Wahoo)
 
-**Status:** ✅ Phase 10A Implemented & Audited `PASS` ([Audit Report](../audits/phase-10-audit.md); awaiting nRF51422 hardware bring-up & `v2.2.0` release cut; Phase 10B Spin Down Control deferred)  
+**Status:** ✅ Phase 10A Shipped (`v2.2.0` released; [Audit Report](../audits/phase-10-audit.md); next up: [Phase 10B — PWA Dual-Transport BLE FTMS Mode](phase-10b-pwa-ble-ftms-mode.md); optional firmware Spin Down Control deferred to Phase 10C)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
 **Target Firmware Version:** `v2.2.0` (`emotion/Makefile` bumped to `2.2.0`, `firmware/CHANGELOG.txt` updated)  
 **Measured Build Footprint (`IRT_V2_REV_A1_C_2_2_0`):** `.bin` = `45,360 B` (`+3,096 B` vs `42,264 B` in `v2.1.6`; `76,496 B` free under `121,856 B` ceiling; `14,544 B` free under `59,904 B` dual-bank ceiling), `.zip` = `45,863 B`, Free RAM (`__StackLimit - __HeapLimit`) = `800 B` (`-8 B` vs `808 B`), `0` `__aeabi_d*` symbols, `138/138` CuTest host tests passing, zero `-Wall` warnings.  
@@ -31,7 +31,7 @@ Today, e-Motion firmware supports full smart-trainer control over **ANT+ FE-C**,
 | ERG Mode (Target Power) | Page 49 (`0x31`) | `0x2AD9` Op `0x05` Set Target Power |
 | Sim Mode (Grade, Wind, Crr, Cw) | Pages 50 / 51 (`0x32` / `0x33`) | `0x2AD9` Op `0x11` Set Indoor Bike Simulation Parameters |
 | Wheel Circumference | Page 55 (`0x37`) | `0x2AD9` Op `0x12` Set Wheel Circumference |
-| Spin-down Calibration | Page 1 (`0x01`) | `0x2AD9` Op `0x13` + `0x2ADA` Op `0x14` *(Phase 10B optional)* |
+| Spin-down Calibration | Page 1 (`0x01`) | `0x2AD9` Op `0x13` + `0x2ADA` Op `0x14` *(Phase 10C optional)* |
 | Simultaneous Receivers | Unlimited broadcast | **1 BLE central** on S310 v2.0.1 |
 
 **Legacy Wahoo `0xE005` assessment (`ble_cps.c:44-45, 197-239`):**
@@ -82,12 +82,12 @@ All FTMS attribute values stay in `BLE_GATTS_VLOC_STACK` (see §10.6 DRGN-4406).
 
 | UUID | Characteristic | Properties | Length | Encoding & Notes |
 | :---: | :--- | :--- | :---: | :--- |
-| `0x2ACC` | **Fitness Machine Feature** | `Read` | 8 B | Two `uint32` LE bitfields:<br>• **Features:** Bit 7 (Resistance Level), Bit 14 (Power Measurement). **Do NOT set Bit 2** (Cadence).<br>• **Target Setting Features:** Bit 2 (Resistance Target), Bit 3 (Power Target / ERG), Bit 13 (Indoor Bike Simulation / SIM), Bit 14 (Wheel Circumference), *(Phase 10B: Bit 15 Spin Down Control)*. |
+| `0x2ACC` | **Fitness Machine Feature** | `Read` | 8 B | Two `uint32` LE bitfields:<br>• **Features:** Bit 7 (Resistance Level), Bit 14 (Power Measurement). **Do NOT set Bit 2** (Cadence).<br>• **Target Setting Features:** Bit 2 (Resistance Target), Bit 3 (Power Target / ERG), Bit 13 (Indoor Bike Simulation / SIM), Bit 14 (Wheel Circumference), *(Phase 10C: Bit 15 Spin Down Control)*. |
 | `0x2AD2` | **Indoor Bike Data** | `Notify` | 8 B | • Bytes `0–1`: Flags (`uint16` LE) = **`0x0060`** — Bit 0 `More Data = 0` *(inverted FTMS semantics: `0` means Instantaneous Speed present)*, Bit 5 (`0x0020`) Resistance Level present, Bit 6 (`0x0040`) Instantaneous Power present.<br>• Bytes `2–3`: Instantaneous Speed (`uint16` LE, `0.01 km/h`): `instant_speed_mps * 360.0f` clamped `[0, 65535]`.<br>• Bytes `4–5`: Resistance Level (`sint16` LE, unitless, mapped consistently with `0x2AD6` & `resistance_pct_get()`).<br>• Bytes `6–7`: Instantaneous Power (`sint16` LE, `1 W`): `context->instant_power`. |
 | `0x2AD6` | **Supported Resistance Level Range** | `Read` | 6 B | `sint16` Min, `sint16` Max, `uint16` Min Increment (must match `0x2AD2` and `0x2AD9` Op `0x04` scaling). |
 | `0x2AD8` | **Supported Power Range** | `Read` | 6 B | `sint16` Min (e.g., `0` or `50` W), `sint16` Max (e.g., `2000` W), `uint16` Min Increment (`1` W). |
 | `0x2AD9` | **Fitness Machine Control Point** | `Write`, `Indicate` | `max_len = 10`, `vlen = 1` | Command opcodes (see table below); replies via Indication `[0x80, request_op_code, result_code]` (`0x01` Success, `0x02` Op Not Supported, `0x03` Invalid Parameter, `0x04` Operation Failed, `0x05` Control Not Permitted). |
-| `0x2ADA` | **Fitness Machine Status** | `Notify` | 1–8 B | `0x01` Reset · `0x02` Stopped/Paused by User (`0x01` Stop / `0x02` Pause) · `0x04` Started/Resumed by User · `0x07` Target Resistance Changed · `0x08` Target Power Changed · `0x12` Sim Params Changed · `0x13` Wheel Circumference Changed · `0xFF` Control Permission Lost *(Phase 10B: `0x14` Spin Down Status)*. |
+| `0x2ADA` | **Fitness Machine Status** | `Notify` | 1–8 B | `0x01` Reset · `0x02` Stopped/Paused by User (`0x01` Stop / `0x02` Pause) · `0x04` Started/Resumed by User · `0x07` Target Resistance Changed · `0x08` Target Power Changed · `0x12` Sim Params Changed · `0x13` Wheel Circumference Changed · `0xFF` Control Permission Lost *(Phase 10C: `0x14` Spin Down Status)*. |
 | `0x2AD3` | *(Optional)* **Training Status** | `Read`, `Notify` | 2 B | Omit unless a target app explicitly requires it during interoperability testing. |
 
 ### Control Point Opcodes (`0x2AD9`)
@@ -102,7 +102,7 @@ All FTMS attribute values stay in `BLE_GATTS_VLOC_STACK` (see §10.6 DRGN-4406).
 | `0x08` | Stop or Pause | `uint8` (`0x01` Stop, `0x02` Pause) | Set `m_forced_pause` / `FE_FINISHED_PAUSED`; on Stop (`0x01`), drop resistance to level 0. |
 | `0x11` | Set Indoor Bike Simulation Parameters | 6 B: `wind_speed` (`sint16` LE, `0.001 m/s`), `grade` (`sint16` LE, `0.01%`), `crr` (`uint8`, `0.0001`), `cw` (`uint8`, `0.01 kg/m`) | `resistance_windspeed_set(wind * 0.001f)`, `resistance_grade_set(grade * 0.0001f)`, `resistance_crr_set(crr * 0.0001f)`, `resistance_c_set(cw * 0.01f)`, **and reset `resistance_drafting_set(1.0f)`**. Reuses `mp_user_profile->total_weight_kg`. *(Note byte order differs from ANT+ FE-C Pages 50/51.)* |
 | `0x12` | Set Wheel Circumference | `uint16` LE (`0.1 mm`) | `mm = raw / 10`; validate (`> 1800` mm, matching `set_wheel_params()`), update `mp_user_profile->wheel_size_mm` + `user_profile_store()`. |
-| `0x13` | *(Phase 10B)* Spin Down Control | `uint8` (`0x01` Start, `0x02` Ignore) | Wire to `calibration_request_start(CAL_MODE_MAG_OFF, false)` / `calibration_request_abort()`; emit `0x2ADA` `0x14` (`0x01` Requested, `0x04` Stop Pedaling, `0x02` Success + ms, `0x03` Error). |
+| `0x13` | *(Phase 10C)* Spin Down Control | `uint8` (`0x01` Start, `0x02` Ignore) | Wire to `calibration_request_start(CAL_MODE_MAG_OFF, false)` / `calibration_request_abort()`; emit `0x2ADA` `0x14` (`0x01` Requested, `0x04` Stop Pedaling, `0x02` Success + ms, `0x03` Error). |
 
 ### Advertising Packet Budget (`BLE_GAP_ADV_MAX_SIZE = 31 B`, `ble_ant.c:190-220`)
 - Flags AD (`0x01`): `3 B`
@@ -123,7 +123,7 @@ All FTMS attribute values stay in `BLE_GATTS_VLOC_STACK` (see §10.6 DRGN-4406).
    - **Option A (Recommended):** Remove `0xE005`, `set_wahoo_uuid()`, and `resistance_ack_encode()` from `ble_cps.c` (keeping CPS `0x1818` as a clean standard power-only service) and fix `char_md.p_sccd_md = NULL` at `ble_cps.c:316`. Maximizes S310 GATT attribute table headroom and lets `-flto` drop unused `wahoo.c` decoders.
    - **Option B:** Keep `0xE005` gated behind a compile-time `#define LEGACY_WAHOO_BLE_CONTROL` fallback only if a known legacy 2014–2016 BLE app still requires it.
 2. **Spin Down Calibration (`0x2AD9` Op `0x13` + `0x2ADA` Op `0x14`):**
-   - **Option A (Recommended):** Defer to **Phase 10B** (keep Phase 10A tightly focused on Zwift/TrainerRoad/Wahoo riding + ERG + SIM + Resistance).
+   - **Option A (Recommended):** Defer to **Phase 10C** (keep Phase 10A tightly focused on Zwift/TrainerRoad/Wahoo riding + ERG + SIM + Resistance).
    - **Option B:** Include in Phase 10A (~200–300 B extra flash, directly reusing `calibration.c`).
 3. **`0x2AD6` Supported Resistance Level Range & `0x2AD8` Supported Power Range:**
    - Recommend `0x2AD6`: `min = 0`, `max = 1000` (or `0..100` at increment `1` — lock exact scaling with `0x2AD2` and `0x2AD9` Op `0x04` against Zwift/TrainerRoad packet captures), and `0x2AD8`: `min = 0` (or `50` matching `ERG_ADJUST_MIN`), `max = 2000`, `inc = 1` W.
@@ -187,4 +187,4 @@ All FTMS attribute values stay in `BLE_GATTS_VLOC_STACK` (see §10.6 DRGN-4406).
    - **Wahoo SYSTM / Rouvy:** verify pairing and resistance control.
    - **Coexistence & power check:** run simultaneous ANT+ FE-C broadcast (head unit / PWA) + BLE FTMS session at `30–75 ms` connection interval; confirm ANT+ remote button presses emit `0x2ADA` status updates with zero radio drops or `0xF4` faults.
    - **Legacy CPS check:** verify standard BLE power-only pairing (`0x1818`) still works cleanly.
-4. **Phase 10B (Optional follow-up):** Wire FTMS Op `0x13` Spin Down Control and `0x2ADA` Op `0x14` Spin Down Status to `calibration.c`, and add `0x2AD3` Training Status if any tested app requires it.
+4. **Phase 10C (Optional firmware follow-up):** Wire FTMS Op `0x13` Spin Down Control and `0x2ADA` Op `0x14` Spin Down Status to `calibration.c`, and add `0x2AD3` Training Status if any tested app requires it. (See [Phase 10B](phase-10b-pwa-ble-ftms-mode.md) for PWA dual-transport BLE FTMS support.)

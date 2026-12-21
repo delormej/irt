@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
+import { SERVO_LIMITS } from '../ant/irtProtocol';
+import type { CalibrationProtocol } from '../calibration/protocols';
 import type { RideSample } from '../hooks/useAntDevice';
+import {
+  formatCalibrationHeroTargetLabel,
+  getCalibrationBleReadiness,
+  protocolUsesServo,
+} from './CalibrationLabView';
 import { buildErgTargetPath } from './LiveRideChart';
-import { computeErgTracking, formatErgDelta, resolveRideCadence } from './RideView';
+import {
+  clampRideBasicPct,
+  clampRideErgWatts,
+  clampRideGradePct,
+  computeErgTracking,
+  formatErgDelta,
+  getRideBleControlBannerState,
+  resolveErgTargetW,
+  resolveRideCadence,
+} from './RideView';
 
 describe('resolveRideCadence', () => {
   it('prefers connected App PM cadence when roller FE-C cadence is missing', () => {
@@ -193,5 +209,300 @@ describe('buildErgTargetPath', () => {
     );
     expect(result.singlePoints).toEqual([]);
     expect(result.pathD).toBe('M 0.0,50.0 H 10.0 H 20.0 V 0.0 M 40.0,80.0 H 50.0');
+  });
+});
+
+describe('resolveErgTargetW', () => {
+  it('prefers explicit ergTargetW prop over extraInfo (BLE FTMS mode)', () => {
+    expect(resolveErgTargetW(215, null)).toBe(215);
+    expect(resolveErgTargetW(0, null)).toBe(0);
+  });
+
+  it('falls back to extraInfo.target when ergTargetW is omitted or null', () => {
+    const extraInfo = {
+      page: 0xf1,
+      servoPosition: 1400,
+      target: 180,
+      flywheelRevs: 0,
+      temperature: 25,
+      resistanceMode: 0x42,
+      powerMeterConnected: false,
+    };
+    expect(resolveErgTargetW(undefined, extraInfo)).toBe(180);
+    expect(resolveErgTargetW(null, extraInfo)).toBe(180);
+    expect(resolveErgTargetW(null, null)).toBeNull();
+  });
+});
+
+describe('protocolUsesServo', () => {
+  const baseProtocol: Omit<CalibrationProtocol, 'steps'> = {
+    id: 'test',
+    name: 'Test',
+    shortName: 'Test',
+    estimatedMinutes: 5,
+    description: '',
+    purpose: '',
+  };
+
+  it('returns false for ERG, simulation, and basic resistance workouts', () => {
+    expect(
+      protocolUsesServo({
+        ...baseProtocol,
+        steps: [
+          {
+            id: 's1',
+            phase: 'hold',
+            title: 'ERG',
+            instruction: 'Hold 200 W',
+            targetPowerW: 200,
+            durationSec: 60,
+          },
+          {
+            id: 's2',
+            phase: 'hold',
+            title: 'SIM',
+            instruction: 'Climb 4%',
+            targetGradePct: 4,
+            durationSec: 60,
+          },
+          {
+            id: 's3',
+            phase: 'hold',
+            title: 'Basic',
+            instruction: '50%',
+            targetBasicPct: 50,
+            durationSec: 60,
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('returns false for Zwift FreeRide steps parked at SERVO_LIMITS.PARKED_OFF (2000)', () => {
+    expect(
+      protocolUsesServo({
+        ...baseProtocol,
+        steps: [
+          {
+            id: 's1',
+            phase: 'hold',
+            title: 'Warmup ERG',
+            instruction: 'Hold 150 W',
+            targetPowerW: 150,
+            durationSec: 60,
+          },
+          {
+            id: 's2',
+            phase: 'hold',
+            title: 'Free Ride',
+            instruction: 'Ride freely',
+            targetServo: SERVO_LIMITS.PARKED_OFF,
+            durationSec: 300,
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('returns true when any step targets raw servo position (e.g. 1200)', () => {
+    expect(
+      protocolUsesServo({
+        ...baseProtocol,
+        steps: [
+          {
+            id: 's1',
+            phase: 'hold',
+            title: 'ERG',
+            instruction: 'Hold 150 W',
+            targetPowerW: 150,
+            durationSec: 60,
+          },
+          {
+            id: 's2',
+            phase: 'hold',
+            title: 'Servo step',
+            instruction: 'Hold 1200',
+            targetServo: 1200,
+            durationSec: 60,
+          },
+        ],
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('formatCalibrationHeroTargetLabel', () => {
+  it('renders MAGNET PARKED (0 W) in BLE mode for parked FreeRide steps', () => {
+    expect(
+      formatCalibrationHeroTargetLabel({
+        step: {
+          id: 'free',
+          phase: 'hold',
+          title: 'Free Ride',
+          instruction: 'Free ride',
+          targetServo: SERVO_LIMITS.PARKED_OFF,
+          durationSec: 120,
+        },
+        canMoveServo: false,
+        effectiveTargetPowerW: null,
+        isErgRamp: false,
+      }),
+    ).toBe('MAGNET PARKED (0 W)');
+  });
+
+  it('renders TARGET SERVO 2000 in ANT+ mode for parked steps', () => {
+    expect(
+      formatCalibrationHeroTargetLabel({
+        step: {
+          id: 'park',
+          phase: 'cooldown',
+          title: 'Cooldown',
+          instruction: 'Spin easy',
+          targetServo: SERVO_LIMITS.PARKED_OFF,
+          durationSec: 120,
+        },
+        canMoveServo: true,
+        effectiveTargetPowerW: null,
+        isErgRamp: false,
+      }),
+    ).toBe('TARGET SERVO 2000');
+  });
+});
+
+describe('getRideBleControlBannerState', () => {
+  it('reports cps_read_only when BLE connected without FTMS support', () => {
+    expect(
+      getRideBleControlBannerState({
+        isBle: true,
+        hasActiveDevice: true,
+        connectionState: 'connected',
+        bleFtmsSupported: false,
+        bleHasControl: false,
+      }),
+    ).toBe('cps_read_only');
+  });
+
+  it('reports needs_control when BLE connected with FTMS support but control lost', () => {
+    expect(
+      getRideBleControlBannerState({
+        isBle: true,
+        hasActiveDevice: true,
+        connectionState: 'connected',
+        bleFtmsSupported: true,
+        bleHasControl: false,
+      }),
+    ).toBe('needs_control');
+  });
+
+  it('reports none when FTMS control is granted, disconnected, or in ANT+ mode', () => {
+    expect(
+      getRideBleControlBannerState({
+        isBle: true,
+        hasActiveDevice: true,
+        connectionState: 'connected',
+        bleFtmsSupported: true,
+        bleHasControl: true,
+      }),
+    ).toBe('none');
+    expect(
+      getRideBleControlBannerState({
+        isBle: true,
+        hasActiveDevice: false,
+        connectionState: 'disconnected',
+        bleFtmsSupported: false,
+        bleHasControl: false,
+      }),
+    ).toBe('none');
+    expect(
+      getRideBleControlBannerState({
+        isBle: false,
+        hasActiveDevice: true,
+        connectionState: 'connected',
+        bleFtmsSupported: false,
+        bleHasControl: false,
+      }),
+    ).toBe('none');
+  });
+});
+
+describe('getCalibrationBleReadiness', () => {
+  it('blocks Start with CPS read-only chip when connected to pre-v2.2.0 firmware', () => {
+    const state = getCalibrationBleReadiness({
+      isBle: true,
+      trainerConnected: true,
+      bleFtmsSupported: false,
+      bleHasControl: false,
+    });
+    expect(state).toEqual({
+      bleCpsReadOnly: true,
+      bleControlLost: false,
+      startBlockedByBleControl: true,
+      chipTone: 'warn',
+      chipLabel: 'CPS Read-Only (FW < 2.2.0)',
+    });
+  });
+
+  it('blocks Start with Control Lost chip when FTMS control is lost', () => {
+    const state = getCalibrationBleReadiness({
+      isBle: true,
+      trainerConnected: true,
+      bleFtmsSupported: true,
+      bleHasControl: false,
+    });
+    expect(state).toEqual({
+      bleCpsReadOnly: false,
+      bleControlLost: true,
+      startBlockedByBleControl: true,
+      chipTone: 'warn',
+      chipLabel: 'BLE Control Lost',
+    });
+  });
+
+  it('allows Start when connected with FTMS control granted or disconnected (dry-run)', () => {
+    expect(
+      getCalibrationBleReadiness({
+        isBle: true,
+        trainerConnected: true,
+        bleFtmsSupported: true,
+        bleHasControl: true,
+      }),
+    ).toEqual({
+      bleCpsReadOnly: false,
+      bleControlLost: false,
+      startBlockedByBleControl: false,
+      chipTone: 'ok',
+      chipLabel: 'Connected (BLE FTMS)',
+    });
+
+    expect(
+      getCalibrationBleReadiness({
+        isBle: true,
+        trainerConnected: false,
+        bleFtmsSupported: false,
+        bleHasControl: false,
+      }).startBlockedByBleControl,
+    ).toBe(false);
+  });
+});
+
+describe('RideView input clamping helpers', () => {
+  it('clamps grade percent cleanly to [-200, 200] with 0.1 precision', () => {
+    expect(clampRideGradePct(-200 - 1)).toBe(-200);
+    expect(clampRideGradePct(200 + 1)).toBe(200);
+    expect(clampRideGradePct(3.46)).toBe(3.5);
+    expect(clampRideGradePct(-0.04)).toBe(0);
+    expect(clampRideGradePct(Number.NaN)).toBe(0);
+  });
+
+  it('clamps ERG watts to [0, 2000] and Basic resistance to [0, 100]', () => {
+    expect(clampRideErgWatts(-25)).toBe(0);
+    expect(clampRideErgWatts(2500)).toBe(2000);
+    expect(clampRideErgWatts(185.6)).toBe(186);
+    expect(clampRideErgWatts(Number.NaN)).toBe(0);
+
+    expect(clampRideBasicPct(-5)).toBe(0);
+    expect(clampRideBasicPct(125)).toBe(100);
+    expect(clampRideBasicPct(42.5)).toBe(42.5);
+    expect(clampRideBasicPct(Number.NaN)).toBe(0);
   });
 });

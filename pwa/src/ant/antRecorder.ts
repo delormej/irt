@@ -52,6 +52,8 @@ export interface DeviceRef {
 }
 
 export interface SessionMetadata {
+  transport?: 'ant' | 'ble';
+  bleDeviceName?: string;
   trainer: DeviceRef | null;
   powerMeter: DeviceRef | null;
   productInfo: ProductInfo | null;
@@ -69,6 +71,8 @@ export interface SessionStartRecord {
   type: 'session';
   startedAt: string;
   startedMs: number;
+  transport?: 'ant' | 'ble';
+  bleDeviceName?: string;
   trainer: DeviceRef | null;
   powerMeter: DeviceRef | null;
   productInfo?: ProductInfo;
@@ -86,6 +90,8 @@ export interface SessionMetaRecord {
   type: 'meta';
   tsMs: number;
   elapsedMs: number;
+  transport?: 'ant' | 'ble';
+  bleDeviceName?: string;
   trainer: DeviceRef | null;
   powerMeter: DeviceRef | null;
   productInfo?: ProductInfo;
@@ -96,6 +102,28 @@ export interface SessionMetaRecord {
   fecPowerAdjust?: FecPowerAdjustSettings;
   fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
+}
+
+export interface BleEventRecord {
+  v: 1;
+  type: 'ble';
+  tsMs: number;
+  elapsedMs: number;
+  dir: 'TX' | 'RX' | 'NOTIFY' | 'INDICATE' | 'READ';
+  serviceUuid: string;
+  charUuid: string;
+  hex: string;
+  decoded?: string;
+  note?: string;
+}
+
+export interface BleEventInput {
+  dir: BleEventRecord['dir'];
+  serviceUuid: string;
+  charUuid: string;
+  hex: string;
+  decoded?: string;
+  note?: string;
 }
 
 export interface PacketLogRecord {
@@ -165,7 +193,10 @@ export function isFileSystemSaveSupported(): boolean {
   );
 }
 
-export function formatRecordingFilename(date = new Date()): string {
+export function formatRecordingFilename(
+  date = new Date(),
+  prefix = 'irt-ant-log',
+): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = [
     date.getFullYear(),
@@ -174,7 +205,7 @@ export function formatRecordingFilename(date = new Date()): string {
   ].join('-') +
     '_' +
     [pad(date.getHours()), pad(date.getMinutes()), pad(date.getSeconds())].join('-');
-  return `irt-ant-log-${stamp}.jsonl`;
+  return `${prefix}-${stamp}.jsonl`;
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -299,6 +330,8 @@ function packOptionalMeta(meta: SessionMetadata) {
   return {
     trainer: meta.trainer,
     powerMeter: meta.powerMeter,
+    ...(meta.transport !== undefined ? { transport: meta.transport } : {}),
+    ...(meta.bleDeviceName !== undefined ? { bleDeviceName: meta.bleDeviceName } : {}),
     ...(meta.productInfo ? { productInfo: meta.productInfo } : {}),
     ...(meta.manufacturerInfo ? { manufacturerInfo: meta.manufacturerInfo } : {}),
     ...(meta.batteryStatus ? { batteryStatus: meta.batteryStatus } : {}),
@@ -362,6 +395,26 @@ export function buildPacketLogRecord(
   if (ctx.deviceType !== undefined) rec.deviceType = ctx.deviceType;
   if (decoded && Object.keys(decoded).length > 0) rec.decoded = decoded;
   if (entry.note) rec.note = entry.note;
+  return rec;
+}
+
+export function buildBleEventRecord(
+  event: BleEventInput,
+  tsMs: number,
+  startedMs: number,
+): BleEventRecord {
+  const rec: BleEventRecord = {
+    v: 1,
+    type: 'ble',
+    tsMs,
+    elapsedMs: Math.max(0, tsMs - startedMs),
+    dir: event.dir,
+    serviceUuid: event.serviceUuid,
+    charUuid: event.charUuid,
+    hex: event.hex,
+  };
+  if (event.decoded) rec.decoded = event.decoded;
+  if (event.note) rec.note = event.note;
   return rec;
 }
 
@@ -431,7 +484,7 @@ export class AntSessionRecorder {
    */
   async start(
     meta: SessionMetadata,
-    options?: { preferStream?: boolean; nowMs?: number },
+    options?: { preferStream?: boolean; nowMs?: number; filenamePrefix?: string },
   ): Promise<boolean> {
     if (this.active) {
       throw new Error('Recording is already active');
@@ -439,7 +492,9 @@ export class AntSessionRecorder {
 
     const preferStream = options?.preferStream ?? true;
     const nowMs = options?.nowMs ?? Date.now();
-    const suggestedName = formatRecordingFilename(new Date(nowMs));
+    const prefix =
+      options?.filenamePrefix ?? (meta.transport === 'ble' ? 'irt-ble-log' : 'irt-ant-log');
+    const suggestedName = formatRecordingFilename(new Date(nowMs), prefix);
 
     let writable: WritableFileLike | null = null;
     let filename = suggestedName;
@@ -452,7 +507,10 @@ export class AntSessionRecorder {
           suggestedName,
           types: [
             {
-              description: 'ANT+ JSON Lines Log (.jsonl)',
+              description:
+                meta.transport === 'ble'
+                  ? 'BLE FTMS JSON Lines Log (.jsonl)'
+                  : 'ANT+ JSON Lines Log (.jsonl)',
               accept: { 'application/x-ndjson': ['.jsonl', '.ndjson'] },
             },
           ],
@@ -521,6 +579,12 @@ export class AntSessionRecorder {
       }
       this.lastBootDiag = next;
     }
+  }
+
+  recordBleEvent(event: BleEventInput, nowMs = Date.now()): void {
+    if (!this.active) return;
+    this.packetCount += 1;
+    this.enqueueLine(JSON.stringify(buildBleEventRecord(event, nowMs, this.startedMs)));
   }
 
   recordMarker(label: string, details?: Record<string, unknown>, nowMs = Date.now()): void {

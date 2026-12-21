@@ -528,6 +528,17 @@ a:hover {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
 }
 
+.md-conn-pill-transport {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
 .md-conn-pill-link {
   color: inherit;
   opacity: 0.85;

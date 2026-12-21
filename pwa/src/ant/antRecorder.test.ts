@@ -518,4 +518,157 @@ describe('AntSessionRecorder', () => {
     });
     expect(decodeAntPacketForLog(cmdStatus, DeviceType.BIKE_POWER, 'power_meter')).toBeUndefined();
   });
+
+  it('preserves ANT+ v1 NDJSON output unchanged when transport and bleDeviceName are omitted', async () => {
+    const recorder = new AntSessionRecorder();
+    const startMs = 1_700_000_000_000;
+    await recorder.start(emptyMeta(), { preferStream: false, nowMs: startMs });
+    expect(recorder.currentFilename).toMatch(/^irt-ant-log-/);
+
+    recorder.recordMeta(emptyMeta(), startMs + 100);
+    const res = await recorder.stop(startMs + 200);
+    const lines = res.jsonlContent!
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+
+    expect('transport' in lines[0]).toBe(false);
+    expect('bleDeviceName' in lines[0]).toBe(false);
+    expect('transport' in lines[1]).toBe(false);
+    expect('bleDeviceName' in lines[1]).toBe(false);
+  });
+
+  it('records BLE FTMS sessions with irt-ble-log filename, transport metadata, and type:ble events', async () => {
+    const recorder = new AntSessionRecorder();
+    const startMs = new Date(2026, 11, 21, 9, 30, 15).getTime();
+    const bleMeta: SessionMetadata = {
+      transport: 'ble',
+      bleDeviceName: 'E-Motion',
+      trainer: { deviceId: 0x1234, deviceType: DeviceType.FEC },
+      powerMeter: null,
+      productInfo: { swRevision: '2.2.0', serialNumber: 0xabcd1234 },
+      manufacturerInfo: { hwRevision: 3, manufacturerId: 0, modelNumber: 0x5248 },
+      batteryStatus: null,
+      fecSettings: null,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    };
+
+    const started = await recorder.start(bleMeta, { preferStream: false, nowMs: startMs });
+    expect(started).toBe(true);
+    expect(recorder.currentFilename).toBe('irt-ble-log-2026-12-21_09-30-15.jsonl');
+
+    recorder.recordBleEvent(
+      {
+        dir: 'TX',
+        serviceUuid: '0x1826',
+        charUuid: '0x2AD9',
+        hex: '05 c8 00',
+        decoded: 'Set Target Power 200W',
+        note: 'ERG 200W',
+      },
+      startMs + 150,
+    );
+    recorder.recordBleEvent(
+      {
+        dir: 'INDICATE',
+        serviceUuid: '0x1826',
+        charUuid: '0x2AD9',
+        hex: '80 05 01',
+        decoded: 'Response Op 0x05: Success',
+      },
+      startMs + 220,
+    );
+    recorder.recordBleEvent(
+      {
+        dir: 'NOTIFY',
+        serviceUuid: '0x1826',
+        charUuid: '0x2AD2',
+        hex: '60 00 e8 03 32 00 c8 00',
+      },
+      startMs + 1000,
+    );
+    recorder.recordMarker('interval_start', { targetW: 200 }, startMs + 1100);
+
+    const res = await recorder.stop(startMs + 2000);
+    expect(res.packetCount).toBe(3);
+    const records = res.jsonlContent!
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+
+    expect(records).toHaveLength(6);
+    expect(records[0]).toMatchObject({
+      v: 1,
+      type: 'session',
+      transport: 'ble',
+      bleDeviceName: 'E-Motion',
+      productInfo: { swRevision: '2.2.0', serialNumber: 0xabcd1234 },
+    });
+    expect(records[1]).toEqual({
+      v: 1,
+      type: 'ble',
+      tsMs: startMs + 150,
+      elapsedMs: 150,
+      dir: 'TX',
+      serviceUuid: '0x1826',
+      charUuid: '0x2AD9',
+      hex: '05 c8 00',
+      decoded: 'Set Target Power 200W',
+      note: 'ERG 200W',
+    });
+    expect(records[2]).toEqual({
+      v: 1,
+      type: 'ble',
+      tsMs: startMs + 220,
+      elapsedMs: 220,
+      dir: 'INDICATE',
+      serviceUuid: '0x1826',
+      charUuid: '0x2AD9',
+      hex: '80 05 01',
+      decoded: 'Response Op 0x05: Success',
+    });
+    expect(records[3]).toEqual({
+      v: 1,
+      type: 'ble',
+      tsMs: startMs + 1000,
+      elapsedMs: 1000,
+      dir: 'NOTIFY',
+      serviceUuid: '0x1826',
+      charUuid: '0x2AD2',
+      hex: '60 00 e8 03 32 00 c8 00',
+    });
+    expect('decoded' in records[3]).toBe(false);
+    expect('note' in records[3]).toBe(false);
+    expect(records[4]).toMatchObject({
+      type: 'marker',
+      label: 'interval_start',
+      details: { targetW: 200 },
+    });
+    expect(records[5]).toMatchObject({
+      type: 'session_end',
+      elapsedMs: 2000,
+      packetCount: 3,
+    });
+  });
+
+  it('supports custom filenamePrefix override in start() and ignores recordBleEvent when inactive', async () => {
+    const recorder = new AntSessionRecorder();
+    recorder.recordBleEvent({
+      dir: 'READ',
+      serviceUuid: '0x180A',
+      charUuid: '0x2A26',
+      hex: '32 2e 32 2e 30',
+    });
+    expect(recorder.count).toBe(0);
+
+    const startMs = new Date(2026, 11, 21, 10, 0, 0).getTime();
+    await recorder.start(emptyMeta({ transport: 'ble' }), {
+      preferStream: false,
+      nowMs: startMs,
+      filenamePrefix: 'custom-ftms',
+    });
+    expect(recorder.currentFilename).toBe('custom-ftms-2026-12-21_10-00-00.jsonl');
+    await recorder.stop(startMs + 500);
+  });
 });

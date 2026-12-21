@@ -28,6 +28,7 @@ import {
 export interface SpinDownCalibrationCardProps {
   connected: boolean;
   busy: boolean;
+  unsupportedReason?: string;
   speedUnit: SpeedUnit;
   onSpeedUnitChange: (unit: SpeedUnit) => void;
   liveSpeedMps?: number;
@@ -177,6 +178,7 @@ function getStepStatuses(stage: SpinDownUiStage): [StepStatus, StepStatus, StepS
 export function SpinDownCalibrationCard({
   connected,
   busy,
+  unsupportedReason,
   speedUnit,
   onSpeedUnitChange,
   liveSpeedMps,
@@ -216,6 +218,7 @@ export function SpinDownCalibrationCard({
   const isActive =
     stage === 'starting' || stage === 'warmup' || stage === 'accel' || stage === 'coast';
   const isResult = stage === 'passed' || stage === 'failed';
+  const isUnsupported = Boolean(unsupportedReason);
   const effectiveMode: SpinDownMode = isActive || isResult ? (activeMode ?? selectedMode) : selectedMode;
   const isMagOn = effectiveMode === 'mag_on';
 
@@ -266,7 +269,9 @@ export function SpinDownCalibrationCard({
           </span>
         );
       default:
-        return (
+        return isUnsupported ? (
+          <span className="md-chip warn">ANT+ USB only</span>
+        ) : (
           <span className={`md-chip ${connected ? 'ok' : ''}`}>
             {connected ? 'Roller ready' : 'Roller disconnected'}
           </span>
@@ -353,6 +358,15 @@ export function SpinDownCalibrationCard({
         </div>
       </div>
 
+      {unsupportedReason && (
+        <div className="md-banner info" role="status">
+          <span className="md-banner-icon">
+            <InfoIcon size={18} />
+          </span>
+          <span>{unsupportedReason}</span>
+        </div>
+      )}
+
       {stage === 'idle' && (
         <div className="md-stack" style={{ gap: 18 }}>
           <div className="md-sd-mode-grid" role="radiogroup" aria-label="Choose calibration test">
@@ -360,7 +374,7 @@ export function SpinDownCalibrationCard({
               type="button"
               role="radio"
               aria-checked={effectiveMode === 'mag_off'}
-              disabled={isActive}
+              disabled={isActive || isUnsupported}
               className={`md-sd-mode-card ${effectiveMode === 'mag_off' ? 'selected' : ''}`}
               onClick={() => setSelectedMode('mag_off')}
             >
@@ -394,7 +408,7 @@ export function SpinDownCalibrationCard({
               type="button"
               role="radio"
               aria-checked={effectiveMode === 'mag_on'}
-              disabled={isActive}
+              disabled={isActive || isUnsupported}
               className={`md-sd-mode-card ${effectiveMode === 'mag_on' ? 'selected' : ''}`}
               onClick={() => setSelectedMode('mag_on')}
             >
@@ -477,7 +491,7 @@ export function SpinDownCalibrationCard({
               <button
                 type="button"
                 className="md-btn md-btn-filled lg md-btn-primary-full"
-                disabled={!connected || busy}
+                disabled={!connected || busy || isUnsupported}
                 onClick={handleStart}
               >
                 <PlayIcon size={18} />
@@ -486,9 +500,11 @@ export function SpinDownCalibrationCard({
                   : 'Start Rolling Resistance Test'}
               </button>
               <span className="md-muted" style={{ fontSize: '0.78rem' }}>
-                {connected
-                  ? 'Screen stays awake during the test.'
-                  : 'Connect a smart roller in Scan & Connect to start.'}
+                {isUnsupported
+                  ? 'Switch to ANT+ USB in the Connection Card above to run spin-down calibration.'
+                  : connected
+                    ? 'Screen stays awake during the test.'
+                    : 'Connect a smart roller in Scan & Connect to start.'}
               </span>
             </div>
           </div>

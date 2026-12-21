@@ -23,7 +23,18 @@ import {
   RideStats,
 } from '../hooks/useAntDevice';
 import { LiveRideChart } from './LiveRideChart';
-import { BikeIcon, CheckIcon, ReplayIcon, SpeedIcon, SunIcon, TuneIcon } from './m3/Icons';
+import {
+  BikeIcon,
+  CheckIcon,
+  InfoIcon,
+  PauseIcon,
+  PlayIcon,
+  ReplayIcon,
+  SpeedIcon,
+  SunIcon,
+  TuneIcon,
+  WarningIcon,
+} from './m3/Icons';
 
 const MPS_TO_MPH = 2.23693629;
 const METERS_TO_MILES = 0.000621371;
@@ -166,7 +177,59 @@ export function resolveRideCadence(params: {
   return { cadenceRpm: null, source: null };
 }
 
+export function resolveErgTargetW(
+  ergTargetW: number | null | undefined,
+  extraInfo: IrtExtraInfo | null,
+): number | null {
+  return ergTargetW ?? extraInfo?.target ?? null;
+}
+
+export type RideBleControlBannerState = 'none' | 'cps_read_only' | 'needs_control';
+
+export function getRideBleControlBannerState(params: {
+  isBle: boolean;
+  hasActiveDevice: boolean;
+  connectionState: DeviceConnectionState;
+  bleFtmsSupported: boolean;
+  bleHasControl: boolean;
+}): RideBleControlBannerState {
+  if (!params.isBle || !params.hasActiveDevice || params.connectionState !== 'connected') {
+    return 'none';
+  }
+  if (!params.bleFtmsSupported) {
+    return 'cps_read_only';
+  }
+  if (!params.bleHasControl) {
+    return 'needs_control';
+  }
+  return 'none';
+}
+
+export function clampRideGradePct(gradePct: number): number {
+  const safe = Number.isFinite(gradePct) ? gradePct : 0;
+  const clamped = Number(Math.max(-200, Math.min(200, safe)).toFixed(1));
+  return Object.is(clamped, -0) ? 0 : clamped;
+}
+
+export function clampRideErgWatts(watts: number, maxW = 2000): number {
+  const safe = Number.isFinite(watts) ? watts : 0;
+  return Math.max(0, Math.min(maxW, Math.round(safe)));
+}
+
+export function clampRideBasicPct(pct: number): number {
+  const safe = Number.isFinite(pct) ? pct : 0;
+  return Math.max(0, Math.min(100, safe));
+}
+
+const TRAINER_MODE_LABELS: Record<TrainerMode, string> = {
+  standard: 'Standard',
+  resistance: 'Basic / %',
+  erg: 'ERG',
+  simulation: 'Simulation',
+};
+
 interface RideViewProps {
+  transportMode?: 'ant' | 'ble';
   activeDevice: ActiveDevice | null;
   connectionState?: DeviceConnectionState;
   powerMeterDevice?: ActiveDevice | null;
@@ -179,6 +242,17 @@ interface RideViewProps {
   rideSamples: RideSample[];
   rideStats: RideStats;
   trainerMode: TrainerMode | null;
+  ergTargetW?: number | null;
+  hasExtraInfo?: boolean;
+  canMoveServo?: boolean;
+  draftingSupported?: boolean;
+  canControlErg?: boolean;
+  canControlSim?: boolean;
+  canControlBasicResistance?: boolean;
+  canControlPauseResume?: boolean;
+  trainerPaused?: boolean;
+  bleFtmsSupported?: boolean;
+  bleHasControl?: boolean;
   ergWatts: number;
   gradePct: number;
   basicPct: number;
@@ -208,9 +282,13 @@ interface RideViewProps {
   }) => Promise<void>;
   onSetBasicResistance: (pct: number) => Promise<void>;
   onMoveServo: (pos: number) => Promise<void>;
+  onPauseTrainer?: () => void;
+  onResumeTrainer?: () => void;
+  onRequestBleControl?: () => void;
 }
 
 export function RideView({
+  transportMode = 'ant',
   activeDevice,
   connectionState = 'disconnected',
   powerMeterDevice = null,
@@ -223,6 +301,17 @@ export function RideView({
   rideSamples,
   rideStats,
   trainerMode,
+  ergTargetW,
+  hasExtraInfo = true,
+  canMoveServo = true,
+  draftingSupported,
+  canControlErg = true,
+  canControlSim = true,
+  canControlBasicResistance = true,
+  canControlPauseResume = false,
+  trainerPaused = false,
+  bleFtmsSupported = true,
+  bleHasControl = true,
   ergWatts,
   gradePct,
   basicPct,
@@ -246,6 +335,9 @@ export function RideView({
   onSetSimulation,
   onSetBasicResistance,
   onMoveServo,
+  onPauseTrainer,
+  onResumeTrainer,
+  onRequestBleControl,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showSpeed, setShowSpeed] = useState(true);
@@ -260,8 +352,11 @@ export function RideView({
     powerMeterTelemetry,
     powerMeterConnectionState,
   });
-  const cadenceSub =
-    cadence.source === 'pm'
+  const cadenceSub = !hasExtraInfo
+    ? cadence.cadenceRpm !== null
+      ? 'BLE FTMS'
+      : 'No cadence sensor'
+    : cadence.source === 'pm'
       ? extraInfo?.powerMeterConnected
         ? 'PM: Connected'
         : 'App PM · Roller PM: Off'
@@ -274,19 +369,21 @@ export function RideView({
       : avgWindow === 10
         ? rideStats.powerAvg10s
         : rideStats.powerAvg30s;
-  const isErgMode = trainerMode === 'erg' && extraInfo?.target !== undefined;
+  const resolvedErgTargetW = resolveErgTargetW(ergTargetW, extraInfo);
+  const isErgMode = trainerMode === 'erg' && resolvedErgTargetW !== null;
   const hasErgSamples = rideSamples.some((s) => s.mode === 'erg' && s.target !== null);
   const ergOnTargetPct =
     rideStats.ergSamplesTotal > 0
       ? Math.round((rideStats.ergSamplesOnTarget / rideStats.ergSamplesTotal) * 100)
       : null;
-  const ergTracking = isErgMode
-    ? computeErgTracking({
-        targetW: extraInfo.target,
-        actualW: telemetry.instantPowerW !== undefined ? avgPower : null,
-        targetPowerLimit: telemetry.targetPowerLimit,
-      })
-    : null;
+  const ergTracking =
+    isErgMode && resolvedErgTargetW !== null
+      ? computeErgTracking({
+          targetW: resolvedErgTargetW,
+          actualW: telemetry.instantPowerW !== undefined ? avgPower : null,
+          targetPowerLimit: telemetry.targetPowerLimit,
+        })
+      : null;
   const ergBadgeClass =
     ergTracking?.tone === 'success'
       ? 'ok'
@@ -296,34 +393,52 @@ export function RideView({
           ? 'danger'
           : '';
 
-  const controlsDisabled = !activeDevice || busy || calibrationActive;
+  const isBle = transportMode === 'ble';
+  const effectiveDraftingSupported = draftingSupported ?? windSupported;
+  const bleBannerState = getRideBleControlBannerState({
+    isBle,
+    hasActiveDevice: Boolean(activeDevice),
+    connectionState,
+    bleFtmsSupported,
+    bleHasControl,
+  });
+  const bleCpsReadOnly = bleBannerState === 'cps_read_only';
+  const bleNeedsControl = bleBannerState === 'needs_control';
+  const controlsDisabled =
+    !activeDevice || busy || calibrationActive || (isBle && (!bleFtmsSupported || !bleHasControl));
   const crrErr = validateCrr(crrInput);
   const windCoeffErr = windSupported ? validateWindCoeff(windCoeffInput) : null;
   const windSpeedErr = windSupported ? validateWindSpeed(windSpeedInput, speedUnit) : null;
-  const draftingErr = windSupported ? validateDraftingFactor(draftingInput) : null;
+  const draftingErr = effectiveDraftingSupported ? validateDraftingFactor(draftingInput) : null;
   const simValid = !crrErr && !windCoeffErr && !windSpeedErr && !draftingErr;
 
   const parsedCrr = crrErr === null ? Number(crrInput) : 0.004;
   const handleApplySimulation = () => {
+    const clampedGrade = clampRideGradePct(gradePct);
+    if (clampedGrade !== gradePct) {
+      onGradePctChange(clampedGrade);
+    }
     if (!onSetSimulation) {
-      void onSetTrackResistance(gradePct, parsedCrr);
+      void onSetTrackResistance(clampedGrade, parsedCrr).catch(() => {});
       return;
     }
     const windSpeedKmh = windSupported
       ? Math.round(displaySpeedToMps(Number(windSpeedInput), speedUnit) * KPH_PER_MPS)
       : undefined;
     void onSetSimulation({
-      gradePct,
+      gradePct: clampedGrade,
       crr: parsedCrr,
       ...(windSupported
         ? {
             windCoeffKgPerM: Number(windCoeffInput),
             windSpeedKmh,
-            draftingFactor: Number(draftingInput),
+            ...(effectiveDraftingSupported ? { draftingFactor: Number(draftingInput) } : {}),
           }
         : {}),
-    });
+    }).catch(() => {});
   };
+
+  const bleModeLabel = trainerMode ? TRAINER_MODE_LABELS[trainerMode] : '—';
 
   return (
     <div className="md-stack">
@@ -526,18 +641,35 @@ export function RideView({
             </div>
           </div>
 
-          <div className="md-metric">
-            <div className="md-metric-label">Servo / Mode</div>
-            <div className="md-metric-value tone-warning">
-              {extraInfo ? extraInfo.servoPosition : '—'}
+          {hasExtraInfo ? (
+            <div className="md-metric">
+              <div className="md-metric-label">Servo / Mode</div>
+              <div className="md-metric-value tone-warning">
+                {extraInfo ? extraInfo.servoPosition : '—'}
+              </div>
+              <div className="md-metric-sub">
+                {extraInfo
+                  ? `${RESISTANCE_MODE_LABELS[extraInfo.resistanceMode] ?? extraInfo.resistanceMode} · ${extraInfo.temperature}°C`
+                  : '—'}
+                {telemetry.resistancePct !== undefined
+                  ? ` · ${Math.round(telemetry.resistancePct)}%`
+                  : ''}
+              </div>
             </div>
-            <div className="md-metric-sub">
-              {extraInfo
-                ? `${RESISTANCE_MODE_LABELS[extraInfo.resistanceMode] ?? extraInfo.resistanceMode} · ${extraInfo.temperature}°C`
-                : '—'}
-              {telemetry.resistancePct !== undefined ? ` · ${telemetry.resistancePct}%` : ''}
+          ) : (
+            <div className="md-metric">
+              <div className="md-metric-label">Resistance / Mode</div>
+              <div className="md-metric-value tone-warning">
+                {telemetry.resistancePct !== undefined
+                  ? `${Math.round(telemetry.resistancePct)}%`
+                  : '—'}
+              </div>
+              <div className="md-metric-sub">
+                {bleModeLabel}
+                {trainerPaused ? ' (Paused)' : ''}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -562,15 +694,17 @@ export function RideView({
               {showSpeed && <CheckIcon size={16} />}
               Speed (mph)
             </button>
-            <button
-              type="button"
-              className={`md-filter-chip ${showServo ? 'selected' : ''}`}
-              aria-pressed={showServo}
-              onClick={() => setShowServo((prev) => !prev)}
-            >
-              {showServo && <CheckIcon size={16} />}
-              Servo
-            </button>
+            {hasExtraInfo && (
+              <button
+                type="button"
+                className={`md-filter-chip ${showServo ? 'selected' : ''}`}
+                aria-pressed={showServo}
+                onClick={() => setShowServo((prev) => !prev)}
+              >
+                {showServo && <CheckIcon size={16} />}
+                Servo
+              </button>
+            )}
             {hasErgSamples && (
               <button
                 type="button"
@@ -588,7 +722,7 @@ export function RideView({
         <LiveRideChart
           samples={rideSamples}
           showSpeed={showSpeed}
-          showServo={showServo}
+          showServo={hasExtraInfo && showServo}
           showTarget={showTarget}
         />
       </section>
@@ -602,12 +736,79 @@ export function RideView({
             </span>
             <h2>Quick Resistance Controls</h2>
           </div>
-          <span className="md-muted">
-            {calibrationActive
-              ? 'Disabled during active spin-down calibration'
-              : 'FE-C active (ERG / Simulation / Basic / Servo)'}
-          </span>
+          <div className="md-row">
+            {canControlPauseResume && (
+              <>
+                {trainerPaused && <span className="md-chip warn sm">Paused</span>}
+                {trainerPaused ? (
+                  <button
+                    type="button"
+                    className="md-btn md-btn-filled sm"
+                    disabled={controlsDisabled}
+                    onClick={() => void Promise.resolve(onResumeTrainer?.()).catch(() => {})}
+                  >
+                    <PlayIcon size={15} />
+                    Resume
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="md-btn md-btn-tonal sm"
+                    disabled={controlsDisabled}
+                    onClick={() => void Promise.resolve(onPauseTrainer?.()).catch(() => {})}
+                  >
+                    <PauseIcon size={15} />
+                    Pause
+                  </button>
+                )}
+              </>
+            )}
+            <span className="md-muted">
+              {calibrationActive
+                ? 'Disabled during active spin-down calibration'
+                : isBle
+                  ? bleCpsReadOnly
+                    ? 'CPS read-only (FW < v2.2.0)'
+                    : 'BLE FTMS active (ERG / Simulation / Basic)'
+                  : 'FE-C active (ERG / Simulation / Basic / Servo)'}
+            </span>
+          </div>
         </div>
+
+        {bleCpsReadOnly && (
+          <div className="md-banner info" role="status">
+            <span className="md-banner-icon">
+              <InfoIcon size={18} />
+            </span>
+            <span>
+              Connected to pre-v2.2.0 E-Motion (CPS read-only). Update firmware to v2.2.0+ for BLE
+              FTMS resistance control.
+            </span>
+          </div>
+        )}
+
+        {bleNeedsControl && (
+          <div className="md-banner warn" role="status">
+            <span className="md-banner-icon">
+              <WarningIcon size={18} />
+            </span>
+            <span>
+              BLE FTMS control is not granted. Request control to send resistance commands.
+            </span>
+            {onRequestBleControl && (
+              <div className="md-banner-actions">
+                <button
+                  type="button"
+                  className="md-btn md-btn-filled sm"
+                  disabled={busy}
+                  onClick={() => void Promise.resolve(onRequestBleControl()).catch(() => {})}
+                >
+                  Request Control
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="md-form-grid">
           <div className="md-field-group">
@@ -618,11 +819,11 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !canControlErg}
                     onClick={() => {
-                      const next = Math.max(0, ergWatts - 10);
+                      const next = clampRideErgWatts(ergWatts - 10);
                       onErgWattsChange(next);
-                      void onSetTargetPower(next);
+                      void onSetTargetPower(next).catch(() => {});
                     }}
                   >
                     −10W
@@ -640,11 +841,11 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !canControlErg}
                     onClick={() => {
-                      const next = Math.min(2000, ergWatts + 10);
+                      const next = clampRideErgWatts(ergWatts + 10);
                       onErgWattsChange(next);
-                      void onSetTargetPower(next);
+                      void onSetTargetPower(next).catch(() => {});
                     }}
                   >
                     +10W
@@ -654,8 +855,12 @@ export function RideView({
                     className={`md-btn sm ${
                       trainerMode === 'erg' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={controlsDisabled}
-                    onClick={() => void onSetTargetPower(ergWatts)}
+                    disabled={controlsDisabled || !canControlErg}
+                    onClick={() => {
+                      const clamped = clampRideErgWatts(ergWatts);
+                      if (clamped !== ergWatts) onErgWattsChange(clamped);
+                      void onSetTargetPower(clamped).catch(() => {});
+                    }}
                   >
                     Set ERG
                   </button>
@@ -670,11 +875,11 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !canControlSim}
                     onClick={() => {
-                      const next = Number((gradePct - 1).toFixed(1));
+                      const next = clampRideGradePct(gradePct - 1);
                       onGradePctChange(next);
-                      void onSetTrackResistance(next, parsedCrr);
+                      void onSetTrackResistance(next, parsedCrr).catch(() => {});
                     }}
                   >
                     −1%
@@ -692,11 +897,11 @@ export function RideView({
                   <button
                     type="button"
                     className="md-btn md-btn-tonal sm"
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !canControlSim}
                     onClick={() => {
-                      const next = Number((gradePct + 1).toFixed(1));
+                      const next = clampRideGradePct(gradePct + 1);
                       onGradePctChange(next);
-                      void onSetTrackResistance(next, parsedCrr);
+                      void onSetTrackResistance(next, parsedCrr).catch(() => {});
                     }}
                   >
                     +1%
@@ -706,8 +911,12 @@ export function RideView({
                     className={`md-btn sm ${
                       trainerMode === 'simulation' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={controlsDisabled || crrErr !== null}
-                    onClick={() => void onSetTrackResistance(gradePct, parsedCrr)}
+                    disabled={controlsDisabled || !canControlSim || crrErr !== null}
+                    onClick={() => {
+                      const clamped = clampRideGradePct(gradePct);
+                      if (clamped !== gradePct) onGradePctChange(clamped);
+                      void onSetTrackResistance(clamped, parsedCrr).catch(() => {});
+                    }}
                   >
                     Set
                   </button>
@@ -761,7 +970,10 @@ export function RideView({
                           style={{ width: 84 }}
                         />
                       </label>
-                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}>
+                      <label
+                        style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}
+                        title={!effectiveDraftingSupported && isBle ? 'Fixed at 1.00 on BLE FTMS' : undefined}
+                      >
                         <span className="md-muted">Drafting</span>
                         <input
                           type="number"
@@ -769,14 +981,20 @@ export function RideView({
                           min={0}
                           max={1}
                           step={0.05}
-                          disabled={!windSupported}
-                          value={draftingInput}
+                          disabled={!effectiveDraftingSupported}
+                          title={!effectiveDraftingSupported && isBle ? 'Fixed at 1.00 on BLE FTMS' : undefined}
+                          value={isBle && !effectiveDraftingSupported ? '1.00' : draftingInput}
                           onChange={(e) => onDraftingInputChange?.(e.target.value)}
                           style={{ width: 80 }}
                         />
                       </label>
                     </div>
-                    {!windSupported && (
+                    {isBle && !effectiveDraftingSupported && (
+                      <span className="md-muted" style={{ fontSize: '0.75rem' }}>
+                        Fixed at 1.00 on BLE FTMS
+                      </span>
+                    )}
+                    {!isBle && !windSupported && (
                       <span className="md-muted" style={{ fontSize: '0.75rem' }}>
                         Wind Resistance (0x32) requires FW &gt;= 2.1.5
                       </span>
@@ -790,7 +1008,7 @@ export function RideView({
                       <button
                         type="button"
                         className="md-btn md-btn-tonal sm"
-                        disabled={controlsDisabled || !simValid}
+                        disabled={controlsDisabled || !canControlSim || !simValid}
                         onClick={handleApplySimulation}
                       >
                         Apply
@@ -810,7 +1028,7 @@ export function RideView({
                     className="md-input"
                     min={0}
                     max={100}
-                    step={5}
+                    step={isBle ? 1 : 0.5}
                     value={basicPct}
                     onChange={(e) => onBasicPctChange(Number(e.target.value))}
                     style={{ width: 96 }}
@@ -820,32 +1038,38 @@ export function RideView({
                     className={`md-btn sm ${
                       trainerMode === 'resistance' ? 'md-btn-filled' : 'md-btn-outlined'
                     }`}
-                    disabled={controlsDisabled}
-                    onClick={() => void onSetBasicResistance(basicPct)}
+                    disabled={controlsDisabled || !canControlBasicResistance}
+                    onClick={() => {
+                      const clamped = clampRideBasicPct(basicPct);
+                      if (clamped !== basicPct) onBasicPctChange(clamped);
+                      void onSetBasicResistance(clamped).catch(() => {});
+                    }}
                   >
                     Set %
                   </button>
                 </div>
               </div>
 
-          <div className="md-field-group">
-            <label className="md-field-label">
-              Quick Servo Stops{trainerMode === 'standard' ? ' · Standard Active' : ''}
-            </label>
-            <div className="md-row" aria-label="Calibration servo presets">
-              {SERVO_CALIBRATION_PRESETS.map((preset) => (
-                <button
-                  key={preset.position}
-                  type="button"
-                  className={`md-btn md-btn-${preset.variant} sm`}
-                  disabled={controlsDisabled}
-                  onClick={() => void onMoveServo(preset.position)}
-                >
-                  {preset.label}
-                </button>
-              ))}
+          {canMoveServo && (
+            <div className="md-field-group">
+              <label className="md-field-label">
+                Quick Servo Stops{trainerMode === 'standard' ? ' · Standard Active' : ''}
+              </label>
+              <div className="md-row" aria-label="Calibration servo presets">
+                {SERVO_CALIBRATION_PRESETS.map((preset) => (
+                  <button
+                    key={preset.position}
+                    type="button"
+                    className={`md-btn md-btn-${preset.variant} sm`}
+                    disabled={controlsDisabled}
+                    onClick={() => void onMoveServo(preset.position).catch(() => {})}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </section>
     </div>

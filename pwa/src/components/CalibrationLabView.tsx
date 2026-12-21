@@ -10,6 +10,7 @@ import { ActiveDevice, DeviceConnectionState } from '../hooks/useAntDevice';
 import {
   CalibrationProtocol,
   CalibrationProtocolId,
+  CalibrationStep,
   MPS_TO_MPH,
   PHASE_LABELS,
   formatStepSummary,
@@ -63,6 +64,7 @@ import {
   CheckIcon,
   DeleteIcon,
   DownloadIcon,
+  InfoIcon,
   PauseIcon,
   PlayIcon,
   ReplayIcon,
@@ -136,7 +138,83 @@ function formatBasicPct(basicPct: number): string {
   return Number.isInteger(basicPct) ? `${basicPct}%` : `${basicPct.toFixed(1)}%`;
 }
 
+export function protocolUsesServo(p: CalibrationProtocol): boolean {
+  return p.steps.some(
+    (s) =>
+      s.targetPowerW === undefined &&
+      s.targetGradePct === undefined &&
+      s.targetBasicPct === undefined &&
+      s.targetServo !== SERVO_LIMITS.PARKED_OFF,
+  );
+}
+
+export function formatCalibrationHeroTargetLabel(params: {
+  step: CalibrationStep | null;
+  canMoveServo: boolean;
+  effectiveTargetPowerW: number | null;
+  isErgRamp: boolean;
+}): string {
+  const { step, canMoveServo, effectiveTargetPowerW, isErgRamp } = params;
+  if (!step) return '';
+  if (step.targetPowerW !== undefined && effectiveTargetPowerW !== null) {
+    if (isErgRamp && step.targetPowerEndW !== undefined) {
+      return `ERG TARGET ${effectiveTargetPowerW} W (${Math.round(step.targetPowerW)}→${Math.round(step.targetPowerEndW)} W)`;
+    }
+    return `ERG TARGET ${effectiveTargetPowerW} W`;
+  }
+  if (step.targetGradePct !== undefined) {
+    return `SIM GRADE ${formatGradePct(step.targetGradePct)}`;
+  }
+  if (step.targetBasicPct !== undefined) {
+    return `BASIC RES ${formatBasicPct(step.targetBasicPct)}`;
+  }
+  const targetServo = step.targetServo ?? SERVO_LIMITS.PARKED_OFF;
+  if (!canMoveServo && targetServo === SERVO_LIMITS.PARKED_OFF) {
+    return 'MAGNET PARKED (0 W)';
+  }
+  return `TARGET SERVO ${targetServo}`;
+}
+
+export interface CalibrationBleReadiness {
+  bleCpsReadOnly: boolean;
+  bleControlLost: boolean;
+  startBlockedByBleControl: boolean;
+  chipTone: 'ok' | 'warn';
+  chipLabel: string;
+}
+
+export function getCalibrationBleReadiness(params: {
+  isBle: boolean;
+  trainerConnected: boolean;
+  bleFtmsSupported: boolean;
+  bleHasControl: boolean;
+}): CalibrationBleReadiness {
+  const bleCpsReadOnly = params.isBle && params.trainerConnected && !params.bleFtmsSupported;
+  const bleControlLost =
+    params.isBle && params.trainerConnected && params.bleFtmsSupported && !params.bleHasControl;
+  const startBlockedByBleControl = bleCpsReadOnly || bleControlLost;
+  const chipTone: 'ok' | 'warn' = bleCpsReadOnly || bleControlLost ? 'warn' : 'ok';
+  const chipLabel = bleCpsReadOnly
+    ? 'CPS Read-Only (FW < 2.2.0)'
+    : bleControlLost
+      ? 'BLE Control Lost'
+      : 'Connected (BLE FTMS)';
+  return {
+    bleCpsReadOnly,
+    bleControlLost,
+    startBlockedByBleControl,
+    chipTone,
+    chipLabel,
+  };
+}
+
 export interface CalibrationLabViewProps {
+  transportMode?: 'ant' | 'ble';
+  canMoveServo?: boolean;
+  hasExtraInfo?: boolean;
+  canReadWriteSettings?: boolean;
+  bleFtmsSupported?: boolean;
+  bleHasControl?: boolean;
   activeDevice: ActiveDevice | null;
   connectionState: DeviceConnectionState;
   powerMeterDevice: ActiveDevice | null;
@@ -156,9 +234,16 @@ export interface CalibrationLabViewProps {
   onStartRecording?: () => Promise<void>;
   onStopRecording?: () => Promise<void>;
   onRecordMarker?: (label: string, details?: Record<string, unknown>) => void;
+  onRequestBleControl?: () => void;
 }
 
 export function CalibrationLabView({
+  transportMode = 'ant',
+  canMoveServo = true,
+  hasExtraInfo = true,
+  canReadWriteSettings = true,
+  bleFtmsSupported = true,
+  bleHasControl = true,
   activeDevice,
   connectionState,
   powerMeterDevice,
@@ -178,6 +263,7 @@ export function CalibrationLabView({
   onStartRecording,
   onStopRecording,
   onRecordMarker,
+  onRequestBleControl,
 }: CalibrationLabViewProps) {
   // Shipped & custom workout catalog state
   const [shippedProtocols, setShippedProtocols] = useState<CalibrationProtocol[]>([]);
@@ -301,6 +387,12 @@ export function CalibrationLabView({
   const activeDeviceRef = useRef(activeDevice);
   activeDeviceRef.current = activeDevice;
 
+  const canMoveServoRef = useRef(canMoveServo);
+  canMoveServoRef.current = canMoveServo;
+
+  const canReadWriteSettingsRef = useRef(canReadWriteSettings);
+  canReadWriteSettingsRef.current = canReadWriteSettings;
+
   const onMoveServoRef = useRef(onMoveServo);
   onMoveServoRef.current = onMoveServo;
 
@@ -318,6 +410,28 @@ export function CalibrationLabView({
 
   const isSessionActive = session.status === 'running' || session.status === 'paused';
   const isUiLocked = isSessionActive || preparingSession;
+
+  // When entering BLE mode while idle, automatically switch away from servo-only protocols
+  useEffect(() => {
+    if (canMoveServo || isUiLocked || loadingShipped || allProtocols.length === 0) return;
+    const current = allProtocols.find((p) => p.id === selectedProtocolId);
+    if (current && protocolUsesServo(current)) {
+      const firstBleCompatible =
+        allProtocols.find((p) => p.id === 'erg_pm_paired_check' && !protocolUsesServo(p)) ??
+        allProtocols.find((p) => !protocolUsesServo(p));
+      if (firstBleCompatible) {
+        setSelectedProtocolId(firstBleCompatible.id);
+        applyProtocolDefaults(firstBleCompatible);
+      }
+    }
+  }, [
+    canMoveServo,
+    isUiLocked,
+    loadingShipped,
+    allProtocols,
+    selectedProtocolId,
+    applyProtocolDefaults,
+  ]);
 
   // Keep idle session synced with selected protocol changes
   useEffect(() => {
@@ -386,12 +500,21 @@ export function CalibrationLabView({
     if (result.servoCommand !== null) {
       if (activeDeviceRef.current) {
         const target = result.servoCommand;
-        setServoError(null);
-        void onMoveServoRef.current(target).catch((err) => {
-          setServoError(
-            `Servo ${target} command failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
+        if (canMoveServoRef.current) {
+          setServoError(null);
+          void onMoveServoRef.current(target).catch((err) => {
+            setServoError(
+              `Servo ${target} command failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        } else if (target === SERVO_LIMITS.PARKED_OFF && onSetTargetPowerRef.current) {
+          setServoError(null);
+          void onSetTargetPowerRef.current(0).catch((err) => {
+            setServoError(
+              `Park magnet (0 W) command failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+        }
       }
     }
 
@@ -433,6 +556,7 @@ export function CalibrationLabView({
 
     // Restore the roller's original PM pairing (RAM-only) when a session ends.
     if (
+      canReadWriteSettingsRef.current &&
       (result.state.status === 'completed' || result.state.status === 'aborted') &&
       savedRollerPmIdRef.current !== null &&
       activeDeviceRef.current &&
@@ -636,13 +760,25 @@ export function CalibrationLabView({
     URL.revokeObjectURL(url);
   };
 
+  const isBle = transportMode === 'ble';
+  const trainerConnected = Boolean(activeDevice && connectionState === 'connected');
+  const bleReadiness = getCalibrationBleReadiness({
+    isBle,
+    trainerConnected,
+    bleFtmsSupported,
+    bleHasControl,
+  });
+
   const handleStart = async () => {
     if (!selectedProtocol || selectedProtocol.steps.length === 0) return;
+    if (!canMoveServo && protocolUsesServo(selectedProtocol)) return;
+    if (bleReadiness.startBlockedByBleControl) return;
     setServoError(null);
     setActiveCueText(null);
     setPreparingSession(true);
     try {
       if (
+        canReadWriteSettings &&
         disableRollerPm &&
         activeDeviceRef.current &&
         onWritePowerAdjustRef.current &&
@@ -663,7 +799,7 @@ export function CalibrationLabView({
           await onStartRecording();
         } catch (err) {
           setServoError(
-            `Auto-record ANT+ log failed: ${err instanceof Error ? err.message : String(err)}`,
+            `Auto-record ${transportMode === 'ble' ? 'BLE' : 'ANT+'} log failed: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }
@@ -742,8 +878,9 @@ export function CalibrationLabView({
 
   const liveSpeedMph = telemetry.speedMps !== undefined ? telemetry.speedMps * MPS_TO_MPH : null;
   const liveCadenceRpm = powerMeterTelemetry?.cadenceRpm ?? telemetry.cadenceRpm ?? null;
-  const trainerConnected = Boolean(activeDevice && connectionState === 'connected');
   const pmConnected = Boolean(powerMeterDevice && powerMeterConnectionState === 'connected');
+  const selectedUsesServo = Boolean(selectedProtocol && protocolUsesServo(selectedProtocol));
+  const startBlockedByTransport = !canMoveServo && selectedUsesServo;
 
   const isCountdownSoon =
     session.status === 'running' &&
@@ -816,22 +953,12 @@ export function CalibrationLabView({
             ? `phase-${currentStep.phase}`
             : '';
 
-  const heroTargetLabel = (() => {
-    if (!currentStep) return '';
-    if (currentStep.targetPowerW !== undefined && effectiveTargetPowerW !== null) {
-      if (isErgRamp && currentStep.targetPowerEndW !== undefined) {
-        return `ERG TARGET ${effectiveTargetPowerW} W (${Math.round(currentStep.targetPowerW)}→${Math.round(currentStep.targetPowerEndW)} W)`;
-      }
-      return `ERG TARGET ${effectiveTargetPowerW} W`;
-    }
-    if (currentStep.targetGradePct !== undefined) {
-      return `SIM GRADE ${formatGradePct(currentStep.targetGradePct)}`;
-    }
-    if (currentStep.targetBasicPct !== undefined) {
-      return `BASIC RES ${formatBasicPct(currentStep.targetBasicPct)}`;
-    }
-    return `TARGET SERVO ${currentStep.targetServo ?? SERVO_LIMITS.PARKED_OFF}`;
-  })();
+  const heroTargetLabel = formatCalibrationHeroTargetLabel({
+    step: currentStep,
+    canMoveServo,
+    effectiveTargetPowerW,
+    isErgRamp,
+  });
 
   return (
     <div className="md-stack">
@@ -845,48 +972,64 @@ export function CalibrationLabView({
             <h2>Calibration Readiness</h2>
             <span
               className={`md-chip ${
-                trainerConnected ? 'ok' : connectionState === 'searching' ? 'warn' : 'danger'
+                trainerConnected
+                  ? isBle
+                    ? bleReadiness.chipTone
+                    : 'ok'
+                  : connectionState === 'searching'
+                    ? 'warn'
+                    : 'danger'
               }`}
             >
               Trainer:{' '}
               {trainerConnected
-                ? `Connected (ID ${activeDevice?.deviceId || 'Any'})`
+                ? isBle
+                  ? bleReadiness.chipLabel
+                  : `Connected (ID ${activeDevice?.deviceId || 'Any'})`
                 : connectionState === 'searching'
                   ? 'Searching…'
                   : 'Disconnected'}
             </span>
-            <span className={`md-chip ${pmConnected ? 'tertiary' : 'warn'}`}>
-              Reference PM:{' '}
-              {pmConnected
-                ? `Connected${powerMeterTelemetry?.instantPowerW !== undefined ? ` · ${powerMeterTelemetry.instantPowerW} W` : ''}`
-                : powerMeterConnectionState === 'searching'
-                  ? 'Searching…'
-                  : 'Not Connected'}
-            </span>
-            {trainerConnected && extraInfo && (
+            {hasExtraInfo && (
+              <span className={`md-chip ${pmConnected ? 'tertiary' : 'warn'}`}>
+                Reference PM:{' '}
+                {pmConnected
+                  ? `Connected${powerMeterTelemetry?.instantPowerW !== undefined ? ` · ${powerMeterTelemetry.instantPowerW} W` : ''}`
+                  : powerMeterConnectionState === 'searching'
+                    ? 'Searching…'
+                    : 'Not Connected'}
+              </span>
+            )}
+            {hasExtraInfo && trainerConnected && extraInfo && (
               <span className={`md-chip ${extraInfo.powerMeterConnected ? 'warn' : 'ok'}`}>
                 Roller PM:{' '}
                 {extraInfo.powerMeterConnected ? 'Pass-Through ON' : 'Standalone (Disabled)'}
               </span>
             )}
             {screenAwake && <span className="md-chip ok">Screen Awake</span>}
-            {recording && <span className="md-chip ok">ANT+ Log Active</span>}
+            {recording && <span className="md-chip ok">{isBle ? 'BLE Log Active' : 'ANT+ Log Active'}</span>}
           </div>
 
           <div className="md-row">
-            <MdSwitch
-              checked={disableRollerPm}
-              disabled={isUiLocked}
-              onChange={setDisableRollerPm}
-              label="Standalone Roller (Disable Roller PM)"
-              title="Automatically writes Page 0xF3 PM=0xFFFF (RAM-only) on Start so roller_watts reports standalone model power instead of echoing the external power meter, and restores pairing when done"
-            />
+            {canReadWriteSettings && (
+              <MdSwitch
+                checked={disableRollerPm}
+                disabled={isUiLocked}
+                onChange={setDisableRollerPm}
+                label="Standalone Roller (Disable Roller PM)"
+                title="Automatically writes Page 0xF3 PM=0xFFFF (RAM-only) on Start so roller_watts reports standalone model power instead of echoing the external power meter, and restores pairing when done"
+              />
+            )}
             <MdSwitch
               checked={autoRecordAntLog}
               disabled={isUiLocked}
               onChange={setAutoRecordAntLog}
               label="Auto-Record .jsonl"
-              title="Automatically start ANT+ JSONL packet & Page 0xF4 boot diagnostic recording on Start"
+              title={
+                isBle
+                  ? 'Automatically start BLE GATT JSONL log & step marker recording on Start'
+                  : 'Automatically start ANT+ JSONL packet & Page 0xF4 boot diagnostic recording on Start'
+              }
             />
             <MdSwitch
               checked={voiceCues}
@@ -919,7 +1062,7 @@ export function CalibrationLabView({
           </div>
         </div>
 
-        {!pmConnected && (
+        {hasExtraInfo && !pmConnected && (
           <div className="md-banner warn">
             <span className="md-banner-icon">
               <WarningIcon size={18} />
@@ -933,7 +1076,7 @@ export function CalibrationLabView({
           </div>
         )}
 
-        {trainerConnected && extraInfo?.powerMeterConnected && (
+        {hasExtraInfo && trainerConnected && extraInfo?.powerMeterConnected && (
           <div className="md-banner warn">
             <span className="md-banner-icon">
               <WarningIcon size={18} />
@@ -966,9 +1109,52 @@ export function CalibrationLabView({
             </span>
             <span>
               <strong>Logging Tip:</strong> Enable <strong>Auto-Record .jsonl</strong> above (or{' '}
-              <strong>Record ANT+ Log</strong> in the top bar) so Page <code>0xF4</code> boot
-              diagnostics and step markers are saved alongside the 4 Hz CSV.
+              <strong>{isBle ? 'Record BLE Log' : 'Record ANT+ Log'}</strong> in the top bar) so{' '}
+              {isBle ? (
+                <>BLE GATT events and step markers</>
+              ) : (
+                <>
+                  Page <code>0xF4</code> boot diagnostics and step markers
+                </>
+              )}{' '}
+              are saved alongside the 4 Hz CSV.
             </span>
+          </div>
+        )}
+
+        {bleReadiness.bleCpsReadOnly && (
+          <div className="md-banner info" role="status">
+            <span className="md-banner-icon">
+              <InfoIcon size={18} />
+            </span>
+            <span>
+              Connected to pre-v2.2.0 E-Motion (CPS read-only). Update firmware to v2.2.0+ for BLE
+              FTMS workout &amp; resistance control.
+            </span>
+          </div>
+        )}
+
+        {bleReadiness.bleControlLost && (
+          <div className="md-banner warn" role="status">
+            <span className="md-banner-icon">
+              <WarningIcon size={18} />
+            </span>
+            <span>
+              BLE FTMS control is not granted. Request control before starting a workout so
+              resistance commands succeed.
+            </span>
+            {onRequestBleControl && (
+              <div className="md-banner-actions">
+                <button
+                  type="button"
+                  className="md-btn md-btn-filled sm"
+                  disabled={busy}
+                  onClick={() => onRequestBleControl()}
+                >
+                  Request Control
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -978,8 +1164,9 @@ export function CalibrationLabView({
               <WarningIcon size={18} />
             </span>
             <span>
-              Trainer is not connected. Automatic servo/ERG/grade commands will be skipped until you
-              connect a roller in <strong>Scan &amp; Connect</strong>.
+              Trainer is not connected. Automatic {canMoveServo ? 'servo/' : ''}ERG/grade commands
+              will be skipped until you connect a roller in{' '}
+              <strong>{isBle ? 'the Connection Card above' : 'Scan & Connect'}</strong>.
             </span>
           </div>
         )}
@@ -1130,6 +1317,7 @@ export function CalibrationLabView({
               const isSelected = selectedProtocol?.id === proto.id;
               const isCustom = proto.sourceFormat !== undefined && proto.sourceFormat !== 'shipped';
               const formatTag = proto.sourceFormat?.toUpperCase();
+              const requiresAntServo = !canMoveServo && protocolUsesServo(proto);
 
               const cardButton = (
                 <button
@@ -1143,6 +1331,7 @@ export function CalibrationLabView({
                     <span className="md-row" style={{ gap: 6 }}>
                       {isSelected && <CheckIcon size={18} />}
                       <strong>{proto.shortName}</strong>
+                      {requiresAntServo && <span className="md-chip warn sm">ANT+ USB only</span>}
                       {isCustom && (
                         <>
                           <span className="md-chip tertiary">Custom</span>
@@ -1223,7 +1412,9 @@ export function CalibrationLabView({
         <div className={`md-cal-hero ${heroPhaseClass}`}>
           {session.status === 'completed' ? (
             <>
-              <div className="md-cal-hero-phase">PROTOCOL COMPLETE · MAGNET PARKED (2000)</div>
+              <div className="md-cal-hero-phase">
+                PROTOCOL COMPLETE · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
+              </div>
               <div className="md-cal-hero-instruction">DONE! READY TO EXPORT CSV</div>
               <div className="md-cal-hero-sub">
                 {session.completedSteps} completed · {session.skippedSteps} skipped ·{' '}
@@ -1232,7 +1423,9 @@ export function CalibrationLabView({
             </>
           ) : session.status === 'aborted' ? (
             <>
-              <div className="md-cal-hero-phase">SESSION ABORTED · MAGNET PARKED (2000)</div>
+              <div className="md-cal-hero-phase">
+                SESSION ABORTED · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
+              </div>
               <div className="md-cal-hero-instruction">PARTIAL DATA PRESERVED</div>
               <div className="md-cal-hero-sub">
                 {session.samples.length.toLocaleString()} samples captured — you can still download
@@ -1373,7 +1566,9 @@ export function CalibrationLabView({
                     </div>
                     <div className="md-cal-upnext-body">
                       <span className="md-cal-upnext-title">Protocol Complete</span>
-                      <span className="md-cal-upnext-action">Magnet Parked (2000)</span>
+                      <span className="md-cal-upnext-action">
+                        Magnet Parked ({canMoveServo ? '2000' : '0 W'})
+                      </span>
                     </div>
                   </>
                 )}
@@ -1382,6 +1577,19 @@ export function CalibrationLabView({
           ) : null}
         </div>
 
+        {startBlockedByTransport && !isSessionActive && (
+          <div className="md-banner warn" role="status">
+            <span className="md-banner-icon">
+              <WarningIcon size={18} />
+            </span>
+            <span>
+              <strong>ANT+ USB required:</strong> This protocol uses direct servo positioning and
+              cannot run over BLE FTMS. Select an ERG, Simulation, or Basic Resistance workout
+              above, or switch to ANT+ USB in the Connection Card.
+            </span>
+          </div>
+        )}
+
         {/* Session Control Buttons */}
         <div className="md-cal-controls">
           {!isSessionActive ? (
@@ -1389,7 +1597,14 @@ export function CalibrationLabView({
               type="button"
               className="md-btn md-btn-filled lg"
               onClick={() => void handleStart()}
-              disabled={busy || preparingSession || !selectedProtocol || selectedProtocol.steps.length === 0}
+              disabled={
+                busy ||
+                preparingSession ||
+                startBlockedByTransport ||
+                bleReadiness.startBlockedByBleControl ||
+                !selectedProtocol ||
+                selectedProtocol.steps.length === 0
+              }
             >
               <PlayIcon size={20} />
               {preparingSession
@@ -1455,7 +1670,7 @@ export function CalibrationLabView({
               onClick={() => void onStopRecording()}
             >
               <DownloadIcon size={18} />
-              Stop &amp; Save ANT+ Log (.jsonl)
+              Stop &amp; Save {isBle ? 'BLE' : 'ANT+'} Log (.jsonl)
             </button>
           )}
         </div>
@@ -1487,71 +1702,95 @@ export function CalibrationLabView({
               <span className="md-unit"> W</span>
             </div>
             <div className="md-metric-sub">
-              {wattsDelta !== null
+              {hasExtraInfo && wattsDelta !== null
                 ? `PM Δ ${wattsDelta >= 0 ? '+' : ''}${wattsDelta} W`
-                : 'Roller reported power'}
+                : isBle
+                  ? 'BLE FTMS power'
+                  : 'Roller reported power'}
             </div>
           </div>
 
-          <div className="md-metric">
-            <div className="md-metric-label">Reference PM Watts</div>
-            <div className="md-metric-value md-cal-metric-xl tone-tertiary">
-              {powerMeterTelemetry?.instantPowerW !== undefined
-                ? powerMeterTelemetry.instantPowerW
-                : '—'}
-              <span className="md-unit"> W</span>
-            </div>
-            <div className="md-metric-sub">
-              Cadence:{' '}
-              {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
-            </div>
-          </div>
+          {hasExtraInfo ? (
+            <>
+              <div className="md-metric">
+                <div className="md-metric-label">Reference PM Watts</div>
+                <div className="md-metric-value md-cal-metric-xl tone-tertiary">
+                  {powerMeterTelemetry?.instantPowerW !== undefined
+                    ? powerMeterTelemetry.instantPowerW
+                    : '—'}
+                  <span className="md-unit"> W</span>
+                </div>
+                <div className="md-metric-sub">
+                  Cadence:{' '}
+                  {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
+                </div>
+              </div>
 
-          <div className="md-metric">
-            <div className="md-metric-label">Servo (Actual / Target)</div>
-            <div className="md-metric-value md-cal-metric-xl tone-warning">
-              {extraInfo ? extraInfo.servoPosition : '—'}
-              <span className="md-unit">
-                {' '}
-                /{' '}
-                {currentStep
-                  ? currentStep.targetPowerW !== undefined
-                    ? 'ERG'
-                    : currentStep.targetGradePct !== undefined
-                      ? 'SIM'
-                      : currentStep.targetBasicPct !== undefined
-                        ? 'BASIC'
-                        : (currentStep.targetServo ?? SERVO_LIMITS.PARKED_OFF)
+              <div className="md-metric">
+                <div className="md-metric-label">Servo (Actual / Target)</div>
+                <div className="md-metric-value md-cal-metric-xl tone-warning">
+                  {extraInfo ? extraInfo.servoPosition : '—'}
+                  <span className="md-unit">
+                    {' '}
+                    /{' '}
+                    {currentStep
+                      ? currentStep.targetPowerW !== undefined
+                        ? 'ERG'
+                        : currentStep.targetGradePct !== undefined
+                          ? 'SIM'
+                          : currentStep.targetBasicPct !== undefined
+                            ? 'BASIC'
+                            : (currentStep.targetServo ?? SERVO_LIMITS.PARKED_OFF)
+                      : '—'}
+                  </span>
+                </div>
+                <div className="md-metric-sub">
+                  {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
+                    ? isErgRamp && currentStep.targetPowerEndW !== undefined
+                      ? `ERG ${effectiveTargetPowerW} W (${Math.round(currentStep.targetPowerW)}→${Math.round(currentStep.targetPowerEndW)} W)`
+                      : `ERG target ${effectiveTargetPowerW} W`
+                    : currentStep?.targetGradePct !== undefined
+                      ? `SIM grade ${formatGradePct(currentStep.targetGradePct)}`
+                      : currentStep?.targetBasicPct !== undefined
+                        ? `Basic resistance ${formatBasicPct(currentStep.targetBasicPct)}`
+                        : servoDelta === null
+                          ? 'Waiting for extra info'
+                          : servoDelta <= 15
+                            ? 'Servo on target'
+                            : `Moving (Δ ${servoDelta})`}
+                </div>
+              </div>
+
+              <div className="md-metric">
+                <div className="md-metric-label">PCB Temp &amp; Ticks</div>
+                <div className="md-metric-value md-cal-metric-xl">
+                  {extraInfo ? `${extraInfo.temperature}` : '—'}
+                  <span className="md-unit"> °C</span>
+                </div>
+                <div className="md-metric-sub">
+                  Flywheel: {extraInfo ? extraInfo.flywheelRevs : '—'}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="md-metric">
+              <div className="md-metric-label">Resistance / Mode</div>
+              <div className="md-metric-value md-cal-metric-xl tone-warning">
+                {telemetry.resistancePct !== undefined
+                  ? `${Math.round(telemetry.resistancePct)}%`
                   : '—'}
-              </span>
+              </div>
+              <div className="md-metric-sub">
+                {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
+                  ? `BLE FTMS · ERG ${effectiveTargetPowerW} W`
+                  : currentStep?.targetGradePct !== undefined
+                    ? `BLE FTMS · SIM ${formatGradePct(currentStep.targetGradePct)}`
+                    : currentStep?.targetBasicPct !== undefined
+                      ? `BLE FTMS · Basic ${formatBasicPct(currentStep.targetBasicPct)}`
+                      : 'BLE FTMS'}
+              </div>
             </div>
-            <div className="md-metric-sub">
-              {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
-                ? isErgRamp && currentStep.targetPowerEndW !== undefined
-                  ? `ERG ${effectiveTargetPowerW} W (${Math.round(currentStep.targetPowerW)}→${Math.round(currentStep.targetPowerEndW)} W)`
-                  : `ERG target ${effectiveTargetPowerW} W`
-                : currentStep?.targetGradePct !== undefined
-                  ? `SIM grade ${formatGradePct(currentStep.targetGradePct)}`
-                  : currentStep?.targetBasicPct !== undefined
-                    ? `Basic resistance ${formatBasicPct(currentStep.targetBasicPct)}`
-                    : servoDelta === null
-                      ? 'Waiting for extra info'
-                      : servoDelta <= 15
-                        ? 'Servo on target'
-                        : `Moving (Δ ${servoDelta})`}
-            </div>
-          </div>
-
-          <div className="md-metric">
-            <div className="md-metric-label">PCB Temp &amp; Ticks</div>
-            <div className="md-metric-value md-cal-metric-xl">
-              {extraInfo ? `${extraInfo.temperature}` : '—'}
-              <span className="md-unit"> °C</span>
-            </div>
-            <div className="md-metric-sub">
-              Flywheel: {extraInfo ? extraInfo.flywheelRevs : '—'}
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
@@ -1560,7 +1799,9 @@ export function CalibrationLabView({
         <div className="md-card-header">
           <h2>Protocol Steps ({totalSteps})</h2>
           <span className="md-muted">
-            Automatic servo, ERG, grade &amp; basic resistance control with phase-labeled 4 Hz CSV logging
+            {canMoveServo
+              ? 'Automatic servo, ERG, grade & basic resistance control with phase-labeled 4 Hz CSV logging'
+              : 'Automatic ERG, grade & basic resistance control over BLE FTMS with phase-labeled 4 Hz CSV logging'}
           </span>
         </div>
 

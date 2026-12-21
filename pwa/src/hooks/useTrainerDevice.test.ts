@@ -1,0 +1,476 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_BLE_SIM_PARAMS,
+  applyFtmsStatusEvent,
+  buildBleSimulationParams,
+  isBlePickerCancelledError,
+  mapDisToManufacturerInfo,
+  mapDisToProductInfo,
+  mergeTrackIntoSimParams,
+  resolveTargetResistanceFormat,
+  shouldResetRideOnBleConnect,
+} from './useBleFtmsDevice';
+import {
+  TRANSPORT_STORAGE_KEY,
+  deriveTrainerCapabilities,
+  resolveInitialTransportMode,
+  teardownActiveTransportForSwitch,
+} from './useTrainerDevice';
+
+describe('resolveInitialTransportMode', () => {
+  it('honors saved preference when valid and supported', () => {
+    expect(
+      resolveInitialTransportMode({
+        saved: 'ble',
+        webUsbSupported: true,
+        webBleSupported: true,
+      }),
+    ).toBe('ble');
+
+    expect(
+      resolveInitialTransportMode({
+        saved: 'ant',
+        webUsbSupported: true,
+        webBleSupported: true,
+      }),
+    ).toBe('ant');
+  });
+
+  it('ignores saved preference when that transport is unsupported on current browser', () => {
+    expect(
+      resolveInitialTransportMode({
+        saved: 'ant',
+        webUsbSupported: false,
+        webBleSupported: true,
+      }),
+    ).toBe('ble');
+
+    expect(
+      resolveInitialTransportMode({
+        saved: 'ble',
+        webUsbSupported: true,
+        webBleSupported: false,
+      }),
+    ).toBe('ant');
+  });
+
+  it('defaults to ble when WebUSB is unavailable and Web Bluetooth is available', () => {
+    expect(
+      resolveInitialTransportMode({
+        saved: null,
+        webUsbSupported: false,
+        webBleSupported: true,
+      }),
+    ).toBe('ble');
+  });
+
+  it('defaults to ant when WebUSB is available or when neither transport is available', () => {
+    expect(
+      resolveInitialTransportMode({
+        saved: null,
+        webUsbSupported: true,
+        webBleSupported: true,
+      }),
+    ).toBe('ant');
+
+    expect(
+      resolveInitialTransportMode({
+        saved: null,
+        webUsbSupported: false,
+        webBleSupported: false,
+      }),
+    ).toBe('ant');
+
+    expect(
+      resolveInitialTransportMode({
+        saved: 'invalid-value',
+        webUsbSupported: true,
+        webBleSupported: true,
+      }),
+    ).toBe('ant');
+  });
+
+  it('exports the expected localStorage key', () => {
+    expect(TRANSPORT_STORAGE_KEY).toBe('irt-transport-mode');
+  });
+});
+
+describe('deriveTrainerCapabilities', () => {
+  it('enables full ANT+ capabilities on firmware >= 2.1.5 and gates wind/drafting on older firmware', () => {
+    const modernAnt = deriveTrainerCapabilities({
+      mode: 'ant',
+      bleFtmsSupported: false,
+      swRevision: '2.2.0',
+    });
+    expect(modernAnt).toEqual({
+      canControlErg: true,
+      canControlSim: true,
+      canControlWind: true,
+      canControlDrafting: true,
+      canControlBasicResistance: true,
+      canControlPauseResume: false,
+      canSetWheelCircumference: true,
+      canMoveServo: true,
+      hasExtraInfo: true,
+      canSpinDown: true,
+      canReadWriteSettings: true,
+      canReadBootDiag: true,
+      canPowerControl: true,
+      canTriggerDfuOverTransport: true,
+    });
+
+    const oldAnt = deriveTrainerCapabilities({
+      mode: 'ant',
+      bleFtmsSupported: false,
+      swRevision: '2.1.4',
+    });
+    expect(oldAnt.canControlWind).toBe(false);
+    expect(oldAnt.canControlDrafting).toBe(false);
+    expect(oldAnt.canControlErg).toBe(true);
+    expect(oldAnt.canControlSim).toBe(true);
+    expect(oldAnt.canMoveServo).toBe(true);
+  });
+
+  it('enables FTMS controls and hides ANT-only features in BLE FTMS mode', () => {
+    const bleFtms = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: true,
+      swRevision: '2.2.0',
+    });
+    expect(bleFtms).toEqual({
+      canControlErg: true,
+      canControlSim: true,
+      canControlWind: true,
+      canControlDrafting: false,
+      canControlBasicResistance: true,
+      canControlPauseResume: true,
+      canSetWheelCircumference: true,
+      canMoveServo: false,
+      hasExtraInfo: false,
+      canSpinDown: false,
+      canReadWriteSettings: false,
+      canReadBootDiag: false,
+      canPowerControl: false,
+      canTriggerDfuOverTransport: false,
+    });
+  });
+
+  it('disables all FTMS write controls in BLE CPS-only read-only fallback mode', () => {
+    const bleCpsOnly = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: false,
+      swRevision: '2.1.5',
+    });
+    expect(bleCpsOnly).toEqual({
+      canControlErg: false,
+      canControlSim: false,
+      canControlWind: false,
+      canControlDrafting: false,
+      canControlBasicResistance: false,
+      canControlPauseResume: false,
+      canSetWheelCircumference: false,
+      canMoveServo: false,
+      hasExtraInfo: false,
+      canSpinDown: false,
+      canReadWriteSettings: false,
+      canReadBootDiag: false,
+      canPowerControl: false,
+      canTriggerDfuOverTransport: false,
+    });
+  });
+});
+
+describe('useBleFtmsDevice pure helpers', () => {
+  it('maps DIS characteristics to ProductInfo and ManufacturerInfo', () => {
+    expect(mapDisToProductInfo(null)).toBeNull();
+    expect(mapDisToProductInfo({ manufacturerName: 'Inside Ride' })).toBeNull();
+    expect(
+      mapDisToProductInfo({
+        fwRevision: '2.2.0',
+        serialNumber: 0x12345678,
+      }),
+    ).toEqual({
+      swRevision: '2.2.0',
+      serialNumber: 0x12345678,
+    });
+
+    expect(mapDisToManufacturerInfo(null)).toBeNull();
+    expect(mapDisToManufacturerInfo({ fwRevision: '2.2.0' })).toBeNull();
+    expect(
+      mapDisToManufacturerInfo({
+        hwRevision: 3,
+        modelNumber: 0x5248,
+      }),
+    ).toEqual({
+      hwRevision: 3,
+      manufacturerId: 0,
+      modelNumber: 0x5248,
+    });
+  });
+
+  it('preserves windSpeedMps and cw when updating grade via setTrackResistance', () => {
+    const sim = buildBleSimulationParams({
+      gradePct: 3.5,
+      crr: 0.005,
+      windSpeedKmh: 18,
+      windCoeffKgPerM: 0.42,
+    });
+    expect(sim.windSpeedMps).toBeCloseTo(5.0, 5);
+    expect(sim.gradePct).toBe(3.5);
+    expect(sim.crr).toBe(0.005);
+    expect(sim.cw).toBe(0.42);
+
+    // Tapping +1% grade must NOT clobber wind or cw!
+    const next = mergeTrackIntoSimParams(sim, 4.5, 0.004);
+    expect(next).toEqual({
+      windSpeedMps: 5.0,
+      gradePct: 4.5,
+      crr: 0.004,
+      cw: 0.42,
+    });
+  });
+
+  it('uses standard defaults in buildBleSimulationParams when optional fields are omitted', () => {
+    expect(buildBleSimulationParams({ gradePct: 2.0 })).toEqual({
+      windSpeedMps: 0,
+      gradePct: 2.0,
+      crr: 0.004,
+      cw: 0.51,
+    });
+  });
+
+  it('reduces all FTMS Status (0x2ADA) events accurately', () => {
+    const initial = {
+      trainerMode: null,
+      ergTargetW: null,
+      trainerPaused: false,
+      lastSimParams: { ...DEFAULT_BLE_SIM_PARAMS },
+      wheelCircumferenceMm: null,
+      hasControl: true,
+    };
+
+    const sErg = applyFtmsStatusEvent(initial, {
+      kind: 'target_power_changed',
+      opCode: 0x08,
+      targetPowerW: 225,
+    });
+    expect(sErg.trainerMode).toBe('erg');
+    expect(sErg.ergTargetW).toBe(225);
+    expect(sErg.trainerPaused).toBe(false);
+
+    const sPark = applyFtmsStatusEvent(sErg, {
+      kind: 'target_power_changed',
+      opCode: 0x08,
+      targetPowerW: 0,
+    });
+    expect(sPark.trainerMode).toBe('standard');
+    expect(sPark.ergTargetW).toBeNull();
+
+    const sRes = applyFtmsStatusEvent(sPark, {
+      kind: 'target_resistance_changed',
+      opCode: 0x07,
+      resistanceLevel: 45,
+    });
+    expect(sRes.trainerMode).toBe('resistance');
+    expect(sRes.ergTargetW).toBeNull();
+
+    const sSim = applyFtmsStatusEvent(sRes, {
+      kind: 'simulation_changed',
+      opCode: 0x12,
+      params: { windSpeedMps: 3.5, gradePct: 6.0, crr: 0.004, cw: 0.51 },
+    });
+    expect(sSim.trainerMode).toBe('simulation');
+    expect(sSim.lastSimParams).toEqual({ windSpeedMps: 3.5, gradePct: 6.0, crr: 0.004, cw: 0.51 });
+
+    const sPause = applyFtmsStatusEvent(sSim, {
+      kind: 'stopped_or_paused',
+      opCode: 0x02,
+      action: 'pause',
+      rawParam: 0x02,
+    });
+    expect(sPause.trainerPaused).toBe(true);
+    expect(sPause.trainerMode).toBe('simulation');
+
+    const sResume = applyFtmsStatusEvent(sPause, {
+      kind: 'started_or_resumed',
+      opCode: 0x04,
+    });
+    expect(sResume.trainerPaused).toBe(false);
+
+    const sStop = applyFtmsStatusEvent(sErg, {
+      kind: 'stopped_or_paused',
+      opCode: 0x02,
+      action: 'stop',
+      rawParam: 0x01,
+    });
+    expect(sStop.trainerPaused).toBe(true);
+    expect(sStop.trainerMode).toBe('standard');
+    expect(sStop.ergTargetW).toBeNull();
+
+    const sWheel = applyFtmsStatusEvent(sResume, {
+      kind: 'wheel_circumference_changed',
+      opCode: 0x13,
+      wheelCircumferenceMm: 2096,
+      rawTenthMm: 20960,
+    });
+    expect(sWheel.wheelCircumferenceMm).toBe(2096);
+
+    const sLost = applyFtmsStatusEvent(sWheel, {
+      kind: 'control_permission_lost',
+      opCode: 0xff,
+    });
+    expect(sLost.hasControl).toBe(false);
+
+    const sReset = applyFtmsStatusEvent(sErg, { kind: 'reset', opCode: 0x01 });
+    expect(sReset.trainerMode).toBe('standard');
+    expect(sReset.ergTargetW).toBeNull();
+    expect(sReset.trainerPaused).toBe(false);
+    expect(sReset.hasControl).toBe(false);
+  });
+
+  it('detects cancelled Bluetooth picker errors for both DOMException and Error polyfills', () => {
+    expect(isBlePickerCancelledError(new DOMException('User cancelled', 'NotFoundError'))).toBe(true);
+    expect(isBlePickerCancelledError(new DOMException('Aborted', 'AbortError'))).toBe(true);
+
+    const errNotFound = new Error('User cancelled');
+    errNotFound.name = 'NotFoundError';
+    expect(isBlePickerCancelledError(errNotFound)).toBe(true);
+
+    const errAbort = new Error('Aborted');
+    errAbort.name = 'AbortError';
+    expect(isBlePickerCancelledError(errAbort)).toBe(true);
+
+    expect(isBlePickerCancelledError(new Error('GATT server disconnected'))).toBe(false);
+    expect(isBlePickerCancelledError(new DOMException('Security error', 'SecurityError'))).toBe(false);
+    expect(isBlePickerCancelledError('NotFoundError')).toBe(false);
+    expect(isBlePickerCancelledError(null)).toBe(false);
+  });
+
+  it('preserves ride stats when reconnecting to the same BLE deviceId and resets on a new device', () => {
+    expect(shouldResetRideOnBleConnect(null, 'dev-1')).toBe(true);
+    expect(shouldResetRideOnBleConnect('dev-1', 'dev-1')).toBe(false);
+    expect(shouldResetRideOnBleConnect('dev-1', 'dev-2')).toBe(true);
+  });
+
+  it('selects sint16 target resistance format only when 0x2AD6 range has min < 0 or max > 255', () => {
+    expect(resolveTargetResistanceFormat(null)).toBe('uint8');
+    expect(resolveTargetResistanceFormat({ min: 0, max: 100, increment: 1 })).toBe('uint8');
+    expect(resolveTargetResistanceFormat({ min: 0, max: 255, increment: 1 })).toBe('uint8');
+    expect(resolveTargetResistanceFormat({ min: 0, max: 256, increment: 1 })).toBe('sint16');
+    expect(resolveTargetResistanceFormat({ min: 0, max: 1000, increment: 1 })).toBe('sint16');
+    expect(resolveTargetResistanceFormat({ min: -10, max: 100, increment: 1 })).toBe('sint16');
+  });
+});
+
+describe('teardownActiveTransportForSwitch', () => {
+  it('flushes active BLE recording on switch even when BLE connectionState is disconnected', async () => {
+    const bleDisconnect = vi.fn(async () => {});
+    const bleStopRecording = vi.fn(async () => {});
+    const antDisconnectStick = vi.fn(async () => {});
+    const antDisconnectDevice = vi.fn(async () => {});
+    const antStopRecording = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ble',
+      ant: {
+        stickConnected: false,
+        activeDevice: null,
+        recording: false,
+        disconnectStick: antDisconnectStick,
+        disconnectDevice: antDisconnectDevice,
+        stopRecording: antStopRecording,
+      },
+      ble: {
+        connectionState: 'disconnected',
+        recording: true,
+        disconnect: bleDisconnect,
+        stopRecording: bleStopRecording,
+      },
+    });
+
+    expect(bleDisconnect).toHaveBeenCalledTimes(1);
+    expect(bleStopRecording).toHaveBeenCalledTimes(1);
+    expect(antDisconnectStick).not.toHaveBeenCalled();
+    expect(antStopRecording).not.toHaveBeenCalled();
+  });
+
+  it('disconnects BLE without calling stopRecording when connected and not recording', async () => {
+    const bleDisconnect = vi.fn(async () => {});
+    const bleStopRecording = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ble',
+      ant: {
+        stickConnected: false,
+        activeDevice: null,
+        recording: false,
+        disconnectStick: vi.fn(async () => {}),
+        disconnectDevice: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+      ble: {
+        connectionState: 'connected',
+        recording: false,
+        disconnect: bleDisconnect,
+        stopRecording: bleStopRecording,
+      },
+    });
+
+    expect(bleDisconnect).toHaveBeenCalledTimes(1);
+    expect(bleStopRecording).not.toHaveBeenCalled();
+  });
+
+  it('flushes active ANT+ recording on switch when stick is already disconnected', async () => {
+    const antDisconnectStick = vi.fn(async () => {});
+    const antDisconnectDevice = vi.fn(async () => {});
+    const antStopRecording = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ant',
+      ant: {
+        stickConnected: false,
+        activeDevice: null,
+        recording: true,
+        disconnectStick: antDisconnectStick,
+        disconnectDevice: antDisconnectDevice,
+        stopRecording: antStopRecording,
+      },
+      ble: {
+        connectionState: 'disconnected',
+        recording: false,
+        disconnect: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+    });
+
+    expect(antDisconnectStick).not.toHaveBeenCalled();
+    expect(antDisconnectDevice).not.toHaveBeenCalled();
+    expect(antStopRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls disconnectStick when leaving ANT+ while stick is connected', async () => {
+    const antDisconnectStick = vi.fn(async () => {});
+    const antStopRecording = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ant',
+      ant: {
+        stickConnected: true,
+        activeDevice: { deviceId: 1234, deviceType: 0x11 },
+        recording: true,
+        disconnectStick: antDisconnectStick,
+        disconnectDevice: vi.fn(async () => {}),
+        stopRecording: antStopRecording,
+      },
+      ble: {
+        connectionState: 'disconnected',
+        recording: false,
+        disconnect: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+    });
+
+    expect(antDisconnectStick).toHaveBeenCalledTimes(1);
+    expect(antStopRecording).not.toHaveBeenCalled();
+  });
+});
