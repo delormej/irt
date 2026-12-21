@@ -15,8 +15,8 @@
   - **Direct Servo Positioning (`0xF0:0x61`)** + **Extra Info (`0xF1`)** → unlocks all **7 remaining Calibration Lab suites** (`coastdown`, `full_suite`, `speed_sweep`, `sprints`, `thermal_soak`, `v2_0_2_quick_verify`, `verification_ride`) over BLE!
   - **Boot Diagnostics (`0xF4`)**, **Battery Status (`0x52`)**, **Power Controls** (Sleep `0xF0:0x67:0x1B`, Charger toggle `0xF0:0x67:0x15`), **Blink LED (`0xF0:0x66`)**, **Toggle BG Scan (`0xF0:0x65`)**, **1-click Enter DFU Mode (`0xF0:0x64`)**
   - **JSON Settings Backup & Restore** (unchanged `schemaVersion: 1` format)
-- Fixing the existing `ant_fec.c:763-771` sentinel check bug (`mp_user_profile->...` vs `page....`) if shared handler extraction touches it
-- Fail-closed capability gating against `v2.2.0` firmware that lacks the Admin Service
+- Fail-closed capability gating against `v2.2.0`/`v2.2.1` firmware that lacks the Admin Service
+- *(Note: the existing `ant_fec.c:763-775` `0xF3` sentinel check bug was split out into **Phase 10.1 / `v2.2.1`** — [Issue #1](https://github.com/delormej/irt/issues/1).)*
 
 **Strictly Out of Scope:**
 - Changes to the `user_profile_t` 108-byte flash ABI or `irt_settings_codec.h` semantics
@@ -122,7 +122,7 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
    - Extract non-ANT-specific page handlers out of `services/ant_fec.c` into pure/callable helpers (e.g., `ant_fec_apply_page()`, `ant_fec_encode_page()` — or a small `services/irt_page_dispatch.h/.c`):
      - **RX:** `0x01`, `0x37`, `0xF0` (`0x61`, `0x64`, `0x65`, `0x66`, `0x67`, `0x68`), `0xF2`, `0xF3`
      - **TX:** `0x01` (cal response), `0x02` (cal progress), `0x37` (user config), `0x52` (battery), `0xF1` (extra info), `0xF2` (settings), `0xF3` (power adjust), `0xF4` (boot diag), `0xF5` (mag cal)
-   - **Side-benefit bugfix (verify with unit tests):** Fix `ant_fec.c:763-771` where `mp_user_profile->power_adjust_seconds != 0xFF` and `power_average_seconds != 0x7F` checked the *stored* value instead of the *incoming* `page.PowerAdjustSeconds` / `page.PowerAverageSeconds` sentinel!
+   - *(Prerequisite split out: the `ant_fec.c:763-775` `0xF3` sentinel check bug fix ships ahead of 10D in **Phase 10.1 / `v2.2.1`**, [Issue #1](https://github.com/delormej/irt/issues/1).)*
    - Guard against `sd_ant_broadcast_message_tx` inside the shared encoder helpers (encoders fill `uint8_t out[8]` only; ANT+ and BLE transport layers handle their own TX).
 2. **`services/ble_irt_admin.h/.c` (New):**
    - Single vendor UUID registration via `sd_ble_uuid_vs_add()`.
@@ -169,7 +169,7 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
 1. **D-1 — Fixed Vendor UUID Base:** ✅ **Locked** — Generate a single permanent UUIDv4 base (for `Inside Ride e-Motion Admin Service`) during implementation and record it in `ble_irt_admin.h`, `bleIrtAdminProtocol.ts`, and `docs/`.
 2. **D-2 — `0xF1` Extra Info Notification Rate:** ✅ **Locked: Option A** — **`1 Hz`** when `0x0003` CCCD is enabled (low airtime alongside `0x2AD2` + `0x2A63` + ANT+, keeps Servo/Temp/Warmup Ticks live without polling; zero traffic when CCCD is disabled).
 3. **D-3 — Authorization / Security Model for Admin Writes:** ✅ **Locked: Option B** — **Purely open** (no bonding/encryption and no FTMS `has_control` check required on Admin writes). Matches the unencrypted ANT+ trust model and keeps manual debugging in nRF Connect simple. Calibration-active guards (`ERR_BUSY_CALIBRATING` = `0x04`) still apply to prevent corrupting an active spin-down.
-4. **D-4 — Fix `ant_fec.c:763-771` Sentinel Bug in This Phase:** ✅ **Locked: Option A** — Fix `HandleIRTPowerAdjustPage()` to check the incoming `page.PowerAdjustSeconds != 0xFF` and `page.PowerAverageSeconds != 0xFF && page.PowerAverageSeconds != 0x7F` (instead of the stored `mp_user_profile->...` fields) as part of extracting the shared handler, with unit tests.
+4. **D-4 — Fix `ant_fec.c:763-775` Sentinel Bug:** ✅ **Split Out → Phase 10.1 (`v2.2.1`, [Issue #1](https://github.com/delormej/irt/issues/1))** — Prioritized ahead of 10C/10D as a standalone patch release rather than bundled into 10D.
 5. **D-5 — Release Cadence (10C + 10D Together vs Separate):** ✅ **Locked: Option A** — Ship **10C + 10D together** as firmware **`v2.3.0`** (single OTA release cycle and unified firmware feature bump).
 
 > **Why standard `0x181C` User Data Service is omitted:** Zwift, TrainerRoad, Rouvy, and MyWhoosh do not write rider weight to a trainer's BLE `0x181C` service (unlike ANT+ FE-C Page `0x37`); they keep weight in-app and send `(wind, grade, crr, cw)` via FTMS Op `0x11`. Skipping `0x181C` avoids extra S310 GATT attributes/RAM while `0x37` in the Admin Service handles rider weight, bike weight, and wheel size cleanly.
