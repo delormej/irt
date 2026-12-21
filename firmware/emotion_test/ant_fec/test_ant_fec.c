@@ -178,11 +178,21 @@ calibration_rx_action_e calibration_decode_irt_command(const uint8_t buf[8], boo
 static ant_ble_evt_handlers_t s_handlers;
 static rc_evt_t s_last_rc_evt;
 static uint32_t s_rc_evt_calls = 0u;
+static uint32_t s_bp_evt_calls = 0u;
+static ant_bp_message_type_e s_last_bp_state;
+static uint16_t s_last_bp_data = 0u;
 
 static void stub_on_set_resistance(rc_evt_t evt)
 {
     s_last_rc_evt = evt;
     s_rc_evt_calls++;
+}
+
+static void stub_bp_evt_handler(ant_bp_message_type_e state, uint16_t data)
+{
+    s_last_bp_state = state;
+    s_last_bp_data = data;
+    s_bp_evt_calls++;
 }
 
 static void setup_fixture(void)
@@ -195,8 +205,12 @@ static void setup_fixture(void)
     s_tx_calls = 0u;
     s_f5_tx_calls = 0u;
     s_rc_evt_calls = 0u;
+    s_bp_evt_calls = 0u;
+    s_last_bp_state = 0;
+    s_last_bp_data = 0u;
     s_profile.settings = 0x0080u;
     s_handlers.on_set_resistance = stub_on_set_resistance;
+    s_handlers.bp_evt_handler = stub_bp_evt_handler;
 
     ant_fec_tx_init(&s_handlers);
 }
@@ -644,6 +658,89 @@ static void test_page_f2_negative_servo_offset_rx_and_tx(CuTest* tc)
     assert_tx_bytes(tc, gv11_tx);
 }
 
+static void test_page_f3_sentinel_checks_and_recovery(CuTest* tc)
+{
+    setup_fixture();
+
+    s_profile.power_meter_ant_id = 0x1234u;
+    s_profile.power_adjust_seconds = 3u;
+    s_profile.power_average_seconds = 3u;
+    s_profile.servo_smoothing_steps = 2u;
+    s_profile.min_adjust_speed_mps = 4u;
+
+    // Incoming 0xFF (PowerAdjustSeconds) and 0x7F (PowerAverageSeconds) with Persist=1:
+    // must leave stored fields unchanged and must NOT persist.
+    const uint8_t omit_ff_7f[8] = {
+        ANT_IRT_PAGE_POWER_ADJUST,
+        0x34u, 0x12u,
+        0xFFu, // PowerAdjustSeconds omit sentinel
+        0x7Fu, // PowerAverageSeconds legacy omit sentinel
+        2u,
+        4u,
+        0xFFu  // Persist = 1
+    };
+    send_rx_page(omit_ff_7f);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_adjust_seconds);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_average_seconds);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+    CuAssertIntEquals(tc, 1, (int)s_bp_evt_calls);
+    CuAssertIntEquals(tc, FEC_MSG_NEW_DEVICE_ID, (int)s_last_bp_state);
+    CuAssertIntEquals(tc, 0x1234, (int)s_last_bp_data);
+
+    // Incoming 0xFF for both fields with Persist=1: also ignored, no store.
+    const uint8_t omit_ff_ff[8] = {
+        ANT_IRT_PAGE_POWER_ADJUST,
+        0x34u, 0x12u,
+        0xFFu,
+        0xFFu,
+        2u,
+        4u,
+        0xFFu
+    };
+    send_rx_page(omit_ff_ff);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_adjust_seconds);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_average_seconds);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+
+    // Valid update (3 -> 5, 3 -> 4) with Persist=1 applies and persists once.
+    const uint8_t valid_update[8] = {
+        ANT_IRT_PAGE_POWER_ADJUST,
+        0x34u, 0x12u,
+        5u,
+        4u,
+        2u,
+        4u,
+        0xFFu
+    };
+    send_rx_page(valid_update);
+    CuAssertIntEquals(tc, 5, (int)s_profile.power_adjust_seconds);
+    CuAssertIntEquals(tc, 4, (int)s_profile.power_average_seconds);
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+
+    // Recovery: stored 0xFF / 0x7F can now be overwritten by valid values (3 / 3).
+    s_profile.power_adjust_seconds = 0xFFu;
+    s_profile.power_average_seconds = 0x7Fu;
+    const uint8_t recover_values[8] = {
+        ANT_IRT_PAGE_POWER_ADJUST,
+        0x34u, 0x12u,
+        3u,
+        3u,
+        2u,
+        4u,
+        0xFFu
+    };
+    send_rx_page(recover_values);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_adjust_seconds);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_average_seconds);
+    CuAssertIntEquals(tc, 2, (int)s_store_calls);
+
+    // Recovery: stored 0xFF for power_average_seconds can also be overwritten.
+    s_profile.power_average_seconds = 0xFFu;
+    send_rx_page(recover_values);
+    CuAssertIntEquals(tc, 3, (int)s_profile.power_average_seconds);
+    CuAssertIntEquals(tc, 3, (int)s_store_calls);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -659,6 +756,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_page_32_wind_resistance_rx_and_tx);
     SUITE_ADD_TEST(suite, test_page_33_track_resistance_rx_and_tx);
     SUITE_ADD_TEST(suite, test_page_f2_negative_servo_offset_rx_and_tx);
+    SUITE_ADD_TEST(suite, test_page_f3_sentinel_checks_and_recovery);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

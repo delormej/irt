@@ -760,15 +760,16 @@ static void HandleIRTPowerAdjustPage(uint8_t* buffer) {
         dirty = true;
     }
 
-    if ( mp_user_profile->power_adjust_seconds != page.PowerAdjustSeconds && 
-        mp_user_profile->power_adjust_seconds != 0xFF ) 
+    if ( page.PowerAdjustSeconds != 0xFFu &&
+         mp_user_profile->power_adjust_seconds != page.PowerAdjustSeconds )
     {
         mp_user_profile->power_adjust_seconds = page.PowerAdjustSeconds;
         dirty = true;
     }
 
-    if ( mp_user_profile->power_average_seconds != page.PowerAverageSeconds && 
-        mp_user_profile->power_average_seconds != 0x7F )
+    if ( page.PowerAverageSeconds != 0xFFu &&
+         page.PowerAverageSeconds != 0x7Fu &&
+         mp_user_profile->power_average_seconds != page.PowerAverageSeconds )
     {
         mp_user_profile->power_average_seconds = page.PowerAverageSeconds;
         dirty = true;

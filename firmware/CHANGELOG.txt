@@ -1,9 +1,48 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.2.0 down to 1.15.6 (newest first)
+Releases covered: 2.2.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.2.1  (2026-12-21)  [Phase 10.1: Page 0xF3 Sentinel Check Fix]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed `HandleIRTPowerAdjustPage()` in `services/ant_fec.c` checking the
+    stored `mp_user_profile` values instead of the incoming Page `0xF3` wire
+    bytes (`Issue #1`):
+      * Checks `page.PowerAdjustSeconds != 0xFFu` before updating
+        `mp_user_profile->power_adjust_seconds`.
+      * Checks `page.PowerAverageSeconds != 0xFFu &&
+        page.PowerAverageSeconds != 0x7Fu` before updating
+        `mp_user_profile->power_average_seconds` (honors both `0xFF` and the
+        legacy `0x7F` omit sentinel).
+      * Prevents incoming omit sentinels from overwriting stored values with
+        `255` / `127` and permanently locking fields from future `0xF3`
+        updates; allows recovery of profiles already stuck at `0xFF` / `0x7F`.
+
+Added
+  - Added `test_page_f3_sentinel_checks_and_recovery` (plus `bp_evt_handler`
+    stub) in `emotion_test/ant_fec/test_ant_fec.c` covering `0xFF`/`0x7F`
+    omit sentinels, valid updates, and recovery from stuck stored sentinels.
+
+Changed
+  - Bumped `SW_REVISION_BLD` to `1` (`2.2.1`) in `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_2_1.bin`: 45,336 B (down from 45,360 B
+    in 2.2.0, a decrease of 24 B).
+  - DFU package `IRT_V2_REV_A1_C_2_2_1.zip`: 45,839 B (down from 45,863 B
+    in 2.2.0, a decrease of 24 B).
+  - `arm-none-eabi-size`: text 45,004 B, data 332 B, bss 3,368 B.
+  - Flash headroom: 76,520 B free under the 121,856 B DFU ceiling
+    (14,568 B free under a 59,904 B dual-bank ceiling).
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 800 B (0 B vs. 2.2.0).
+  - Host unit tests: 139/139 passing (`test.exe`: 88, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    11, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
 
 --------------------------------------------------------------------------------
 Version 2.2.0  (2026-12-20)  [Phase 10A: BLE FTMS 0x1826]
