@@ -126,20 +126,14 @@ Implementing standard FTMS Spin Down Control unlocks **Mag-OFF (`F_rr`) rolling-
 
 ---
 
-## 10C.5 Decisions to Lock Before Implementation
+## 10C.5 Locked Decisions
 
-1. **D-1 — Warmup Gate on Standard FTMS Op `0x13` Start:**
-   - **Option A (Recommended):** Keep full `calibration.c` warmup (`skip_warmup = false`) on standard FTMS `0x13` Start for thermal accuracy (consistent with ANT+ Page `0x01`), and document the ~5 min warmup in UI copy. Validate against Zwift/TrainerRoad timeout limits during bench testing.
-   - **Option B:** Skip warmup on FTMS `0x13` Start if third-party apps time out after 60–120 s (trade-off: cold-tire `F_rr` bias).
-2. **D-2 — Target Speed Window in `0x2AD9` `0x80` Response:**
-   - **Option A (Recommended):** Center on `CALIBRATION_TARGET_SPEED_MPS` (`11.18 m/s` = `40.25 km/h`) with ±`0.5 m/s` (`38.45..42.05 km/h`, i.e., `3845..4205` raw `0.01 km/h`).
-   - **Option B:** Asymmetric window slightly above threshold (`40.25..42.05 km/h`) to ensure riders reliably cross `11.18 m/s`.
-3. **D-3 — `0x13, 0x02` (Ignore) During ANT+-Initiated Calibration:**
-   - **Option A (Recommended):** Allow `0x13, 0x02` whenever `has_control == true && cal_active == true` (keeps cancel simple and safe).
-   - **Option B:** Track calibration owner (`CAL_SRC_NONE / ANT / BLE`) and reject cross-transport abort.
-4. **D-4 — Disconnect During Active BLE Calibration:**
-   - **Option A (Recommended):** Let `calibration.c` finish or hit its bounded stage timeout naturally (already WDT-fed, max ~10 min, fails safely without corrupting `F_rr`).
-   - **Option B:** Abort immediately on `BLE_GAP_EVT_DISCONNECTED` if started over BLE.
+1. **D-1 — Warmup Gate on Standard FTMS Op `0x13` Start:** ✅ **Locked: Option A** — Keep full `calibration.c` warmup (`skip_warmup = false`) on standard FTMS `0x13` Start for thermal accuracy (consistent with ANT+ Page `0x01`), and document the ~5 min warmup in UI copy. Validate against Zwift/TrainerRoad timeout limits during bench testing.
+2. **D-2 — Target Speed Window in `0x2AD9` `0x80` Response:** ✅ **Locked: Option A** — Center on `CALIBRATION_TARGET_SPEED_MPS` (`11.18 m/s` = `40.25 km/h`) with ±`0.5 m/s` (`38.45..42.05 km/h`, i.e., `3845..4205` raw `0.01 km/h`).
+3. **D-3 — `0x13, 0x02` (Ignore) During ANT+-Initiated Calibration:** ✅ **Locked: Option A** — Allow `0x13, 0x02` whenever `has_control == true && cal_active == true` (keeps cancel simple and safe).
+4. **D-4 — Disconnect During Active BLE Calibration:** ✅ **Locked: Option A** — Let `calibration.c` finish or hit its bounded stage timeout naturally (already WDT-fed, max ~10 min, fails safely without corrupting `F_rr`).
+
+> **Bench interop note:** Some third-party trainer implementations (e.g., SmartSpin2k) repeat the FTMS `0x2ADA` `[0x14, 0x04]` (*Stop Pedaling*) notification every 1 s during coasting to keep Zwift happy. Verify Zwift behavior during §10C.6 hardware bring-up and enable 1 s repeats only if required.
 
 ---
 

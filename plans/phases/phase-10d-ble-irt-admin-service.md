@@ -85,7 +85,6 @@ Keep framing dead simple and self-describing:
       - `0x02` = `ERR_UNSUPPORTED` (unknown page ID or `0xF0` command)
       - `0x03` = `ERR_INVALID_PARAM` (bad length `!= 8`, invalid `0x46` requested page, or out-of-range value)
       - `0x04` = `ERR_BUSY_CALIBRATING` (command blocked while spin-down calibration is active)
-      - `0x05` = `ERR_CONTROL_REQUIRED` (if gated behind FTMS `has_control` — see §10D.5 D-3)
     - `seq`: rolling `uint8` sequence counter (0..255) for correlating packet logs & detecting drops.
     - `page[0..7]`: exact 8-byte ANT+ FE-C / IRT TX page (`0x01` cal response, `0x02` cal progress, `0x37` user config, `0x52` battery status, `0xF1` extra info, `0xF2` settings, `0xF3` power adjust, `0xF4` boot diagnostics, `0xF5` mag cal).
 
@@ -141,7 +140,7 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
 
 ### PWA (`pwa/src/`)
 1. **`ble/bleIrtAdminProtocol.ts` (New, zero imports):**
-   - Admin Service & Characteristic UUID constants + status codes (`0x00..0x05`) + envelope encoder/decoder (`encodeAdminCommand`, `decodeAdminEvent`).
+   - Admin Service & Characteristic UUID constants + status codes (`0x00..0x04`) + envelope encoder/decoder (`encodeAdminCommand`, `decodeAdminEvent`).
    - Reuses `irtProtocol.ts` encoders/decoders directly without redefining any page layout.
 2. **`ble/webBluetoothFtms.ts`:**
    - Add Admin Service UUID to `optionalServices` during `requestDevice()`!
@@ -165,23 +164,17 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
 
 ---
 
-## 10D.5 Decisions to Lock Before Implementation
+## 10D.5 Locked Decisions
 
-1. **D-1 — Fixed Vendor UUID Base:**
-   - Generate a single permanent UUIDv4 base (e.g., for `Inside Ride e-Motion Admin Service`) and record it in both `ble_irt_admin.h` and `bleIrtAdminProtocol.ts` + `docs/`.
-2. **D-2 — `0xF1` Extra Info Notification Rate:**
-   - **Option A (Recommended):** `1 Hz` when `0x0003` CCCD is enabled (low airtime, keeps Servo/Temp/Warmup Ticks live without polling).
-   - **Option B:** `4 Hz` when enabled (matches ANT+, higher S310 airtime alongside `0x2AD2` + `0x2A63` + ANT+).
-3. **D-3 — Authorization / Security Model for Admin Writes:**
-   - **Option A (Recommended):** Open BLE GATT permissions (consistent with unbonded S310 v2.0.1 & existing unencrypted ANT+ broadcast), plus **require FTMS `has_control` OR explicit Admin session check** for destructive/motion commands (`0x61` servo, `0xF2`, `0xF3`, `0x37`, `0x67:0x20`, `0x67:0x1B` sleep, `0x64` DFU) to prevent accidental pokes from a stray background tab. *Note: document trade-off that any nearby BLE central can acquire control when no app is connected — same trust boundary as Zwift/ANT+ today.*
-   - **Option B:** Purely open without `has_control` check (simpler when debugging in nRF Connect).
-   - **Option C:** BLE Just-Works bonding/encryption (higher risk of S310 `bondmngr` flash/RAM churn and browser re-pairing headaches — NOT recommended on nRF51).
-4. **D-4 — Fix `ant_fec.c:763-771` Sentinel Bug in This Phase:**
-   - **Option A (Recommended):** Fix both `page.PowerAdjustSeconds != 0xFF` and `page.PowerAverageSeconds != 0x7F` as part of extracting the shared handler, with unit tests.
-   - **Option B:** Defer to a separate patch commit.
-5. **D-5 — Release Cadence (10C + 10D Together vs Separate):**
-   - **Option A (Recommended):** Ship **10C + 10D together** as firmware **`v2.3.0`** (saves an extra OTA release cycle and lets the PWA use a single unified firmware feature bump!).
-   - **Option B:** Ship 10C first as `v2.3.0`, then 10D as `v2.4.0`.
+1. **D-1 — Fixed Vendor UUID Base:** ✅ **Locked** — Generate a single permanent UUIDv4 base (for `Inside Ride e-Motion Admin Service`) during implementation and record it in `ble_irt_admin.h`, `bleIrtAdminProtocol.ts`, and `docs/`.
+2. **D-2 — `0xF1` Extra Info Notification Rate:** ✅ **Locked: Option A** — **`1 Hz`** when `0x0003` CCCD is enabled (low airtime alongside `0x2AD2` + `0x2A63` + ANT+, keeps Servo/Temp/Warmup Ticks live without polling; zero traffic when CCCD is disabled).
+3. **D-3 — Authorization / Security Model for Admin Writes:** ✅ **Locked: Option B** — **Purely open** (no bonding/encryption and no FTMS `has_control` check required on Admin writes). Matches the unencrypted ANT+ trust model and keeps manual debugging in nRF Connect simple. Calibration-active guards (`ERR_BUSY_CALIBRATING` = `0x04`) still apply to prevent corrupting an active spin-down.
+4. **D-4 — Fix `ant_fec.c:763-771` Sentinel Bug in This Phase:** ✅ **Locked: Option A** — Fix `HandleIRTPowerAdjustPage()` to check the incoming `page.PowerAdjustSeconds != 0xFF` and `page.PowerAverageSeconds != 0xFF && page.PowerAverageSeconds != 0x7F` (instead of the stored `mp_user_profile->...` fields) as part of extracting the shared handler, with unit tests.
+5. **D-5 — Release Cadence (10C + 10D Together vs Separate):** ✅ **Locked: Option A** — Ship **10C + 10D together** as firmware **`v2.3.0`** (single OTA release cycle and unified firmware feature bump).
+
+> **Why standard `0x181C` User Data Service is omitted:** Zwift, TrainerRoad, Rouvy, and MyWhoosh do not write rider weight to a trainer's BLE `0x181C` service (unlike ANT+ FE-C Page `0x37`); they keep weight in-app and send `(wind, grade, crr, cw)` via FTMS Op `0x11`. Skipping `0x181C` avoids extra S310 GATT attributes/RAM while `0x37` in the Admin Service handles rider weight, bike weight, and wheel size cleanly.
+>
+> **Step 0 contingency note:** If S310 v2.0.1 ever returns `NRF_ERROR_NO_MEM` for the separate 6-attribute Admin Service (and single-characteristic reduction isn't enough), fall back to tunneling a single vendor get/set opcode on `0x2AD9` Control Point (request/response indications only, zero unsolicited `0x2ADA` spam).
 
 ---
 
