@@ -47,7 +47,7 @@ uv run irt mag-cal
 uv run irt sleep
 
 # Flash firmware over BLE DFU (optionally rebooting into DFU over ANT+ first)
-uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_1_6.zip
+uv run irt dfu --reboot ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_2_0.zip
 ```
 
 ## 3. Offline Physics Model & Calibration Analysis (Optional Extras)
