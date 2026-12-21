@@ -6,6 +6,7 @@
 #include "ant_ctrl.h"
 #include "resistance.h"
 #include "ant_error.h"
+#include "ble_ftms_codec.h"
 
 #define HIGH_BYTE(word)              		(uint8_t)((word >> 8u) & 0x00FFu)           /**< Get high byte of a uint16_t. */
 #define LOW_BYTE(word)               		(uint8_t)(word & 0x00FFu)                   /**< Get low byte of a uint16_t. */
@@ -115,6 +116,7 @@ typedef struct ant_ble_evt_handlers_s {
 	bp_evt_handler_t bp_evt_handler;				// Device receives relevant ant power meter message.
 	void (*on_toggle_bg_scanning)(void);			// Toggles background scanning channel on/off for discovering power meter.
 	void (*on_blink_led)(void);						// Blinks LED for identification.
+	void (*on_ftms_command)(const ble_ftms_cmd_t * p_cmd); // BLE FTMS Control Point command received.
 } ant_ble_evt_handlers_t;
 
 /**@brief	Represents Common Data Page 70.
@@ -138,7 +140,11 @@ void ble_ant_start(void);
 void ble_advertising_start(void);
 uint8_t encode_resistance_level(irt_context_t * p_power_meas);
 void cycling_power_send(irt_context_t * p_cps_meas);
-void ble_ant_resistance_ack(uint8_t op_code, uint16_t value);
+void ble_ant_ftms_notify_resistance(uint8_t level_0_100);
+void ble_ant_ftms_notify_target_power(int16_t watts);
+void ble_ant_ftms_notify_sim(float wind_mps, float grade, float crr, float cw);
+void ble_ant_ftms_notify_stop_pause(uint8_t param);
+void ble_ant_ftms_notify_start_resume(void);
 uint32_t ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page);
 
 #endif // BLE_ANT_H__

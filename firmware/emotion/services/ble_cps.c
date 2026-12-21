@@ -13,8 +13,6 @@
 #define BLE_UUID_CYCLING_POWER_FEATURE_CHAR						0x2A65 		/**< Cycling Power Feature UUID. */
 #define BLE_UUID_CYCLING_POWER_CONTROL_POINT_CHAR				0x2A66		/**< Cycling Power Control Point UUID. */
 
-#define BLE_UUID_WAHOO_SERVICE
-
 // Cycling Power Measurement flag bits: https://developer.bluetooth.org/gatt/characteristics/Pages/CharacteristicViewer.aspx?u=org.bluetooth.characteristic.cycling_power_measurement.xml
 #define CPS_MEAS_FLAG_PEDAL_POWER_PRESENT        				(0x01 << 0)		
 #define CPS_MEAS_FLAG_PEDAL_POWER_REFERENCE        				(0x01 << 1)
@@ -40,32 +38,6 @@
 #else
 #define CPS_LOG(...)
 #endif // ENABLE_DEBUG_LOG
-
-// WAHOO specific UUID constants.
-const ble_uuid128_t WAHOO_UUID = {{ 0x8B, 0xEB, 0x9F, 0x0F, 0x50, 0xF1, 0xFA, 0x97, 0xB3, 0x4A, 0x7D, 0x0A, 0x00, 0x00, 0x26, 0xA0 }};
-const uint16_t WAHOO_RESISTANCE_CONTROL_CHAR = 0xE005;
-/*
-const uint16_t WAHOO_DFU_SVC_UUID = 0xEE01;
-const uint16_t WAHOO_DFU_CHAR_1_UUID = 0xE002;
-const uint16_t WAHOO_DFU_CHAR_2_UUID = 0xE004;
-*/
-
-// Declaration of function for wahoo unknown service.
-//uint32_t ble_cps_wahoo1_notify_send(ble_cps_t * p_cps);
-
-/**@brief Sets a WAHOO vendor specific UUID in the BLE stack's table.
- *
- */
-static void set_wahoo_uuid(void)
-{
-	uint32_t err_code;
-	uint8_t uuid_type;
-
-	uuid_type = BLE_UUID_TYPE_VENDOR_BEGIN;
-
-	err_code = sd_ble_uuid_vs_add(&WAHOO_UUID, &uuid_type);
-	APP_ERROR_CHECK(err_code);
-}
 
 /**@brief Function for handling the Connect event.
  *
@@ -98,32 +70,11 @@ static void on_write(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 {
 	ble_gatts_evt_write_t * p_evt_write = &p_ble_evt->evt.gatts_evt.params.write;
 
-	if (p_evt_write->handle == p_cps->cprc_handles.value_handle)
-	{
-		// Wahoo specific resistance control characteristic
-		rc_evt_t evt;
-		memset(&evt, 0, sizeof(evt));
-		evt.operation = (resistance_mode_t)p_evt_write->data[0];
-		evt.pBuffer = &(p_evt_write->data[1]);
-
-		// Propogate the set resistance control.
-		if (p_cps->rc_evt_handler != NULL)
-		{
-			p_cps->rc_evt_handler(evt);
-		}
-	}
-	else if (p_evt_write->handle == p_cps->cpcp_handles.value_handle)
+	if (p_evt_write->handle == p_cps->cpcp_handles.value_handle)
 	{
 		// Cycling Power Control Point
-		//p_evt_write
 		CPS_LOG("[CPS]:on_write Got CPCP Write\r\n");
 	}
-	/*
-	else if (p_evt_write->handle == p_cps->wahoo1_handle.value_handle)
-	{
-		// Wahoo unknown value handle, just try blindly responding.
-		//ble_cps_wahoo1_notify_send(p_cps);
-	}*/
 }
 
 /**@brief Function for encoding a Cycling Power Measurement.
@@ -187,55 +138,6 @@ static uint8_t cps_measurement_encode(ble_cps_t *      p_cps,
 	p_encoded_buffer[1] = (uint8_t) ((flags & 0xFF00) >> 8);
 		
     return len;
-}
-
-/*@brief 	This adds a vendor specific characteristic.  Namely, a write property
- *				used by the Wahoo KICKR to set resistance.
- *
- *@note		
- */
-static uint32_t resistance_control_char_add(ble_cps_t * p_cps, const ble_cps_init_t * p_cps_init)
-{
-	ble_gatts_char_md_t char_md;
-	ble_gatts_attr_t    attr_char_value;
-	ble_uuid_t        	ble_uuid;
-	ble_gatts_attr_md_t attr_md;
-
-	memset(&char_md, 0, sizeof(char_md));
-
-	char_md.char_props.write = 1;
-	char_md.char_props.indicate = 1;
-    char_md.p_char_user_desc = NULL;
-    char_md.p_char_pf        = NULL;
-    char_md.p_user_desc_md   = NULL;
-    char_md.p_cccd_md        = NULL;
-    char_md.p_sccd_md        = NULL;		
-
-	//
-	// Set vendor specific characteristic UUID (A026E005-0A75-4AB3-97FA-F1500F9FEB8B)
-	//
-	ble_uuid.type = BLE_UUID_TYPE_VENDOR_BEGIN;
-	ble_uuid.uuid = WAHOO_RESISTANCE_CONTROL_CHAR;
-
-	// Set attribute metadata.
-	BLE_GAP_CONN_SEC_MODE_SET_OPEN(&attr_md.read_perm);
-    BLE_GAP_CONN_SEC_MODE_SET_OPEN(&attr_md.write_perm);
-    attr_md.vloc       = BLE_GATTS_VLOC_STACK;
-    attr_md.rd_auth    = 0;
-    attr_md.wr_auth    = 0;
-    attr_md.vlen       = 1;
-
-    attr_char_value.p_uuid       = &ble_uuid;
-    attr_char_value.p_attr_md    = &attr_md;
-    attr_char_value.init_len     = 0;
-    attr_char_value.init_offs    = 0;
-    attr_char_value.max_len      = 4;
-    attr_char_value.p_value      = NULL;
-    
-    return sd_ble_gatts_characteristic_add(p_cps->service_handle,
-                                           &char_md,
-                                           &attr_char_value,
-                                           &p_cps->cprc_handles);				
 }
 
 static uint32_t cycling_power_feature_char_add(ble_cps_t * p_cps, const ble_cps_init_t * p_cps_init)
@@ -313,7 +215,7 @@ static uint32_t cycling_power_measurement_char_add(ble_cps_t * p_cps, const ble_
     char_md.char_user_desc_max_size = strlen((const char*)user_desc);
     char_md.char_user_desc_size = char_md.char_user_desc_max_size;
     char_md.p_cccd_md         = &cccd_md;
-    char_md.p_sccd_md         = &cccd_md; // NULL
+    char_md.p_sccd_md         = NULL;
     
     BLE_UUID_BLE_ASSIGN(ble_uuid, BLE_UUID_CYCLING_POWER_MEASUREMENT_CHAR);
     
@@ -327,6 +229,7 @@ static uint32_t cycling_power_measurement_char_add(ble_cps_t * p_cps, const ble_
     attr_md.vlen       = 1;
     
     memset(&attr_char_value, 0, sizeof(attr_char_value));
+    memset(&initial_cpm, 0, sizeof(initial_cpm));
 	memset(&encoded_cpm, 0, sizeof(encoded_cpm));
 	
     attr_char_value.p_uuid       = &ble_uuid;
@@ -436,16 +339,6 @@ static uint32_t cycling_power_vector_char_add(ble_cps_t * p_cps, const ble_cps_i
 	return 0;
 }
 
-/**@brief	Encodes resistance control acknowledgment.
- */
-static void resistance_ack_encode(uint8_t op_code, uint16_t value, uint8_t* p_encoded)
-{
-	p_encoded[0] = 0x01;				// Hard coded for now, not sure why it's always 1?
-	p_encoded[1] = op_code;				// 2nd byte contains the operation code.
-	uint16_encode(value, p_encoded);	// Encode the actual value.
-}
-
-
 void ble_cps_on_ble_evt(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 {
     switch (p_ble_evt->header.evt_id)
@@ -473,23 +366,15 @@ uint32_t ble_cps_init(ble_cps_t * p_cps, const ble_cps_init_t * p_cps_init)
     ble_uuid_t ble_uuid;
 
     // Initialize service structure
-    p_cps->rc_evt_handler = p_cps_init->rc_evt_handler;
     p_cps->conn_handle = BLE_CONN_HANDLE_INVALID;
 	p_cps->feature = p_cps_init->feature;
     
-	// Add WAHOO's vendor UUID to the BLE stack for use below.
-	set_wahoo_uuid();
-
     // Add service
     BLE_UUID_BLE_ASSIGN(ble_uuid, BLE_UUID_CYCLING_POWER_SERVICE);
 
     err_code = sd_ble_gatts_service_add(BLE_GATTS_SRVC_TYPE_PRIMARY,
     		&ble_uuid, &p_cps->service_handle);
     APP_ERROR_CHECK(err_code);
-
-	// Add the resistance control characteristic
-	err_code = resistance_control_char_add(p_cps, p_cps_init);
-	APP_ERROR_CHECK(err_code);
 
     // Add cycling power feature characteristic
     err_code = cycling_power_feature_char_add(p_cps, p_cps_init);
@@ -566,44 +451,4 @@ uint32_t ble_cps_cycling_power_measurement_send(ble_cps_t * p_cps, irt_context_t
     }
 
     return err_code;
-}
-
-uint32_t ble_cps_resistance_indicate(ble_cps_t * p_cps, uint8_t op_code, uint16_t value)
-{
-	uint32_t err_code;
-    uint8_t					encoded_ack[4];		// TODO: Hardcoded for now, but this message is only ever 4 bytes.
-    uint16_t               	hvx_len;
-	ble_gatts_hvx_params_t 	hvx_params;
-
-	if (p_cps->conn_handle != BLE_CONN_HANDLE_INVALID)
-	{
-		// Encode acknowledgement.
-		resistance_ack_encode(op_code, value, encoded_ack);
-		hvx_len = sizeof(encoded_ack);
-
-        memset(&hvx_params, 0, sizeof(hvx_params));
-
-        hvx_params.handle   = p_cps->cprc_handles.value_handle;
-        hvx_params.type     = BLE_GATT_HVX_INDICATION;
-        hvx_params.offset   = 0;
-        hvx_params.p_len    = &hvx_len;
-        hvx_params.p_data   = encoded_ack;
-
-        err_code = sd_ble_gatts_hvx(p_cps->conn_handle, &hvx_params);
-        if ((err_code == NRF_SUCCESS) && (hvx_len != sizeof(encoded_ack)))
-        {
-            err_code = NRF_ERROR_DATA_SIZE;
-        }
-
-        if (err_code != NRF_SUCCESS)
-        {
-        	CPS_LOG("[CPS]:ble_cps_resistance_indicate returned %#.8x\r\n", err_code);
-        }
-	}
-	else
-	{
-		err_code = NRF_ERROR_INVALID_STATE;
-	}
-
-	return err_code;
 }

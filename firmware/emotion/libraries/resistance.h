@@ -216,6 +216,15 @@ void resistance_crr_set(float crr);
  */
 void resistance_drafting_set(float factor);
 
+/**@brief		Atomically updates all simulation parameters and switches to SIM mode
+ *				with a single resistance adjustment on mode entry.
+ */
+void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float drafting);
+
+/**@brief		Resumes ERG/SIM adjustment timer and re-adjusts servo after a pause.
+ */
+void resistance_resume(void);
+
 /**@brief		Adjusts resistance +/- by either a step or % (erg mode).
  *
  */

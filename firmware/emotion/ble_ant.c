@@ -32,8 +32,15 @@
 #include "ant_fec.h"
 #include "ble_dis.h"
 #include "ble_cps.h"
+#include "ble_ftms.h"
 #include "ble_gap.h"
+#include "calibration.h"
+#include "app_util.h"
 #include "debug.h"
+
+/* Ensure DEVICE_NAME fits in 31-byte advdata alongside Appearance, Flags,
+ * 2x 16-bit UUIDs (CPS + FTMS), and 7-byte FTMS Service Data (30/31 B for 8-char name). */
+STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 9u);
 
 /* Gives the option to compile without BLE, which saves a huge amount of
  * program space (7+kb).
@@ -51,10 +58,9 @@
 #define APP_ADV_INTERVAL                40                                           /**< The advertising interval (in units of 0.625 ms. This value corresponds to 25 ms). */
 #define APP_ADV_TIMEOUT_IN_SECONDS      180                                          // BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED /**< The advertising timeout in units of seconds. */
 
-#define SECOND_1_25_MS_UNITS            800                                          /**< Definition of 1 second, when 1 unit is 1.25 ms. */
 #define SECOND_10_MS_UNITS              100                                          /**< Definition of 1 second, when 1 unit is 10 ms. */
-#define MIN_CONN_INTERVAL               (SECOND_1_25_MS_UNITS / 2)                   /**< Minimum acceptable connection interval (0.5 seconds), Connection interval uses 1.25 ms units. */
-#define MAX_CONN_INTERVAL               (SECOND_1_25_MS_UNITS)                       /**< Maximum acceptable connection interval (1 second), Connection interval uses 1.25 ms units. */
+#define MIN_CONN_INTERVAL               MSEC_TO_UNITS(30, UNIT_1_25_MS)              /**< Minimum acceptable connection interval (30 ms), Connection interval uses 1.25 ms units. */
+#define MAX_CONN_INTERVAL               MSEC_TO_UNITS(75, UNIT_1_25_MS)              /**< Maximum acceptable connection interval (75 ms), Connection interval uses 1.25 ms units. */
 #define SLAVE_LATENCY                   0                                            /**< Slave latency. */
 #define CONN_SUP_TIMEOUT                (4 * SECOND_10_MS_UNITS)                     /**< Connection supervisory timeout (4 seconds), Supervision Timeout uses 10 ms units. */
 
@@ -74,6 +80,7 @@
 
 static uint16_t m_conn_handle = BLE_CONN_HANDLE_INVALID; /**< Handle of the current connection. */
 static ble_cps_t m_cps; /**< Structure used to identify the cycling power service. */
+static ble_ftms_t m_ftms; /**< Structure used to identify the fitness machine service. */
 static ant_ble_evt_handlers_t * mp_ant_ble_evt_handlers;
 
 ble_state_e irt_ble_ant_state = DISCONNECTED;
@@ -120,7 +127,7 @@ do														\
 		}												\
 		else if (!BLE_ERROR_AS_WARN(ERR))				\
 		{												\
-			APP_ERROR_CHECK(err_code);					\
+			APP_ERROR_CHECK(ERR);						\
 		}												\
 	}													\
 } while(0)
@@ -191,14 +198,25 @@ static void advertising_init(void) {
 	ble_advdata_t advdata;
 	ble_advdata_t scanrsp;
 	uint8_t flags = BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE;
+	uint8_t ftms_service_data[BLE_FTMS_ADV_SERVICE_DATA_LEN] = {
+			BLE_FTMS_ADV_FLAG_AVAILABLE,
+			BLE_FTMS_ADV_TYPE_INDOOR_BIKE_LSB,
+			BLE_FTMS_ADV_TYPE_INDOOR_BIKE_MSB
+	};
+	ble_advdata_service_data_t ftms_sd;
 
 	ble_uuid_t adv_uuids[] = {
 			{ BLE_UUID_CYCLING_POWER_SERVICE, BLE_UUID_TYPE_BLE },
+			{ BLE_UUID_FTMS_SERVICE, BLE_UUID_TYPE_BLE },
 #if defined(BLE_NUS_ENABLED)
 			{ BLE_UUID_NUS_SERVICE, m_nus.uuid_type},
 #endif
 			{ BLE_UUID_DEVICE_INFORMATION_SERVICE, BLE_UUID_TYPE_BLE }
 	};
+
+	ftms_sd.service_uuid = BLE_UUID_FTMS_SERVICE;
+	ftms_sd.data.size    = sizeof(ftms_service_data);
+	ftms_sd.data.p_data  = ftms_service_data;
 
 	// Build and set advertising data
 	memset(&advdata, 0, sizeof(advdata));
@@ -206,9 +224,11 @@ static void advertising_init(void) {
 	advdata.include_appearance = true;
 	advdata.flags.size = sizeof(flags);
 	advdata.flags.p_data = &flags;
-	// Show just the CYCLING_POWER_SERVICE in ServicesMoreAvailable (like the KICKR).
-	advdata.uuids_more_available.uuid_cnt = 1;
+	// Show CPS (0x1818) and FTMS (0x1826) in ServicesMoreAvailable.
+	advdata.uuids_more_available.uuid_cnt = 2;
 	advdata.uuids_more_available.p_uuids = adv_uuids;
+	advdata.service_data_count = 1;
+	advdata.p_service_data_array = &ftms_sd;
 
     memset(&scanrsp, 0, sizeof(scanrsp));
     scanrsp.uuids_complete.uuid_cnt = sizeof(adv_uuids) / sizeof(adv_uuids[0]);
@@ -289,8 +309,6 @@ static void ble_cps_service_init() {
 	cps_init.feature = BLE_CPS_FEATURE_WHEEL_REV_BIT; // | BLE_CPS_FEATURE_ACCUMULATED_TORQUE_BIT
 	cps_init.use_cycling_power_control_point = true;
 
-	cps_init.rc_evt_handler = mp_ant_ble_evt_handlers->on_set_resistance;
-
 	// Here the sec level for the Cycling Power Service can be changed/increased.
 	// TODO: all of this could be put into the ble_cps_init function, no need because
 	// we're never going to change the permission level, it's as defined in the
@@ -305,6 +323,18 @@ static void ble_cps_service_init() {
 	err_code = ble_cps_init(&m_cps, &cps_init);
 	APP_ERROR_CHECK(err_code);
 }
+
+static void ble_ftms_service_init(void) {
+	uint32_t err_code;
+	ble_ftms_init_t ftms_init;
+
+	memset(&ftms_init, 0, sizeof(ftms_init));
+	ftms_init.evt_handler = mp_ant_ble_evt_handlers->on_ftms_command;
+	ftms_init.is_calibration_active = calibration_is_active;
+
+	err_code = ble_ftms_init(&m_ftms, &ftms_init);
+	APP_ERROR_CHECK(err_code);
+}
 #endif // BLE_ENABLED
 
 /**@brief Initialize services that will be used by the application.
@@ -317,6 +347,7 @@ static void services_init() {
 	ble_dis_service_init();		// Discovery Service
 	ble_nus_service_init();		// Debug Info Service (BLE_UART)
 	ble_cps_service_init();		// Cycling Power Service
+	ble_ftms_service_init();	// Fitness Machine Service (0x1826)
 #endif
 
 	// Initialize ANT+ FE-C transmit channel.
@@ -333,25 +364,17 @@ static void services_init() {
 #if defined(BLE_ENABLED)
 /**@brief Connection Parameters Module handler.
  *
- * @details This function will be called for all events in the Connection Parameters Module which
- *          are passed to the application.
- *          @note All this function does is to disconnect. This could have been done by simply
- *                setting the disconnect_on_fail config parameter, but instead we use the event
- *                handler mechanism to demonstrate its use.
+ * @details Logs negotiation failures without disconnecting so centrals that
+ *          prefer their own connection interval stay connected mid-ride.
  *
  * @param[in]   p_evt   Event received from the Connection Parameters Module.
  */
 static void on_conn_params_evt(ble_conn_params_evt_t * p_evt)
 {
-	uint32_t err_code;
-
 	switch (p_evt->evt_type)
 	{
 		case BLE_CONN_PARAMS_EVT_FAILED:
-			BA_LOG("[BA]:on_conn_params_evt BLE_CONN_PARAMS_EVT_FAILED, disconnecting.\r\n");
-			err_code = sd_ble_gap_disconnect(m_conn_handle,
-					BLE_HCI_CONN_INTERVAL_UNACCEPTABLE);
-			APP_ERROR_CHECK(err_code);
+			BA_LOG("[BA]:on_conn_params_evt BLE_CONN_PARAMS_EVT_FAILED, keeping link.\r\n");
 			break;
 
 		default:
@@ -383,7 +406,8 @@ static void ble_sec_params_send() {
  * @param[in]   nrf_error   Error code containing information about what went wrong.
  */
 static void conn_params_error_handler(uint32_t nrf_error) {
-	APP_ERROR_HANDLER(nrf_error);
+	(void)nrf_error;
+	BA_LOG("[BA]:conn_params_error_handler err: 0x%08lx\r\n", (unsigned long)nrf_error);
 }
 
 
@@ -399,7 +423,7 @@ static void conn_params_init(void) {
 	cp_init.first_conn_params_update_delay = FIRST_CONN_PARAMS_UPDATE_DELAY;
 	cp_init.next_conn_params_update_delay = NEXT_CONN_PARAMS_UPDATE_DELAY;
 	cp_init.max_conn_params_update_count = MAX_CONN_PARAMS_UPDATE_COUNT;
-	cp_init.start_on_notify_cccd_handle = m_cps.cprc_handles.cccd_handle; // BLE_GATT_HANDLE_INVALID
+	cp_init.start_on_notify_cccd_handle = BLE_GATT_HANDLE_INVALID;
 	cp_init.disconnect_on_fail = false;
 	cp_init.evt_handler = on_conn_params_evt;
 	cp_init.error_handler = conn_params_error_handler;
@@ -515,6 +539,7 @@ static void ble_evt_dispatch(ble_evt_t * p_ble_evt)
 {
 	ble_conn_params_on_ble_evt(p_ble_evt);
 	ble_cps_on_ble_evt(&m_cps, p_ble_evt);
+	ble_ftms_on_ble_evt(&m_ftms, p_ble_evt);
 #if defined(BLE_NUS_ENABLED)
 	ble_nus_on_ble_evt(&m_nus, p_ble_evt);
 #endif		
@@ -551,22 +576,6 @@ static void ble_ant_stack_init(void)
 	APP_ERROR_CHECK(err_code);
 }
 
-/**@brief	Sends acknolwedgement of resistance control to BLE and ANT recipients.
- */
-void ble_ant_resistance_ack(uint8_t op_code, uint16_t value)
-{
-#if defined(BLE_ENABLED)
-	uint32_t err_code;
-
-	if (m_conn_handle != BLE_CONN_HANDLE_INVALID)
-	{
-		err_code = ble_cps_resistance_indicate(&m_cps, op_code, value);
-		BLE_ERROR_CHECK(err_code);
-	}
-	BA_LOG("[BA]:ble_ant_resistance_ack op:%i value:%i\r\n", op_code, value);
-#endif // BLE_ENABLED
-}
-
 //
 // Sends ble & ant data messages.
 //
@@ -577,7 +586,7 @@ void cycling_power_send(irt_context_t * p_cps_meas)
 	static uint32_t event_count = 0;
 
 #if defined(BLE_ENABLED)
-	// Only send BLE power every 4 messages (1hz vs. ANT is 4hz)
+	// Only send BLE power & FTMS Indoor Bike Data every 4 messages (1hz vs. ANT is 4hz)
 	if (++event_count % 4 == 0)
 	{
 		// Send ble message only if connected.
@@ -585,9 +594,68 @@ void cycling_power_send(irt_context_t * p_cps_meas)
 		{
 			err_code = ble_cps_cycling_power_measurement_send(&m_cps, p_cps_meas);
 			BLE_ERROR_CHECK(err_code);
+
+			(void)ble_ftms_indoor_bike_data_send(&m_ftms, p_cps_meas,
+				resistance_pct_get(p_cps_meas->servo_position));
 		}
 	}
 #endif //BLE_ENABLED
+}
+
+void ble_ant_ftms_notify_resistance(uint8_t level_0_100)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_resistance(level_0_100, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#else
+	(void)level_0_100;
+#endif
+}
+
+void ble_ant_ftms_notify_target_power(int16_t watts)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_power(watts, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#else
+	(void)watts;
+#endif
+}
+
+void ble_ant_ftms_notify_sim(float wind_mps, float grade, float crr, float cw)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_sim(wind_mps, grade, crr, cw, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#else
+	(void)wind_mps;
+	(void)grade;
+	(void)crr;
+	(void)cw;
+#endif
+}
+
+void ble_ant_ftms_notify_stop_pause(uint8_t param)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_stop_pause(param, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#else
+	(void)param;
+#endif
+}
+
+void ble_ant_ftms_notify_start_resume(void)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_simple(BLE_FTMS_STATUS_STARTED_OR_RESUMED, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#endif
 }
 
 //

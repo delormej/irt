@@ -1,9 +1,82 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.1.6 down to 1.15.6 (newest first)
+Releases covered: 2.2.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.2.0  (2026-12-20)  [Phase 10A: BLE FTMS 0x1826]
+--------------------------------------------------------------------------------
+Added
+  - Added Bluetooth SIG Fitness Machine Service (FTMS `0x1826`) support for
+    Zwift, TrainerRoad, Rouvy, and Wahoo SYSTM over BLE:
+      * Pure SoftDevice-free wire codec (`services/ble_ftms_codec.h/.c`)
+        implementing `0x2ACC` Fitness Machine Feature (`0x00004080` /
+        `0x0000600C`, Cadence bit 0, Spin Down bit 0), `0x2AD2` Indoor Bike
+        Data (1 Hz notify, flags `0x0060`: speed, resistance `0..100`, signed
+        power), `0x2AD6` Supported Resistance Level Range (`0..100`, inc `1`),
+        `0x2AD8` Supported Power Range (`0..2000 W`, inc `1 W`), `0x2AD9`
+        Fitness Machine Control Point (`0x00` Request Control, `0x01` Reset,
+        `0x04` Target Resistance 1 B `uint8` / 2 B `sint16`, `0x05` ERG Target
+        Power with `0 W` -> `resistance_level_set(0)`, `0x07` Start/Resume,
+        `0x08` Stop/Pause, `0x11` Indoor Bike Simulation Parameters, `0x12`
+        Wheel Circumference `1801..2540 mm`), `0x2ADA` Fitness Machine Status
+        notifications (`0x01`, `0x02`, `0x04`, `0x07`, `0x08`, `0x12`,
+        `0x13`, `0xFF`), and a 1-deep indication pacing queue.
+      * S310 v2.0.1 GATTS service adapter (`services/ble_ftms.h/.c`) with
+        `BLE_GATTS_VLOC_STACK` on all attribute values and CCCDs (DRGN-4406
+        safe), HVC queue flush, connect/disconnect cleanup, and non-fatal
+        transient BLE TX handling.
+  - Added atomic `resistance_sim_set()` (prevents stale wind/drafting values
+    leaking into initial SIM adjustment) and `resistance_resume()` (restarts
+    single-shot ERG/SIM adjustment timer after Pause -> Resume) in
+    `libraries/resistance.h/.c`.
+  - Updated BLE advertising in `ble_ant.c` to include `0x1826` and FTMS
+    Service Data AD (`0x16`: `01 20 00` Indoor Bike Available; 30/31 B
+    `advdata`, 8/31 B `scanrsp`), tightened preferred connection interval to
+    `30-75 ms`, and emitted `0x2ADA` status updates on FTMS commands, ANT+
+    FE-C changes, and ANT+ remote button presses.
+  - Added 13 FTMS codec CuTest suites in `emotion_test/services/test_ble_ftms.c`
+    and 3 resistance regression tests in `emotion_test/libraries/test_resistance.c`
+    (`test_resistance_pct_set_clamping`,
+    `test_resistance_sim_set_atomic_no_stale_leak`,
+    `test_resistance_resume_restarts_timer_after_pause`).
+
+Fixed
+  - Fixed `resistance_pct_set()` clamping in `libraries/resistance.c`
+    (`<= 0.0f` / `NaN` -> `MAGNET_POSITION_OFF`, `>= 1.0f` ->
+    `MAGNET_POSITION_MAX_RESISTANCE`, fixing legacy `> 99.9f` threshold bug).
+  - Removed spurious SCCD descriptor (`p_sccd_md = NULL`) and zero-initialized
+    initial CPM payload in `services/ble_cps.c`.
+  - Fixed `BLE_ERROR_CHECK(ERR)` macro in `ble_ant.c` and hardened
+    `on_conn_params_evt()` / `conn_params_error_handler()` to log-only on
+    negotiation failures or transient `NRF_ERROR_BUSY` so centrals stay
+    connected mid-ride.
+
+Removed
+  - Retired legacy broken Wahoo `0xE005` proprietary BLE characteristic from
+    `services/ble_cps.h/.c` (keeping CPS `0x1818` as a clean standard
+    power-only service and reclaiming S310 GATT table slots) and removed
+    dead `libraries/bp_response_queue.c/.h` / `ble_ant_resistance_ack()`.
+
+Changed
+  - Bumped `SW_REVISION_MIN` to `2` and `SW_REVISION_BLD` to `0` (`2.2.0`) in
+    `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_2_0.bin`: 45,360 B (up from 42,264 B
+    in 2.1.6, an increase of 3,096 B).
+  - DFU package `IRT_V2_REV_A1_C_2_2_0.zip`: 45,863 B (up from 42,767 B
+    in 2.1.6, an increase of 3,096 B).
+  - `arm-none-eabi-size`: text 45,028 B, data 332 B, bss 3,368 B.
+  - Flash headroom: 76,496 B free under the 121,856 B DFU ceiling
+    (14,544 B free under a 59,904 B dual-bank ceiling).
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 800 B (-8 B vs. 2.1.6).
+  - Host unit tests: 138/138 passing (`test.exe`: 88, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    10, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
 
 --------------------------------------------------------------------------------
 Version 2.1.6  (2026-12-19)  [tag: 2.1.6]

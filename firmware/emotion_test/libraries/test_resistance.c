@@ -1148,6 +1148,114 @@ static void test_uninitialized_position_set_forces_unsmoothed_move_and_ignores_t
     CuAssertIntEquals(tc, 1, (int)s_pm_reset_count);
 }
 
+// 27. resistance_pct_set() clamps <= 0.0f and NaN -> MAGNET_POSITION_OFF (2000),
+//     >= 1.0f -> MAGNET_POSITION_MAX_RESISTANCE (800), and maps (0, 1) linearly.
+static void test_resistance_pct_set_clamping(CuTest* tc)
+{
+    setup_fixture(0, false);
+
+    resistance_pct_set(0.5f);
+    CuAssertIntEquals(tc, RESISTANCE_SET_PERCENT, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, 1200, (int)resistance_servo_position());
+
+    resistance_pct_set(-0.5f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    resistance_pct_set(0.5f);
+    CuAssertIntEquals(tc, 1200, (int)resistance_servo_position());
+
+    resistance_pct_set(0.0f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    resistance_pct_set(1.0f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MAX_RESISTANCE, (int)resistance_servo_position());
+
+    resistance_pct_set(0.5f);
+    resistance_pct_set(1.5f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MAX_RESISTANCE, (int)resistance_servo_position());
+
+    resistance_pct_set(0.5f);
+    resistance_pct_set(100.0f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MAX_RESISTANCE, (int)resistance_servo_position());
+
+    resistance_pct_set(NAN);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+}
+
+// 28. GV-20a: resistance_sim_set() atomically writes all 5 fields before switching to SIM
+//     and runs exactly one resistance_adjust(false) with zero stale wind/drafting leakage.
+static void test_resistance_sim_set_atomic_no_stale_leak(CuTest* tc)
+{
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+
+    // Seed non-default wind & drafting in SIM, then switch back to STANDARD.
+    resistance_windspeed_set(12.0f);
+    resistance_drafting_set(0.25f);
+    resistance_level_set(0);
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+
+    uint32_t pwm_sets_before    = s_pwm_set_count;
+    uint32_t timer_starts_before = s_timer_start_count;
+
+    // Atomically enter SIM with new parameters.
+    resistance_sim_set(1.5f, 0.055f, 0.004f, 0.51f, 1.0f);
+
+    irt_resistance_state_t * st = resistance_state_get();
+    CuAssertIntEquals(tc, RESISTANCE_SET_SIM, st->mode);
+    CuAssertDblEquals(tc, 1.5,   st->wind_speed_mps, 1e-5);
+    CuAssertDblEquals(tc, 0.055, st->grade,          1e-5);
+    CuAssertDblEquals(tc, 0.004, st->crr,            1e-6);
+    CuAssertDblEquals(tc, 0.51,  st->c,              1e-5);
+    CuAssertDblEquals(tc, 1.0,   st->drafting_factor, 1e-5);
+
+    // Exactly one adjustment and one timer start on mode entry.
+    CuAssertIntEquals(tc, (int)(pwm_sets_before + 1u), (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, (int)(timer_starts_before + 1u), (int)s_timer_start_count);
+
+    // Servo position must match simulation_watts computed with all 5 new fields (no stale wind/drafting).
+    float expected_watts = simulation_watts(s_speed_mps, s_profile.total_weight_kg, st);
+    float mag_watts = expected_watts - power_magoff(s_speed_mps);
+    if (mag_watts < 0.0f) mag_watts = 0.0f;
+    target_power_e lim = TARGET_UNDETERMINED;
+    uint16_t expected_pos = magnet_position(s_speed_mps, mag_watts, &lim);
+    CuAssertIntEquals(tc, (int)expected_pos, (int)resistance_servo_position());
+
+    // Out-of-range grade (> 2.0f) must be ignored without corrupting state.
+    resistance_sim_set(0.0f, 2.5f, 0.005f, 0.60f, 0.5f);
+    CuAssertDblEquals(tc, 0.055, st->grade, 1e-5);
+    CuAssertDblEquals(tc, 1.5,   st->wind_speed_mps, 1e-5);
+}
+
+// 29. GV-20b: resistance_resume() restarts single-shot m_adjust_timer_id and re-adjusts servo
+//     after timer expired during FE_FINISHED_PAUSED.
+static void test_resistance_resume_restarts_timer_after_pause(CuTest* tc)
+{
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+
+    resistance_erg_set(220);
+    CuAssertIntEquals(tc, RESISTANCE_SET_ERG, resistance_state_get()->mode);
+    uint16_t pos_active = resistance_servo_position();
+    CuAssertTrue(tc, pos_active < MAGNET_POSITION_MIN_RESISTANCE);
+
+    // Pause and slow to a stop; timer fires while paused -> parks at min resistance and does NOT restart timer.
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    s_speed_mps = 0.5f;
+    uint32_t starts_before_pause_tick = s_timer_start_count;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, (int)starts_before_pause_tick, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MIN_RESISTANCE, (int)resistance_servo_position());
+
+    // Resume riding: clear pause -> FE_READY, speed up, and call resistance_resume().
+    s_ctx.fe_state = FE_READY;
+    s_speed_mps = 9.0f;
+    resistance_resume();
+
+    CuAssertIntEquals(tc, (int)(starts_before_pause_tick + 1u), (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)pos_active, (int)resistance_servo_position());
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1177,5 +1285,8 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_boot_parks_servo_at_level0_default_and_offsets);
     SUITE_ADD_TEST(suite, test_boot_parks_servo_custom_level0_and_clamping);
     SUITE_ADD_TEST(suite, test_uninitialized_position_set_forces_unsmoothed_move_and_ignores_threshold);
+    SUITE_ADD_TEST(suite, test_resistance_pct_set_clamping);
+    SUITE_ADD_TEST(suite, test_resistance_sim_set_atomic_no_stale_leak);
+    SUITE_ADD_TEST(suite, test_resistance_resume_restarts_timer_after_pause);
     return suite;
 }

@@ -64,7 +64,6 @@
 #include "magnet.h"
 //#include "irt_error_log.h"
 #include "irt_led.h"
-#include "bp_response_queue.h"
 #include "calibration.h"
 #include "nrf_pwm.h"
 #include "ant_bg_scanner.h"
@@ -239,36 +238,6 @@ static void sys_evt_dispatch(uint32_t sys_evt)
     }
 }
 
-/**@brief	Dispatches ANT messages in response to requests such as Request Data Page and
- * 			resistance control acknowledgments.
- *
- *@return	Returns true if it had messages to dequeue and sent, false if there were none.
- *@note		Will send no more than ANT_RESPONSE_LIMIT in sequential calls.
- */
-static bool dequeue_ant_response(void)
-{
-	ant_request_data_page_t request;
-
-	if (!bp_dequeue_ant_response(&request))
-	{
-		// Nothing to dequeue.
-		return false;
-	}
-
-	if (request.data_page == WF_ANT_RESPONSE_PAGE_ID)
-	{
-		ble_ant_resistance_ack(request.descriptor[0],
-				(request.reserved[0] | request.reserved[1] << 8)  );
-	}
-	else
-	{
-		LOG("[MAIN] dequeue_ant_response -- undefined page request %i.\r\n", request.data_page);
-		return false;
-	}
-
-	return true;
-}
-
 /*----------------------------------------------------------------------------
  * KICKR resistance commands.
  * ----------------------------------------------------------------------------*/
@@ -401,12 +370,48 @@ static void update_resistance_state()
     }
 }
 
+/**@brief	Notifies BLE FTMS clients of the current resistance state (0x2ADA).
+ */
+static void notify_ftms_resistance_state(void)
+{
+	switch (mp_resistance_state->mode)
+	{
+		case RESISTANCE_SET_ERG:
+			ble_ant_ftms_notify_target_power(mp_resistance_state->erg_watts);
+			break;
+
+		case RESISTANCE_SET_STANDARD:
+		case RESISTANCE_SET_PERCENT:
+		{
+			uint8_t lvl = resistance_pct_get(resistance_servo_position()) / 2u;
+			if (lvl > (uint8_t)BLE_FTMS_RES_MAX)
+			{
+				lvl = (uint8_t)BLE_FTMS_RES_MAX;
+			}
+			ble_ant_ftms_notify_resistance(lvl);
+			break;
+		}
+
+		case RESISTANCE_SET_SIM:
+			ble_ant_ftms_notify_sim(mp_resistance_state->wind_speed_mps,
+			                        mp_resistance_state->grade,
+			                        mp_resistance_state->crr,
+			                        mp_resistance_state->c);
+			break;
+
+		default:
+			break;
+	}
+}
+
 /**@brief	Toggles between standard and erg mode.
  *
  */
 static void toggle_resistance_mode()
 {
-	if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+	bool was_paused = (m_current_state.fe_state == FE_FINISHED_PAUSED);
+
+	if (was_paused)
 	{
 		m_current_state.fe_state = FE_READY;
 		m_forced_pause = false;
@@ -419,8 +424,11 @@ static void toggle_resistance_mode()
 		// Use last or default erg setting.
 		resistance_erg_set(0);
 
-		// Queue acknowledgment.
-		bp_queue_resistance_ack(mp_resistance_state->mode, mp_resistance_state->erg_watts);
+		if (was_paused)
+		{
+			ble_ant_ftms_notify_start_resume();
+		}
+		ble_ant_ftms_notify_target_power(mp_resistance_state->erg_watts);
 
 		// Quick blink for feedback.
 		led_set(LED_MODE_ERG);
@@ -432,30 +440,7 @@ static void toggle_resistance_mode()
 		// Put device into PAUSED mode, where no other resistance commands will be accepted until unpaused.
 		m_forced_pause = true;
 		m_current_state.fe_state = FE_FINISHED_PAUSED;
-	}
-}
-
-/**@brief	Queues a resistance acknowledgment based on current resistance state.
- *
- * @note	Only handles VALUE for Erg & Standard modes.
- *
- */
-static void acknowledge_resistance()
-{
-	switch (mp_resistance_state->mode)
-	{
-		case RESISTANCE_SET_ERG:
-			bp_queue_resistance_ack(mp_resistance_state->mode, mp_resistance_state->erg_watts);
-			break;
-
-		case RESISTANCE_SET_STANDARD:
-			bp_queue_resistance_ack(mp_resistance_state->mode, mp_resistance_state->level);
-			break;
-
-		default:
-			// For all others (percent, sim, etc...), send 0 for value.
-			bp_queue_resistance_ack(mp_resistance_state->mode, 0);
-			break;
+		ble_ant_ftms_notify_stop_pause(BLE_FTMS_STOP_PAUSE_PAUSE);
 	}
 }
 
@@ -560,13 +545,8 @@ static void ant_4hz_timeout_handler(void * p_context)
     }
     else 
     {
-        // If there was another ANT+ message response in queue it was sent as a response
-        // so skip until next time slot for cycling power.
-        if (!dequeue_ant_response())
-        {
-            // Transmit the power messages.
-            cycling_power_send(&m_current_state);
-        }
+        // Transmit the power & FTMS Indoor Bike Data messages.
+        cycling_power_send(&m_current_state);
 
         // Transmit FE-C messages.
         ant_fec_tx_send(&m_current_state);
@@ -746,8 +726,7 @@ static void on_resistance_off(void)
 	// Execute the command.
 	resistance_level_set(0);
 
-	// Queue acknowledgment for the command.
-	bp_queue_resistance_ack(RESISTANCE_SET_STANDARD, 0);
+	ble_ant_ftms_notify_resistance(0u);
 
 	// Quick blink for feedback.
 	led_set(LED_MODE_STANDARD);
@@ -763,8 +742,7 @@ static void on_resistance_step(bool increment, bool minor)
 	// Decrement resistance.
 	if (err_code == NRF_SUCCESS)
 	{
-		// Queue acknowledgment.
-		acknowledge_resistance();
+		notify_ftms_resistance_state();
 
 		// LED indication.
 		led_set(increment ? LED_BUTTON_UP : LED_BUTTON_DOWN);
@@ -798,7 +776,10 @@ static void on_button_long_down(void)
 {
 	if (!calibration_is_active())
 	{
-		resistance_step(false, false);
+		if (resistance_step(false, false) == NRF_SUCCESS)
+		{
+			notify_ftms_resistance_state();
+		}
 	}
 }
 
@@ -806,7 +787,10 @@ static void on_button_long_up(void)
 {
 	if (!calibration_is_active())
 	{
-		resistance_step(true, false);
+		if (resistance_step(true, false) == NRF_SUCCESS)
+		{
+			notify_ftms_resistance_state();
+		}
 	}
 }
 
@@ -814,12 +798,6 @@ static void on_button_menu(void)
 {
 	if (!calibration_is_active())
 	{
-		// Start / stop TR whenever the middle button is pushed.
-		if ( SETTING_IS_SET(mp_user_profile->settings, SETTING_ANT_TR_PAUSE_ENABLED) )
-		{
-			bp_queue_resistance_ack(RESISTANCE_START_STOP_TR, 0);
-		}
-
 		// Toggle between erg mode.
 		toggle_resistance_mode();
 	}
@@ -979,21 +957,26 @@ static void on_set_resistance(rc_evt_t rc_evt)
 	// 
 	// Parse the messages and set state or resistance as appropriate.
 	//
+	bool notify_ftms = false;
+
 	switch (rc_evt.operation)
 	{
 		case RESISTANCE_SET_STANDARD:
 			value = (uint8_t)value;
 			resistance_level_set(value);
+			notify_ftms = true;
 			break;
 			
 		case RESISTANCE_SET_PERCENT:
 			// Parse the buffer for percentage.
 			resistance_pct_set(wahoo_resistance_pct_decode(value));
+			notify_ftms = true;
 			break;
 
 		case RESISTANCE_SET_ERG:
 			// Assign target watt level.
 			resistance_erg_set(value);
+			notify_ftms = true;
 			break;
 
 		// This message never seems to come via the apps?
@@ -1035,10 +1018,12 @@ static void on_set_resistance(rc_evt_t rc_evt)
 
 		case RESISTANCE_SET_BASIC:
             resistance_pct_set(rc_evt.total_resistance);
+            notify_ftms = true;
             break;
             
         case RESISTANCE_SET_TARGET_POWER:
              resistance_erg_set(rc_evt.target_power);
+             notify_ftms = true;
             break;
                     
         case RESISTANCE_SET_FE_WIND:
@@ -1048,19 +1033,95 @@ static void on_set_resistance(rc_evt_t rc_evt)
             resistance_windspeed_set(rc_evt.wind.wind_speed_km * 0.277778f);
             // Set drafting factor.
             resistance_drafting_set(rc_evt.wind.drafting_factor);
+            notify_ftms = true;
 			break;
 			
         case RESISTANCE_SET_TRACK:
         	resistance_grade_set(rc_evt.track.grade);
 			resistance_crr_set(rc_evt.track.crr);
+			notify_ftms = true;
 			break;
 
 		default:
 			break;
 	}
 
-	// Queue to send acknowledgment (only used for BLE now).
-	bp_queue_resistance_ack(rc_evt.operation, value);
+	if (notify_ftms)
+	{
+		notify_ftms_resistance_state();
+	}
+}
+
+static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
+{
+	if (p_cmd == NULL || calibration_is_active())
+	{
+		return;
+	}
+
+	switch (p_cmd->op_code)
+	{
+		case BLE_FTMS_OP_RESET:
+			m_forced_pause = false;
+			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+			{
+				m_current_state.fe_state = FE_READY;
+			}
+			resistance_level_set(0);
+			break;
+
+		case BLE_FTMS_OP_SET_TARGET_RESISTANCE:
+			resistance_pct_set((float)p_cmd->params.resistance_level / 100.0f);
+			break;
+
+		case BLE_FTMS_OP_SET_TARGET_POWER:
+			if (p_cmd->params.target_power_watts == 0)
+			{
+				resistance_level_set(0);
+			}
+			else
+			{
+				resistance_erg_set((uint16_t)p_cmd->params.target_power_watts);
+			}
+			break;
+
+		case BLE_FTMS_OP_START_OR_RESUME:
+			m_forced_pause = false;
+			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+			{
+				m_current_state.fe_state = FE_READY;
+			}
+			resistance_resume();
+			break;
+
+		case BLE_FTMS_OP_STOP_OR_PAUSE:
+			m_forced_pause = true;
+			m_current_state.fe_state = FE_FINISHED_PAUSED;
+			if (p_cmd->params.stop_pause_param == BLE_FTMS_STOP_PAUSE_STOP)
+			{
+				resistance_level_set(0);
+			}
+			break;
+
+		case BLE_FTMS_OP_SET_INDOOR_BIKE_SIM:
+			resistance_sim_set(p_cmd->params.sim.wind_speed_mps,
+			                   p_cmd->params.sim.grade,
+			                   p_cmd->params.sim.crr,
+			                   p_cmd->params.sim.cw,
+			                   1.0f);
+			break;
+
+		case BLE_FTMS_OP_SET_WHEEL_CIRCUMFERENCE:
+			if (mp_user_profile->wheel_size_mm != p_cmd->params.wheel.circumference_mm)
+			{
+				mp_user_profile->wheel_size_mm = p_cmd->params.wheel.circumference_mm;
+				user_profile_store();
+			}
+			break;
+
+		default:
+			break;
+	}
 }
 
 // Invoked when a button is pushed on the remote control.
@@ -1637,7 +1698,8 @@ int main(void)
 		on_request_calibration,
 		on_bp_power_data,
 		on_toggle_bg_scanning,
-		on_blink_led
+		on_blink_led,
+		on_ftms_command
 	};
 
 	// Initialize and enable the softdevice.

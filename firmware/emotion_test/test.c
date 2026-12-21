@@ -11,6 +11,7 @@ CuSuite* cu_getsuite_resistance(void);
 CuSuite* cu_getsuite_boot_diag(void);
 CuSuite* cu_getsuite_temperature(void);
 CuSuite* cu_getsuite_battery(void);
+CuSuite* cu_getsuite_ble_ftms(void);
 //CuSuite* cu_getsuite_ant_bg_scanner(void);
 CuSuite* cu_getsuite_ant_fec(void);
 
@@ -28,6 +29,7 @@ static int RunAllTests(void)
     CuSuiteAddSuite(suite, cu_getsuite_boot_diag());
     CuSuiteAddSuite(suite, cu_getsuite_temperature());
     CuSuiteAddSuite(suite, cu_getsuite_battery());
+    CuSuiteAddSuite(suite, cu_getsuite_ble_ftms());
     //CuSuiteAddSuite(suite, cu_getsuite_ant_bg_scanner());
     //CuSuiteAddSuite(suite, cu_getsuite_ant_fec());
 

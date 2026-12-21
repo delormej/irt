@@ -366,11 +366,11 @@ void resistance_pct_set(float percent)
 	uint16_t position;
 	m_resistance_state.mode = RESISTANCE_SET_PERCENT;
 
-	if (percent == 0.0f)
+	if (!(percent > 0.0f))
 	{
 		position = MAGNET_POSITION_OFF;
 	}
-	else if (percent > 99.9f)
+	else if (percent >= 1.0f)
 	{
 		position = MAGNET_POSITION_MAX_RESISTANCE;
 	}
@@ -382,7 +382,7 @@ void resistance_pct_set(float percent)
 						percent )  );
 	}
 
-    RC_LOG("[RC] resistance_pct_set: %i\r\n", (int)(percent * 100.0f));
+    RC_LOG("[RC] resistance_pct_set pos: %u\r\n", position);
 	resistance_position_set(position, 0);
 }
 
@@ -732,6 +732,48 @@ void resistance_c_set(float drag)
 void resistance_crr_set(float crr)
 {
 	m_resistance_state.crr = crr;
+}
+
+/**@brief		Atomically updates all simulation parameters and switches to SIM mode
+ *				with a single resistance adjustment on mode entry.
+ */
+void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float drafting)
+{
+	if (!(grade >= -2.0f && grade <= 2.0f))
+	{
+		RC_LOG("[RC]:Grade out of range: %.2f\r\n", grade);
+		return;
+	}
+
+	bool entering_sim = (m_resistance_state.mode != RESISTANCE_SET_SIM);
+	bool changed = (m_resistance_state.wind_speed_mps  != wind_mps) ||
+	               (m_resistance_state.grade           != grade)    ||
+	               (m_resistance_state.crr             != crr)      ||
+	               (m_resistance_state.c               != cw)       ||
+	               (m_resistance_state.drafting_factor != drafting);
+
+	m_resistance_state.wind_speed_mps  = wind_mps;
+	m_resistance_state.grade           = grade;
+	m_resistance_state.crr             = crr;
+	m_resistance_state.c               = cw;
+	m_resistance_state.drafting_factor = drafting;
+	m_resistance_state.mode            = RESISTANCE_SET_SIM;
+
+	if (entering_sim || (ADJUSTMENT_INTERVAL == 0 && changed))
+	{
+		resistance_adjust(false);
+	}
+}
+
+/**@brief		Resumes ERG/SIM adjustment timer and re-adjusts servo after a pause.
+ */
+void resistance_resume(void)
+{
+	if (m_resistance_state.mode == RESISTANCE_SET_ERG ||
+	    m_resistance_state.mode == RESISTANCE_SET_SIM)
+	{
+		resistance_adjust(false);
+	}
 }
 
 /**@brief		Adjusts resistance +/- by either a step or % (erg mode).

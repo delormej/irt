@@ -1,8 +1,9 @@
-# Phase 10 (Future) — BLE FTMS (`0x1826`) Support (Zwift, TrainerRoad, Wahoo)
+# Phase 10 — BLE FTMS (`0x1826`) Support (Zwift, TrainerRoad, Wahoo)
 
-**Status:** 📝 Planned (not yet implemented; zero-bloat flash prerequisite completed in `v2.1.2`)  
+**Status:** ✅ Phase 10A Implemented & Audited `PASS` ([Audit Report](../audits/phase-10-audit.md); awaiting nRF51422 hardware bring-up & `v2.2.0` release cut; Phase 10B Spin Down Control deferred)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** Next minor/feature release after `v2.1.2` (no hard runtime dependency on Phases 8–9; ordered after Phase 7–9 cleanup & FE-C parity, or pullable forward independently — do not bump `emotion/Makefile` until cutting the release)  
+**Target Firmware Version:** `v2.2.0` (`emotion/Makefile` bumped to `2.2.0`, `firmware/CHANGELOG.txt` updated)  
+**Measured Build Footprint (`IRT_V2_REV_A1_C_2_2_0`):** `.bin` = `45,360 B` (`+3,096 B` vs `42,264 B` in `v2.1.6`; `76,496 B` free under `121,856 B` ceiling; `14,544 B` free under `59,904 B` dual-bank ceiling), `.zip` = `45,863 B`, Free RAM (`__StackLimit - __HeapLimit`) = `800 B` (`-8 B` vs `808 B`), `0` `__aeabi_d*` symbols, `138/138` CuTest host tests passing, zero `-Wall` warnings.  
 **In Scope:**
 - `irt/firmware/emotion/` (`services/ble_ftms.c/.h`, `ble_ant.c/.h`, `services/ble_cps.c/.h`, `main.c`, `gcc_nrf51_s310_xxaa.ld` optional linker guardrail)
 - `irt/firmware/emotion_test/` (pure-codec host CuTest suite `services/test_ble_ftms.c` registered in `test.c`)
