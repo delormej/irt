@@ -36,6 +36,7 @@
 #define BLE_FTMS_PWR_RANGE_LEN                      6u
 #define BLE_FTMS_CTRL_PT_MAX_LEN                    10u
 #define BLE_FTMS_CTRL_RSP_LEN                       3u
+#define BLE_FTMS_CTRL_RSP_MAX_LEN                   7u
 #define BLE_FTMS_STATUS_MAX_LEN                     8u
 
 /* Fitness Machine Features (0x2ACC bytes 0..3) */
@@ -47,6 +48,7 @@
 #define BLE_FTMS_TARGET_POWER                       (1UL << 3)
 #define BLE_FTMS_TARGET_INDOOR_BIKE_SIM             (1UL << 13)
 #define BLE_FTMS_TARGET_WHEEL_CIRCUMFERENCE         (1UL << 14)
+#define BLE_FTMS_TARGET_SPIN_DOWN_CONTROL           (1UL << 15)
 
 /* Indoor Bike Data Flags (0x2AD2 bytes 0..1):
  * Bit 0 = 0 (More Data = 0 -> Instantaneous Speed present)
@@ -79,11 +81,26 @@
 #define BLE_FTMS_OP_STOP_OR_PAUSE                   0x08u
 #define BLE_FTMS_OP_SET_INDOOR_BIKE_SIM             0x11u
 #define BLE_FTMS_OP_SET_WHEEL_CIRCUMFERENCE         0x12u
+#define BLE_FTMS_OP_SPIN_DOWN_CONTROL               0x13u
 #define BLE_FTMS_OP_RESPONSE_CODE                   0x80u
 
 /* Stop or Pause parameter values (Op 0x08 / Status 0x02) */
 #define BLE_FTMS_STOP_PAUSE_STOP                    0x01u
 #define BLE_FTMS_STOP_PAUSE_PAUSE                   0x02u
+
+/* Spin Down Control parameter values (Op 0x13) */
+#define BLE_FTMS_SPIN_DOWN_START                    0x01u
+#define BLE_FTMS_SPIN_DOWN_IGNORE                   0x02u
+
+/* Spin Down target speed window (0.01 km/h, integer math from 11180 +/- 500 mm/s) */
+#define BLE_FTMS_SPIN_DOWN_TARGET_MMPS              11180u
+#define BLE_FTMS_SPIN_DOWN_TOL_MMPS                 500u
+#define BLE_FTMS_SPIN_DOWN_SPEED_MMPS_TO_001KMH(mmps) \
+    ((uint16_t)((((uint32_t)(mmps) * 36u) + 50u) / 100u))
+#define BLE_FTMS_SPIN_DOWN_SPEED_LOW_001KMH \
+    BLE_FTMS_SPIN_DOWN_SPEED_MMPS_TO_001KMH(BLE_FTMS_SPIN_DOWN_TARGET_MMPS - BLE_FTMS_SPIN_DOWN_TOL_MMPS)
+#define BLE_FTMS_SPIN_DOWN_SPEED_HIGH_001KMH \
+    BLE_FTMS_SPIN_DOWN_SPEED_MMPS_TO_001KMH(BLE_FTMS_SPIN_DOWN_TARGET_MMPS + BLE_FTMS_SPIN_DOWN_TOL_MMPS)
 
 /* Control Point Result Codes */
 #define BLE_FTMS_RSP_SUCCESS                        0x01u
@@ -100,7 +117,23 @@
 #define BLE_FTMS_STATUS_TARGET_POWER                0x08u
 #define BLE_FTMS_STATUS_INDOOR_BIKE_SIM             0x12u
 #define BLE_FTMS_STATUS_WHEEL_CIRCUMFERENCE         0x13u
+#define BLE_FTMS_STATUS_SPIN_DOWN                   0x14u
 #define BLE_FTMS_STATUS_CONTROL_LOST                0xFFu
+
+/* Spin Down Status values (Status Op 0x14) */
+#define BLE_FTMS_SPIN_DOWN_STATUS_REQUESTED         0x01u
+#define BLE_FTMS_SPIN_DOWN_STATUS_SUCCESS           0x02u
+#define BLE_FTMS_SPIN_DOWN_STATUS_ERROR             0x03u
+#define BLE_FTMS_SPIN_DOWN_STATUS_STOP_PEDALING     0x04u
+
+/**@brief Collapsed calibration stage fed into edge-triggered 0x2ADA Op 0x14 tracker. */
+typedef enum
+{
+    BLE_FTMS_CAL_STAGE_IDLE          = 0u,
+    BLE_FTMS_CAL_STAGE_REQUESTED     = 1u,      /* WARMUP / ACCEL */
+    BLE_FTMS_CAL_STAGE_STOP_PEDALING = 2u,      /* COAST_READY / COASTING */
+    BLE_FTMS_CAL_STAGE_RESPONDING    = 3u
+} ble_ftms_cal_stage_e;
 
 /**@brief Decoded FTMS Control Point command. */
 typedef struct
@@ -111,6 +144,7 @@ typedef struct
         uint8_t resistance_level;               /* 0..100 (Op 0x04) */
         int16_t target_power_watts;             /* 0..2000 W (Op 0x05) */
         uint8_t stop_pause_param;               /* 0x01 Stop, 0x02 Pause (Op 0x08) */
+        uint8_t spin_down_param;                /* 0x01 Start, 0x02 Ignore (Op 0x13) */
         struct
         {
             int16_t wind_speed_raw;             /* 0.001 m/s */
@@ -130,13 +164,13 @@ typedef struct
     } params;
 } ble_ftms_cmd_t;
 
-/**@brief 1-deep Control Point Indication pacing queue (6 bytes). */
+/**@brief 1-deep variable-length Control Point Indication pacing queue (10 bytes). */
 typedef struct
 {
     bool    ind_pending;
     bool    has_queued;
-    uint8_t queued_rsp[BLE_FTMS_CTRL_RSP_LEN];
-    uint8_t reserved;
+    uint8_t queued_len;
+    uint8_t queued_rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
 } ble_ftms_ind_queue_t;
 
 /* Static characteristic encoders */
@@ -163,6 +197,16 @@ uint8_t ble_ftms_encode_ctrl_rsp(uint8_t req_op,
                                  uint8_t result,
                                  uint8_t out[BLE_FTMS_CTRL_RSP_LEN]);
 
+uint8_t ble_ftms_encode_ctrl_rsp_spindown(uint8_t  result,
+                                          uint16_t speed_low_001kmh,
+                                          uint16_t speed_high_001kmh,
+                                          uint8_t  out[BLE_FTMS_CTRL_RSP_MAX_LEN]);
+
+uint8_t ble_ftms_encode_ctrl_rsp_for_cmd(uint8_t                req_op,
+                                         uint8_t                result,
+                                         const ble_ftms_cmd_t * p_cmd,
+                                         uint8_t                out[BLE_FTMS_CTRL_RSP_MAX_LEN]);
+
 /* Status (0x2ADA) encoders */
 uint8_t ble_ftms_encode_status_for_cmd(const ble_ftms_cmd_t * p_cmd,
                                        uint8_t                out[BLE_FTMS_STATUS_MAX_LEN]);
@@ -177,19 +221,30 @@ uint8_t ble_ftms_encode_status_sim(float   wind_mps,
                                    uint8_t out[BLE_FTMS_STATUS_MAX_LEN]);
 uint8_t ble_ftms_encode_status_stop_pause(uint8_t param,
                                           uint8_t out[BLE_FTMS_STATUS_MAX_LEN]);
+uint8_t ble_ftms_encode_status_spindown(uint8_t status,
+                                        uint8_t out[BLE_FTMS_STATUS_MAX_LEN]);
 uint8_t ble_ftms_encode_status_simple(uint8_t status_op,
                                       uint8_t out[BLE_FTMS_STATUS_MAX_LEN]);
 
-/* 1-deep Indication pacing queue */
+/* Edge-triggered Spin Down Status transition helper (returns 0 if no notify due). */
+uint8_t ble_ftms_spindown_transition(uint8_t * p_prev_stage,
+                                     bool *    p_terminal_sent,
+                                     uint8_t   curr_stage,
+                                     bool      curr_success);
+
+/* 1-deep variable-length Indication pacing queue */
 void ble_ftms_ind_queue_reset(ble_ftms_ind_queue_t * p_q);
 bool ble_ftms_ind_queue_prepare(ble_ftms_ind_queue_t * p_q,
-                                uint8_t                req_op,
-                                uint8_t                result,
-                                uint8_t                out_rsp[BLE_FTMS_CTRL_RSP_LEN]);
+                                const uint8_t *        p_rsp,
+                                uint8_t                rsp_len,
+                                uint8_t                out_rsp[BLE_FTMS_CTRL_RSP_MAX_LEN],
+                                uint8_t *              p_out_len);
 void ble_ftms_ind_queue_mark_sent(ble_ftms_ind_queue_t * p_q);
 void ble_ftms_ind_queue_stash(ble_ftms_ind_queue_t * p_q,
-                              const uint8_t          rsp[BLE_FTMS_CTRL_RSP_LEN]);
+                              const uint8_t *        p_rsp,
+                              uint8_t                rsp_len);
 bool ble_ftms_ind_queue_on_hvc(ble_ftms_ind_queue_t * p_q,
-                               uint8_t                out_rsp[BLE_FTMS_CTRL_RSP_LEN]);
+                               uint8_t                out_rsp[BLE_FTMS_CTRL_RSP_MAX_LEN],
+                               uint8_t *              p_out_len);
 
 #endif /* BLE_FTMS_CODEC_H__ */

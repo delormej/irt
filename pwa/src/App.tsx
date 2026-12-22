@@ -20,6 +20,10 @@ import {
   formatHexBytes,
   formatShortUuid,
 } from './ble/bleFtmsProtocol';
+import {
+  IRT_ADMIN_CMD_CHAR_UUID,
+  IRT_ADMIN_EVT_CHAR_UUID,
+} from './ble/bleIrtAdminProtocol';
 import { ANT_CHANNEL_POWER_METER } from './ant/webusbAnt';
 import {
   buildSettingsBackup,
@@ -252,6 +256,10 @@ function clampSliderValue(raw: string, min: number, max: number, fallback: numbe
 }
 
 const BLE_CONTROL_CHAR_SHORT = formatShortUuid(FTMS_CONTROL_POINT_CHAR_UUID);
+const BLE_ADMIN_CHARS_SHORT = new Set([
+  formatShortUuid(IRT_ADMIN_CMD_CHAR_UUID),
+  formatShortUuid(IRT_ADMIN_EVT_CHAR_UUID),
+]);
 const BLE_TELEMETRY_CHARS_SHORT = new Set([
   formatShortUuid(FTMS_STATUS_CHAR_UUID),
   formatShortUuid(FTMS_INDOOR_BIKE_DATA_CHAR_UUID),
@@ -395,19 +403,19 @@ export function App() {
     pendingServoSyncRef.current = true;
   };
   useEffect(() => {
-    if (ant.extraInfo === null) {
+    if (trainer.extraInfo === null) {
       lastLiveServoRef.current = undefined;
       pendingServoSyncRef.current = false;
       return;
     }
-    const pos = ant.extraInfo.servoPosition;
+    const pos = trainer.extraInfo.servoPosition;
     const changed = pos !== lastLiveServoRef.current;
     lastLiveServoRef.current = pos;
     if (!servoEditingRef.current && (changed || pendingServoSyncRef.current)) {
       pendingServoSyncRef.current = false;
       setServoInput(pos);
     }
-  }, [ant.extraInfo]);
+  }, [trainer.extraInfo]);
   const [resInput, setResInput] = useState('25');
   const [powerInput, setPowerInput] = useState('200');
   const [gradeInput, setGradeInput] = useState('3.0');
@@ -461,7 +469,7 @@ export function App() {
 
   // Log filter & collapsed state
   const [logFilter, setLogFilter] = useState<'all' | 'tx' | 'irt' | 'pm'>('all');
-  const [bleLogFilter, setBleLogFilter] = useState<'all' | 'control' | 'telemetry' | 'tx'>('all');
+  const [bleLogFilter, setBleLogFilter] = useState<'all' | 'control' | 'admin' | 'telemetry' | 'tx'>('all');
   const [packetLogExpanded, setPacketLogExpanded] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -485,7 +493,7 @@ export function App() {
     shouldHoldWakeLock({
       activeTab,
       dfuFlashing,
-      spinDownStage: isBleMode ? 'idle' : ant.spinDownStage,
+      spinDownStage: trainer.spinDownStage,
     }),
   );
 
@@ -610,12 +618,12 @@ export function App() {
 
   // Sync calibration inputs when device responds
   useEffect(() => {
-    if (ant.fecSettings) {
-      setDragVal(String(ant.fecSettings.drag));
-      setRrVal(String(ant.fecSettings.rr));
-      setServoOffset(String(ant.fecSettings.servoOffset));
+    if (trainer.fecSettings) {
+      setDragVal(String(trainer.fecSettings.drag));
+      setRrVal(String(trainer.fecSettings.rr));
+      setServoOffset(String(trainer.fecSettings.servoOffset));
     }
-  }, [ant.fecSettings]);
+  }, [trainer.fecSettings]);
 
   useEffect(() => {
     if (ble.wheelCircumferenceMm !== null) {
@@ -624,18 +632,18 @@ export function App() {
   }, [ble.wheelCircumferenceMm]);
 
   useEffect(() => {
-    if (ant.fecUserConfig) {
-      setWeightInput(formatWeightFromKg(ant.fecUserConfig.userWeightKg, weightUnit));
-      setBikeWeightInput(formatWeightFromKg(ant.fecUserConfig.bikeWeightKg, weightUnit));
-      if (ant.fecUserConfig.wheelSizeMm !== undefined) {
-        setWheelMm(String(ant.fecUserConfig.wheelSizeMm));
+    if (trainer.fecUserConfig) {
+      setWeightInput(formatWeightFromKg(trainer.fecUserConfig.userWeightKg, weightUnit));
+      setBikeWeightInput(formatWeightFromKg(trainer.fecUserConfig.bikeWeightKg, weightUnit));
+      if (trainer.fecUserConfig.wheelSizeMm !== undefined) {
+        setWheelMm(String(trainer.fecUserConfig.wheelSizeMm));
       }
     }
-  }, [ant.fecUserConfig, weightUnit]);
+  }, [trainer.fecUserConfig, weightUnit]);
 
   useEffect(() => {
-    if (ant.fecPowerAdjust) {
-      const id = ant.fecPowerAdjust.powerMeterId;
+    if (trainer.fecPowerAdjust) {
+      const id = trainer.fecPowerAdjust.powerMeterId;
       if (id === 0) {
         setPmMode('auto');
       } else if (id === 0xffff) {
@@ -644,12 +652,12 @@ export function App() {
         setPmMode('specific');
         setPmIdInput(String(id));
       }
-      setPmAdjustSec(String(ant.fecPowerAdjust.adjustSeconds));
-      setPmAverageSec(String(ant.fecPowerAdjust.averageSeconds));
-      setPmSmoothing(String(ant.fecPowerAdjust.servoSmoothingSteps));
-      setPmMinSpeed(formatDeciMpsSpeed(ant.fecPowerAdjust.minAdjustSpeedMps, speedUnit));
+      setPmAdjustSec(String(trainer.fecPowerAdjust.adjustSeconds));
+      setPmAverageSec(String(trainer.fecPowerAdjust.averageSeconds));
+      setPmSmoothing(String(trainer.fecPowerAdjust.servoSmoothingSteps));
+      setPmMinSpeed(formatDeciMpsSpeed(trainer.fecPowerAdjust.minAdjustSpeedMps, speedUnit));
     }
-  }, [ant.fecPowerAdjust, speedUnit]);
+  }, [trainer.fecPowerAdjust, speedUnit]);
 
   useEffect(() => {
     setGapOffset('0');
@@ -661,13 +669,13 @@ export function App() {
     setWindCoeffInput('0.51');
     setWindSpeedInput('0');
     setDraftingInput('1.00');
-  }, [ant.activeDevice]);
+  }, [trainer.activeDevice]);
 
   useEffect(() => {
-    if (ant.fecMagCal) {
-      setGapOffset(ant.fecMagCal.uninitialized ? '0' : String(ant.fecMagCal.gapOffset));
+    if (trainer.fecMagCal) {
+      setGapOffset(trainer.fecMagCal.uninitialized ? '0' : String(trainer.fecMagCal.gapOffset));
     }
-  }, [ant.fecMagCal]);
+  }, [trainer.fecMagCal]);
 
   useEffect(() => {
     if (ant.fecTrackResistance) {
@@ -701,20 +709,20 @@ export function App() {
   }, [ant.fecWindResistance, speedUnit]);
 
   const hasSettingsToBackup = Boolean(
-    ant.activeDevice &&
-      (ant.fecSettings || ant.fecUserConfig || ant.fecPowerAdjust || ant.fecMagCal),
+    trainer.activeDevice &&
+      (trainer.fecSettings || trainer.fecUserConfig || trainer.fecPowerAdjust || trainer.fecMagCal),
   );
 
   const handleBackupSettings = () => {
-    if (!ant.activeDevice) return;
+    if (!trainer.activeDevice) return;
     const backup = buildSettingsBackup({
-      deviceId: ant.activeDevice.deviceId,
-      productInfo: ant.productInfo,
-      manufacturerInfo: ant.manufacturerInfo,
-      fecSettings: ant.fecSettings,
-      fecUserConfig: ant.fecUserConfig,
-      fecPowerAdjust: ant.fecPowerAdjust,
-      fecMagCal: ant.fecMagCal,
+      deviceId: trainer.activeDevice.deviceId,
+      productInfo: trainer.productInfo,
+      manufacturerInfo: trainer.manufacturerInfo,
+      fecSettings: trainer.fecSettings,
+      fecUserConfig: trainer.fecUserConfig,
+      fecPowerAdjust: trainer.fecPowerAdjust,
+      fecMagCal: trainer.fecMagCal,
     });
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -722,7 +730,7 @@ export function App() {
     const dateTag = new Date().toISOString().slice(0, 10);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `irt-settings-${ant.activeDevice.deviceId || 'device'}-${dateTag}.json`;
+    a.download = `irt-settings-${trainer.activeDevice.deviceId || 'device'}-${dateTag}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -737,7 +745,7 @@ export function App() {
         `Restore these settings to the connected roller?${persistSettings ? ' (Will persist to flash)' : ' (RAM only — Persist to Flash is unchecked)'}\n\n${summary}`,
       );
       if (ok) {
-        await ant.restoreSettingsBackup(backup, persistSettings);
+        await trainer.restoreSettingsBackup(backup, persistSettings);
       }
     } catch (err) {
       window.alert(err instanceof Error ? err.message : String(err));
@@ -808,13 +816,12 @@ export function App() {
 
   // Input validation (red outlines + disabled Write/Set buttons on invalid values)
   const isSpinDownActive =
-    !isBleMode &&
-    ant.spinDownStage !== 'idle' &&
-    ant.spinDownStage !== 'passed' &&
-    ant.spinDownStage !== 'failed';
+    trainer.spinDownStage !== 'idle' &&
+    trainer.spinDownStage !== 'passed' &&
+    trainer.spinDownStage !== 'failed';
   const windSupported = caps.canControlWind;
   const draftingSupported = caps.canControlDrafting;
-  const negServoOffsetSupported = supportsNegativeServoOffset(ant.productInfo?.swRevision);
+  const negServoOffsetSupported = supportsNegativeServoOffset(trainer.productInfo?.swRevision);
 
   const blePowerMinW = ble.powerRange?.minW ?? 0;
   const blePowerMaxW = ble.powerRange?.maxW ?? 2000;
@@ -853,7 +860,7 @@ export function App() {
       ? Math.round(displaySpeedToMps(Number(windSpeedInput), speedUnit) * KPH_PER_MPS)
       : 0;
 
-  const fecSettingsLoaded = ant.fecSettings !== null;
+  const fecSettingsLoaded = trainer.fecSettings !== null;
   const fecDragErr = fecSettingsLoaded ? validateDrag(dragVal, true) : null;
   const fecRrErr = fecSettingsLoaded ? validateRr(rrVal, true) : null;
   const fecServoOffsetErr = fecSettingsLoaded ? validateServoOffset(servoOffset, true) : null;
@@ -867,9 +874,9 @@ export function App() {
     parsedServoOffsetNum !== null &&
     parsedServoOffsetNum < 0 &&
     !negServoOffsetSupported
-      ? ant.productInfo?.swRevision
-        ? `Negative servo_offset requires FW >= 2.1.5 (connected: v${ant.productInfo.swRevision})`
-        : 'Waiting for firmware version (Page 0x51) — negative servo_offset requires FW >= 2.1.5'
+      ? trainer.productInfo?.swRevision
+        ? `Negative servo_offset requires FW >= 2.1.5 (connected: v${trainer.productInfo.swRevision})`
+        : 'Waiting for firmware version — negative servo_offset requires FW >= 2.1.5'
       : null;
   const fecServoOffsetClipWarning =
     fecSettingsLoaded &&
@@ -882,7 +889,7 @@ export function App() {
   const fecSettingsValid =
     !fecDragErr && !fecRrErr && !fecServoOffsetErr && !fecServoOffsetFwErr;
 
-  const fecUserLoaded = ant.fecUserConfig !== null;
+  const fecUserLoaded = trainer.fecUserConfig !== null;
   const fecRiderWeightErr = fecUserLoaded ? validateRiderWeight(weightInput, weightUnit, true) : null;
   const fecBikeWeightErr = fecUserLoaded ? validateBikeWeight(bikeWeightInput, weightUnit, true) : null;
   const fecWheelErr = fecUserLoaded ? validateWheelSizeMm(wheelMm, true) : null;
@@ -893,13 +900,13 @@ export function App() {
     !fecWheelErr &&
     Boolean(weightInput.trim() || bikeWeightInput.trim() || wheelMm.trim());
 
-  const fecGapErr = ant.activeDevice ? validateGapOffset(gapOffset) : null;
+  const fecGapErr = trainer.activeDevice ? validateGapOffset(gapOffset) : null;
   const fecGapStrengthPct =
     gapOffset.trim() !== '' && Number.isFinite(Number(gapOffset))
       ? (100 + Number(gapOffset) * 0.1).toFixed(1)
       : '100.0';
 
-  const fecPaLoaded = ant.fecPowerAdjust !== null;
+  const fecPaLoaded = trainer.fecPowerAdjust !== null;
   const pmIdErr = fecPaLoaded ? validatePmAntId(pmIdInput, pmMode === 'specific') : null;
   const pmAdjustErr = fecPaLoaded ? validateAdjustSeconds(pmAdjustSec) : null;
   const pmAverageErr = fecPaLoaded ? validateAverageSeconds(pmAverageSec) : null;
@@ -937,6 +944,7 @@ export function App() {
   const visibleBleLogs = ble.gattLogs.filter((entry) => {
     if (bleLogFilter === 'tx') return entry.direction === 'TX';
     if (bleLogFilter === 'control') return entry.charUuid === BLE_CONTROL_CHAR_SHORT;
+    if (bleLogFilter === 'admin') return BLE_ADMIN_CHARS_SHORT.has(entry.charUuid);
     if (bleLogFilter === 'telemetry') return BLE_TELEMETRY_CHARS_SHORT.has(entry.charUuid);
     return true;
   });
@@ -1241,39 +1249,39 @@ export function App() {
 
           <div className="md-top-bar-actions">
             {caps.canReadBootDiag &&
-              ant.activeDevice &&
-              ant.bootDiagnostics &&
-              (ant.rebootDetectedInSession ||
-                ant.bootDiagnostics.bootCount > 1 ||
-                ant.bootDiagnostics.hasErrorReset) && (
+              trainer.activeDevice &&
+              trainer.bootDiagnostics &&
+              (trainer.rebootDetectedInSession ||
+                trainer.bootDiagnostics.bootCount > 1 ||
+                trainer.bootDiagnostics.hasErrorReset) && (
                 <span
                   className={`md-chip sm ${
-                    ant.bootDiagnostics.hasErrorReset || ant.rebootDetectedInSession
+                    trainer.bootDiagnostics.hasErrorReset || trainer.rebootDetectedInSession
                       ? 'danger'
                       : 'warn'
                   }`}
-                  title={`Boot #${ant.bootDiagnostics.bootCount} · ${describeResetReasons(
-                    ant.bootDiagnostics.resetReasonMask,
+                  title={`Boot #${trainer.bootDiagnostics.bootCount} · ${describeResetReasons(
+                    trainer.bootDiagnostics.resetReasonMask,
                   )
                     .map((r) => `${r.title} (${r.code})`)
                     .join(' + ')} · ${
-                    ant.bootDiagnostics.lastErrorCode !== 0 || ant.bootDiagnostics.lastLine !== 0
-                      ? `${describeNrfErrorCode(ant.bootDiagnostics.lastErrorCode).name} (${
-                          describeNrfErrorCode(ant.bootDiagnostics.lastErrorCode).hex
-                        }${ant.bootDiagnostics.lastLine > 0 ? ` @ line ${ant.bootDiagnostics.lastLine}` : ''})`
+                    trainer.bootDiagnostics.lastErrorCode !== 0 || trainer.bootDiagnostics.lastLine !== 0
+                      ? `${describeNrfErrorCode(trainer.bootDiagnostics.lastErrorCode).name} (${
+                          describeNrfErrorCode(trainer.bootDiagnostics.lastErrorCode).hex
+                        }${trainer.bootDiagnostics.lastLine > 0 ? ` @ line ${trainer.bootDiagnostics.lastLine}` : ''})`
                       : 'No firmware fault'
                   } · Uptime: ${formatBootUptime(
-                    ant.bootDiagnostics.uptimeS,
-                    ant.bootDiagnostics.uptimeSaturated,
+                    trainer.bootDiagnostics.uptimeS,
+                    trainer.bootDiagnostics.uptimeSaturated,
                   )}`}
                 >
                   <WarningIcon size={14} />
                   <span className="md-boot-chip-mobile-compact">
-                    {ant.rebootDetectedInSession
+                    {trainer.rebootDetectedInSession
                       ? 'Rebooted'
-                      : `Boot #${ant.bootDiagnostics.bootCount}`}
-                    {ant.bootDiagnostics.hasErrorReset
-                      ? ` · ${describeNrfErrorCode(ant.bootDiagnostics.lastErrorCode).name}`
+                      : `Boot #${trainer.bootDiagnostics.bootCount}`}
+                    {trainer.bootDiagnostics.hasErrorReset
+                      ? ` · ${describeNrfErrorCode(trainer.bootDiagnostics.lastErrorCode).name}`
                       : ''}
                   </span>
                 </span>
@@ -1619,6 +1627,9 @@ export function App() {
                           <span className={`md-chip sm ${ble.ftmsSupported ? 'ok' : 'warn'}`}>
                             {ble.ftmsSupported ? 'FTMS 0x1826' : 'CPS Read-Only'}
                           </span>
+                          {ble.adminSupported && (
+                            <span className="md-chip sm ok">Admin BLE</span>
+                          )}
                           {ble.ftmsSupported && (
                             <span className={`md-chip sm ${ble.hasControl ? 'ok' : 'warn'}`}>
                               {ble.hasControl ? 'Control Granted' : 'Control Lost'}
@@ -1628,6 +1639,17 @@ export function App() {
                       </div>
 
                       <div className="md-setup-tile-actions">
+                        {ble.adminSupported && (
+                          <button
+                            type="button"
+                            className="md-btn md-btn-tonal sm"
+                            disabled={ble.busy}
+                            onClick={() => void ble.blinkLed().catch(() => {})}
+                            title="Blink the status LED on this roller to identify it"
+                          >
+                            Blink LED
+                          </button>
+                        )}
                         {ble.ftmsSupported && !ble.hasControl && (
                           <button
                             type="button"
@@ -2392,34 +2414,44 @@ export function App() {
           {activeTab === 'calibration' ? (
             <div className="md-stack">
               <SpinDownCalibrationCard
-                connected={!isBleMode && ant.activeDevice?.deviceType === DeviceType.FEC}
+                connected={Boolean(trainer.activeDevice && trainer.deviceConnectionState === 'connected')}
                 busy={trainer.busy}
                 unsupportedReason={
                   !caps.canSpinDown
-                    ? 'Spin-down calibration requires ANT+ USB (switch transport in the Connection Card above). Structured workouts below work over BLE FTMS!'
+                    ? isBleMode &&
+                      ble.ftmsSupported &&
+                      ble.features?.spinDownSupported &&
+                      !ble.hasControl &&
+                      !ble.adminSupported
+                      ? 'Request FTMS control to start spin-down calibration.'
+                      : 'Spin-down calibration requires ANT+ USB or firmware with BLE spin-down support. Structured workouts below work over BLE FTMS!'
                     : undefined
                 }
+                canSpinDownMagOn={caps.canSpinDownMagOn}
+                canSkipWarmup={caps.canSkipWarmup}
+                hasDetailedTelemetry={caps.hasExtraInfo}
+                targetSpeedRangeKmh={trainer.spinDownTargetSpeedRangeKmh}
                 speedUnit={speedUnit}
                 onSpeedUnitChange={handleSpeedUnitChange}
                 liveSpeedMps={trainer.telemetry.speedMps}
-                warmupTicks={ant.warmupTicks}
-                fecSettings={ant.fecSettings}
-                previousRr={ant.spinDownPreviousRr}
-                fecMagCal={ant.fecMagCal}
-                previousKGap={ant.spinDownPreviousKGap}
-                skipWarmup={skipWarmup}
-                stage={ant.spinDownStage}
-                activeMode={ant.spinDownMode}
-                progress={ant.spinDownProgress}
-                response={ant.spinDownResponse}
-                refreshingSettings={ant.spinDownRefreshingSettings}
-                onStartMagOff={ant.startMagOffSpinDown}
-                onStartMagOnKGap={ant.startMagOnKGapSpinDown}
-                onAbort={ant.abortSpinDown}
-                onClearResult={ant.clearSpinDownResult}
+                warmupTicks={trainer.warmupTicks}
+                fecSettings={trainer.fecSettings}
+                previousRr={trainer.spinDownPreviousRr}
+                fecMagCal={trainer.fecMagCal}
+                previousKGap={trainer.spinDownPreviousKGap}
+                skipWarmup={caps.canSkipWarmup && skipWarmup}
+                stage={trainer.spinDownStage}
+                activeMode={trainer.spinDownMode}
+                progress={trainer.spinDownProgress}
+                response={trainer.spinDownResponse}
+                refreshingSettings={trainer.spinDownRefreshingSettings}
+                onStartMagOff={trainer.startMagOffSpinDown}
+                onStartMagOnKGap={trainer.startMagOnKGapSpinDown}
+                onAbort={trainer.abortSpinDown}
+                onClearResult={trainer.clearSpinDownResult}
               />
 
-              {isBleMode ? (
+              {isBleMode && !caps.canMoveServo && !caps.canSkipWarmup ? (
                 <CalibrationLabView
                   transportMode={trainer.transportMode}
                   canMoveServo={caps.canMoveServo}
@@ -2442,7 +2474,7 @@ export function App() {
                     if (caps.canMoveServo) {
                       setTrainerMode('resistance');
                       setServoInput(pos);
-                      await ant.moveServo(pos);
+                      await trainer.moveServo(pos);
                     }
                   }}
                   onSetTargetPower={async (watts) => {
@@ -2493,28 +2525,30 @@ export function App() {
 
                   {showAdvancedCalibration && (
                     <div className="md-cal-advanced-body">
-                      <div className="md-cal-advanced-row">
-                        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-                          <div className="md-cal-advanced-row-title">
-                            Skip warmup (bench override)
+                      {caps.canSkipWarmup && (
+                        <div className="md-cal-advanced-row">
+                          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                            <div className="md-cal-advanced-row-title">
+                              Skip warmup (bench override)
+                            </div>
+                            <div className="md-cal-advanced-row-desc">
+                              Bypasses the ~5 min tire warmup requirement. Use only when rollers are
+                              already warm or on a test bench.
+                            </div>
                           </div>
-                          <div className="md-cal-advanced-row-desc">
-                            Bypasses the ~5 min tire warmup requirement. Use only when rollers are
-                            already warm or on a test bench.
-                          </div>
+                          <MdSwitch
+                            checked={skipWarmup}
+                            onChange={setSkipWarmup}
+                            ariaLabel="Skip warmup bench override"
+                            disabled={
+                              trainer.spinDownStage === 'starting' ||
+                              trainer.spinDownStage === 'warmup' ||
+                              trainer.spinDownStage === 'accel' ||
+                              trainer.spinDownStage === 'coast'
+                            }
+                          />
                         </div>
-                        <MdSwitch
-                          checked={skipWarmup}
-                          onChange={setSkipWarmup}
-                          ariaLabel="Skip warmup bench override"
-                          disabled={
-                            ant.spinDownStage === 'starting' ||
-                            ant.spinDownStage === 'warmup' ||
-                            ant.spinDownStage === 'accel' ||
-                            ant.spinDownStage === 'coast'
-                          }
-                        />
-                      </div>
+                      )}
 
                       <div className="md-cal-advanced-row">
                         <div
@@ -2564,19 +2598,19 @@ export function App() {
                           bleHasControl={!isBleMode || ble.hasControl}
                           activeDevice={trainer.activeDevice}
                           connectionState={trainer.deviceConnectionState}
-                          powerMeterDevice={ant.powerMeterDevice}
-                          powerMeterConnectionState={ant.powerMeterConnectionState}
-                          powerMeterTelemetry={ant.powerMeterTelemetry}
+                          powerMeterDevice={isBleMode ? null : ant.powerMeterDevice}
+                          powerMeterConnectionState={isBleMode ? 'disconnected' : ant.powerMeterConnectionState}
+                          powerMeterTelemetry={isBleMode ? null : ant.powerMeterTelemetry}
                           busy={trainer.busy}
                           screenAwake={wakeLock.active}
                           recording={trainer.recording}
                           extraInfo={trainer.extraInfo}
                           telemetry={trainer.telemetry}
-                          fecPowerAdjust={ant.fecPowerAdjust}
+                          fecPowerAdjust={trainer.fecPowerAdjust}
                           onMoveServo={async (pos) => {
                             setTrainerMode('resistance');
                             setServoInput(pos);
-                            await ant.moveServo(pos);
+                            await trainer.moveServo(pos);
                           }}
                           onSetTargetPower={async (watts) => {
                             setTrainerMode('erg');
@@ -2593,7 +2627,9 @@ export function App() {
                             setResInput(String(basicPct));
                             await trainer.setBasicResistance(basicPct);
                           }}
-                          onWritePowerAdjust={ant.writeFecPowerAdjust}
+                          onWritePowerAdjust={
+                            caps.canReadWriteSettings ? trainer.writeFecPowerAdjust : undefined
+                          }
                           onStartRecording={() => trainer.startRecording(false)}
                           onStopRecording={trainer.stopRecording}
                           onRecordMarker={trainer.recordMarker}
@@ -2673,7 +2709,7 @@ export function App() {
               onMoveServo={async (pos) => {
                 setTrainerMode('resistance');
                 setServoInput(pos);
-                await ant.moveServo(pos).catch(() => {});
+                await trainer.moveServo(pos).catch(() => {});
               }}
               onPauseTrainer={() => void trainer.pauseTrainer().catch(() => {})}
               onResumeTrainer={() => void trainer.startOrResume().catch(() => {})}
@@ -2684,10 +2720,10 @@ export function App() {
               activeDevice={trainer.activeDevice}
               extraInfo={trainer.extraInfo}
               telemetry={trainer.telemetry}
-              fecSettings={isBleMode ? null : ant.fecSettings}
-              fecUserConfig={isBleMode ? null : ant.fecUserConfig}
-              fecPowerAdjust={isBleMode ? null : ant.fecPowerAdjust}
-              fecMagCal={isBleMode ? null : ant.fecMagCal}
+              fecSettings={trainer.fecSettings}
+              fecUserConfig={trainer.fecUserConfig}
+              fecPowerAdjust={trainer.fecPowerAdjust}
+              fecMagCal={trainer.fecMagCal}
               weightUnit={weightUnit}
               onWeightUnitChange={handleWeightUnitChange}
             />
@@ -2933,27 +2969,29 @@ export function App() {
                     className="md-btn md-btn-danger"
                     disabled={
                       !caps.canTriggerDfuOverTransport ||
-                      !ant.activeDevice ||
-                      ant.busy ||
+                      !trainer.activeDevice ||
+                      trainer.busy ||
                       dfuFlashing ||
                       ghDownloading
                     }
                     title={
                       !caps.canTriggerDfuOverTransport
-                        ? 'ANT+ reboot trigger is unavailable in BLE FTMS mode — hold roller side button ~8 s instead'
+                        ? 'Remote reboot trigger requires ANT+ USB or IRT Admin BLE (v2.3.0+) — hold roller side button ~8 s instead'
                         : undefined
                     }
                     onClick={() => {
                       if (
                         window.confirm(
-                          'Reboot the roller into BLE DFU bootloader mode? (ANT+ will disconnect while in DFU mode.)',
+                          isBleMode
+                            ? 'Reboot the roller into BLE DFU bootloader mode? (BLE FTMS/Admin will disconnect — then click "2. Connect BLE & Flash".)'
+                            : 'Reboot the roller into BLE DFU bootloader mode? (ANT+ will disconnect while in DFU mode.)',
                         )
                       ) {
-                        void ant.enterDfu();
+                        void trainer.enterDfu();
                       }
                     }}
                   >
-                    1. Reboot to DFU (ANT+)
+                    {isBleMode ? '1. Reboot to DFU (BLE)' : '1. Reboot to DFU (ANT+)'}
                   </button>
                   <button
                     type="button"
@@ -3058,28 +3096,28 @@ export function App() {
                     <div className="md-metric hero-card">
                       <div className="md-metric-label">Servo Pos</div>
                       <div className="md-metric-value hero">
-                        {ant.extraInfo ? ant.extraInfo.servoPosition : '—'}
+                        {trainer.extraInfo ? trainer.extraInfo.servoPosition : '—'}
                       </div>
                     </div>
                     <div className="md-metric">
                       <div className="md-metric-label">Temp</div>
                       <div className="md-metric-value">
-                        {ant.extraInfo ? `${ant.extraInfo.temperature}°C` : '—'}
+                        {trainer.extraInfo ? `${trainer.extraInfo.temperature}°C` : '—'}
                       </div>
                     </div>
                     <div className="md-metric">
                       <div className="md-metric-label">Mode / Target</div>
                       <div className="md-metric-value" style={{ fontSize: '1.05rem' }}>
-                        {ant.extraInfo
-                          ? `${RESISTANCE_MODE_LABELS[ant.extraInfo.resistanceMode] ?? ant.extraInfo.resistanceMode} (${ant.extraInfo.target})`
+                        {trainer.extraInfo
+                          ? `${RESISTANCE_MODE_LABELS[trainer.extraInfo.resistanceMode] ?? trainer.extraInfo.resistanceMode} (${trainer.extraInfo.target})`
                           : '—'}
                       </div>
                     </div>
                     <div className="md-metric">
                       <div className="md-metric-label">Power</div>
                       <div className="md-metric-value tone-primary">
-                        {ant.telemetry.instantPowerW !== undefined
-                          ? `${ant.telemetry.instantPowerW}W`
+                        {trainer.telemetry.instantPowerW !== undefined
+                          ? `${trainer.telemetry.instantPowerW}W`
                           : '—'}
                       </div>
                     </div>
@@ -3172,9 +3210,9 @@ export function App() {
                         className="md-btn md-btn-filled"
                         onClick={() => {
                           servoEditingRef.current = false;
-                          void ant.moveServo(servoInput).then(scheduleServoSync, () => {});
+                          void trainer.moveServo(servoInput).then(scheduleServoSync, () => {});
                         }}
-                        disabled={!ant.activeDevice || ant.busy || servoErr !== null}
+                        disabled={!trainer.activeDevice || trainer.busy || servoErr !== null}
                       >
                         Move Servo
                       </button>
@@ -3188,11 +3226,11 @@ export function App() {
                           onClick={() => {
                             servoEditingRef.current = false;
                             setServoInput(preset.position);
-                            void ant
+                            void trainer
                               .moveServo(preset.position)
                               .then(scheduleServoSync, () => {});
                           }}
-                          disabled={!ant.activeDevice || ant.busy}
+                          disabled={!trainer.activeDevice || trainer.busy}
                         >
                           {preset.label}
                         </button>
@@ -3669,12 +3707,14 @@ export function App() {
               {/* 2. Boot & System Diagnostics (Page 0xF4 / 0x36 / 0x47) */}
               {caps.canReadBootDiag ? (
                 <BootDiagnosticsCard
-                  bootDiagnostics={ant.bootDiagnostics}
-                  rebootDetectedInSession={ant.rebootDetectedInSession}
-                  fecCapabilities={ant.fecCapabilities}
-                  fecCommandStatus={ant.fecCommandStatus}
+                  bootDiagnostics={trainer.bootDiagnostics}
+                  rebootDetectedInSession={trainer.rebootDetectedInSession}
+                  fecCapabilities={isBleMode ? null : ant.fecCapabilities}
+                  fecCommandStatus={isBleMode ? null : ant.fecCommandStatus}
                   onRequestCommandStatus={() => void ant.requestCommandStatus()}
-                  canRequestStatus={Boolean(ant.activeDevice) && !ant.busy && !isSpinDownActive}
+                  canRequestStatus={
+                    !isBleMode && Boolean(ant.activeDevice) && !ant.busy && !isSpinDownActive
+                  }
                 />
               ) : (
                 <section className="md-card" aria-label="Boot and System Diagnostics">
@@ -3685,11 +3725,11 @@ export function App() {
                       </span>
                       <h2>Boot &amp; System Diagnostics</h2>
                     </div>
-                    <span className="md-chip sm">Requires ANT+ USB</span>
+                    <span className="md-chip sm">Requires ANT+ / Admin BLE</span>
                   </div>
                   <p className="md-muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-                    Boot counters, reset reasons, fault codes (Page 0xF4), and FE-C command status
-                    diagnostics are transmitted over ANT+ FE-C only.
+                    Boot counters, reset reasons, and fault codes (Page 0xF4) require ANT+ USB or
+                    IRT Admin BLE (firmware v2.3.0+).
                   </p>
                 </section>
               )}
@@ -3730,8 +3770,8 @@ export function App() {
                         <button
                           type="button"
                           className="md-btn md-btn-filled sm"
-                          onClick={() => void ant.readAllCalibration()}
-                          disabled={!ant.activeDevice || ant.busy}
+                          onClick={() => void trainer.readAllCalibration()}
+                          disabled={!trainer.activeDevice || trainer.busy}
                         >
                           Read All from Device
                         </button>
@@ -3739,7 +3779,7 @@ export function App() {
                           type="button"
                           className="md-btn md-btn-tonal sm"
                           onClick={handleBackupSettings}
-                          disabled={!hasSettingsToBackup || ant.busy}
+                          disabled={!hasSettingsToBackup || trainer.busy}
                           title="Download current device settings as JSON"
                         >
                           Backup JSON
@@ -3748,7 +3788,7 @@ export function App() {
                           type="button"
                           className="md-btn md-btn-outlined sm"
                           onClick={() => restoreInputRef.current?.click()}
-                          disabled={!ant.activeDevice || ant.busy}
+                          disabled={!trainer.activeDevice || trainer.busy}
                           title="Load and write settings from a JSON backup file"
                         >
                           Restore JSON
@@ -3784,12 +3824,12 @@ export function App() {
                         : '—'}
                     </div>
                   </div>
-                  {!isBleMode && (
+                  {(!isBleMode || trainer.batteryStatus !== null) && (
                     <div className="md-metric">
                       <div className="md-metric-label">Battery</div>
                       <div className="md-metric-value">
-                        {ant.batteryStatus
-                          ? `${ant.batteryStatus.voltage.toFixed(2)}V (${ant.batteryStatus.statusLabel})`
+                        {trainer.batteryStatus
+                          ? `${trainer.batteryStatus.voltage.toFixed(2)}V (${trainer.batteryStatus.statusLabel})`
                           : '—'}
                       </div>
                     </div>
@@ -3865,8 +3905,9 @@ export function App() {
                         <InfoIcon size={18} />
                       </span>
                       <span>
-                        Switch to ANT+ USB for full roller settings &amp; calibration (Servo
-                        Offset, Drag/RR <code>0xF2</code>, Mag Cal <code>0xF5</code>, Power Adjust{' '}
+                        Switch to ANT+ USB or connect firmware with IRT Admin BLE (v2.3.0+) for
+                        full roller settings &amp; calibration (Servo Offset, Drag/RR{' '}
+                        <code>0xF2</code>, Mag Cal <code>0xF5</code>, Power Adjust{' '}
                         <code>0xF3</code>, User/Bike Weight <code>0x37</code>, and JSON
                         Backup/Restore).
                       </span>
@@ -3876,11 +3917,11 @@ export function App() {
                 <div className="md-form-grid">
                     <fieldset
                       className="md-field-group"
-                      disabled={!ant.activeDevice || ant.busy || ant.fecSettings === null}
+                      disabled={!trainer.activeDevice || trainer.busy || trainer.fecSettings === null}
                     >
                       <label className="md-field-label">
                         FE-C IRT Settings (Page 0xF2)
-                        {ant.fecSettings === null ? ' — Select Read All' : ''}
+                        {trainer.fecSettings === null ? ' — Select Read All' : ''}
                       </label>
                       <div className="md-cal-slider-grid">
                         <div className="md-cal-slider-item">
@@ -3958,7 +3999,7 @@ export function App() {
                           className="md-btn md-btn-filled sm"
                           disabled={!fecSettingsValid}
                           onClick={() =>
-                            void ant.writeFecSettings({
+                            void trainer.writeFecSettings({
                               drag: dragVal.trim() ? Number(dragVal) : undefined,
                               rr: rrVal.trim() ? Number(rrVal) : undefined,
                               servoOffset: servoOffset.trim() ? Number(servoOffset) : undefined,
@@ -3973,12 +4014,12 @@ export function App() {
 
                     <fieldset
                       className="md-field-group"
-                      disabled={!ant.activeDevice || ant.busy || ant.fecUserConfig === null}
+                      disabled={!trainer.activeDevice || trainer.busy || trainer.fecUserConfig === null}
                     >
                       <div className="md-row" style={{ justifyContent: 'space-between' }}>
                         <label className="md-field-label">
                           FE-C User Config (Page 0x37)
-                          {ant.fecUserConfig === null ? ' — Select Read All' : ''}
+                          {trainer.fecUserConfig === null ? ' — Select Read All' : ''}
                         </label>
                         <div className="md-row" style={{ gap: 4 }}>
                           <button
@@ -4109,7 +4150,7 @@ export function App() {
                           className="md-btn md-btn-filled sm"
                           disabled={!fecUserCanWrite}
                           onClick={() =>
-                            void ant.writeFecUserConfig({
+                            void trainer.writeFecUserConfig({
                               userWeightKg: parseWeightToKg(weightInput, weightUnit),
                               bikeWeightKg: parseWeightToKg(bikeWeightInput, weightUnit),
                               wheelSizeMm: wheelMm.trim() ? Number(wheelMm) : undefined,
@@ -4124,26 +4165,26 @@ export function App() {
                     <fieldset
                       className="md-field-group"
                       style={{ gridColumn: '1 / -1' }}
-                      disabled={!ant.activeDevice || ant.busy}
+                      disabled={!trainer.activeDevice || trainer.busy}
                     >
                       <div className="md-row" style={{ justifyContent: 'space-between', gap: 8 }}>
                         <label className="md-field-label">
                           Magnet Gap Offset (Page 0xF5 / 0xF0:0x67 · {fecGapStrengthPct}% strength)
                         </label>
                         <span className="md-muted tabular" style={{ fontSize: '0.78rem' }}>
-                          {ant.fecMagCal !== null ? (
+                          {trainer.fecMagCal !== null ? (
                             <>
-                              {ant.fecMagCal.uninitialized
+                              {trainer.fecMagCal.uninitialized
                                 ? 'Uncalibrated (1.000)'
-                                : `k_gap = ${ant.fecMagCal.kGap.toFixed(3)}, gap_offset = ${ant.fecMagCal.gapOffset > 0 ? `+${ant.fecMagCal.gapOffset}` : ant.fecMagCal.gapOffset}`}
-                              {ant.fecMagCal.vPk0Mps !== undefined
-                                ? ` · v_pk0 = ${ant.fecMagCal.vPk0Mps.toFixed(3)} m/s`
+                                : `k_gap = ${trainer.fecMagCal.kGap.toFixed(3)}, gap_offset = ${trainer.fecMagCal.gapOffset > 0 ? `+${trainer.fecMagCal.gapOffset}` : trainer.fecMagCal.gapOffset}`}
+                              {trainer.fecMagCal.vPk0Mps !== undefined
+                                ? ` · v_pk0 = ${trainer.fecMagCal.vPk0Mps.toFixed(3)} m/s`
                                 : ''}
-                              {ant.fecMagCal.version !== undefined
-                                ? ` · Eddy v${ant.fecMagCal.version}`
+                              {trainer.fecMagCal.version !== undefined
+                                ? ` · Eddy v${trainer.fecMagCal.version}`
                                 : ''}
-                              {ant.fecMagCal.drumDeltaTC !== undefined
-                                ? ` · ΔT = ${ant.fecMagCal.drumDeltaTC.toFixed(1)} °C`
+                              {trainer.fecMagCal.drumDeltaTC !== undefined
+                                ? ` · ΔT = ${trainer.fecMagCal.drumDeltaTC.toFixed(1)} °C`
                                 : ''}
                             </>
                           ) : (
@@ -4167,7 +4208,7 @@ export function App() {
                         <button
                           type="button"
                           className="md-btn md-btn-filled sm"
-                          onClick={() => void ant.writeFecGapOffset(Number(gapOffset))}
+                          onClick={() => void trainer.writeFecGapOffset(Number(gapOffset))}
                           disabled={!gapOffset.trim() || fecGapErr !== null}
                         >
                           Write Gap Offset
@@ -4179,14 +4220,14 @@ export function App() {
                     <fieldset
                       className="md-field-group"
                       style={{ gridColumn: '1 / -1' }}
-                      disabled={!ant.activeDevice || ant.busy || ant.fecPowerAdjust === null}
+                      disabled={!trainer.activeDevice || trainer.busy || trainer.fecPowerAdjust === null}
                     >
                       <div className="md-row" style={{ justifyContent: 'space-between' }}>
                         <label className="md-field-label">
                           FE-C Power Meter Pairing &amp; Adjust (Page 0xF3) —{' '}
-                          {ant.fecPowerAdjust === null
+                          {trainer.fecPowerAdjust === null
                             ? 'Select Read All'
-                            : ant.extraInfo?.powerMeterConnected
+                            : trainer.extraInfo?.powerMeterConnected
                               ? 'PM Connected'
                               : 'PM Not Connected'}
                         </label>
@@ -4390,7 +4431,7 @@ export function App() {
                                   : Number(pmIdInput);
                             const minSpeedDeciMps = parseSpeedToDeciMps(pmMinSpeed, speedUnit);
                             if (minSpeedDeciMps === undefined) return;
-                            void ant.writeFecPowerAdjust({
+                            void trainer.writeFecPowerAdjust({
                               powerMeterId: resolvedId,
                               adjustSeconds: Number(pmAdjustSec),
                               averageSeconds: Number(pmAverageSec),
@@ -4447,11 +4488,11 @@ export function App() {
                       <button
                         type="button"
                         className="md-btn md-btn-tonal sm"
-                        onClick={() => void ant.toggleBatteryCharger()}
+                        onClick={() => void trainer.toggleBatteryCharger()}
                         disabled={
-                          !ant.activeDevice ||
-                          ant.deviceConnectionState !== 'connected' ||
-                          ant.busy ||
+                          !trainer.activeDevice ||
+                          trainer.deviceConnectionState !== 'connected' ||
+                          trainer.busy ||
                           isSpinDownActive
                         }
                       >
@@ -4477,9 +4518,9 @@ export function App() {
                         className="md-btn md-btn-danger sm"
                         onClick={() => setShowSleepConfirm(true)}
                         disabled={
-                          !ant.activeDevice ||
-                          ant.deviceConnectionState !== 'connected' ||
-                          ant.busy ||
+                          !trainer.activeDevice ||
+                          trainer.deviceConnectionState !== 'connected' ||
+                          trainer.busy ||
                           isSpinDownActive
                         }
                       >
@@ -4488,7 +4529,7 @@ export function App() {
                     </div>
                   </div>
 
-                  {(!ant.activeDevice || ant.deviceConnectionState !== 'connected') && (
+                  {(!trainer.activeDevice || trainer.deviceConnectionState !== 'connected') && (
                     <p className="md-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
                       Connect to a roller to send power commands.
                     </p>
@@ -4508,11 +4549,11 @@ export function App() {
                       </span>
                       <h2>Power Controls</h2>
                     </div>
-                    <span className="md-chip sm">Requires ANT+ USB</span>
+                    <span className="md-chip sm">Requires ANT+ / Admin BLE</span>
                   </div>
                   <p className="md-muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-                    Battery charger toggle and deep sleep commands are proprietary ANT+ FE-C
-                    actions and are unavailable over BLE FTMS.
+                    Battery charger toggle and deep sleep commands require ANT+ USB or IRT Admin
+                    BLE (firmware v2.3.0+).
                   </p>
                 </section>
               )}
@@ -4540,8 +4581,8 @@ export function App() {
                     <p id="sleep-dialog-desc" className="md-dialog-content">
                       This sends the deep sleep command to{' '}
                       <strong>
-                        {ant.activeDevice?.deviceId
-                          ? `Roller #${ant.activeDevice.deviceId}`
+                        {trainer.activeDevice?.deviceId
+                          ? `Roller #${trainer.activeDevice.deviceId}`
                           : 'the connected roller'}
                       </strong>
                       . Accelerometer wake is disabled on e-Motion firmware — you will need to
@@ -4560,7 +4601,7 @@ export function App() {
                         className="md-btn md-btn-danger"
                         onClick={() => {
                           setShowSleepConfirm(false);
-                          void ant.putDeviceToSleep();
+                          void trainer.putDeviceToSleep();
                         }}
                       >
                         Put to Sleep
@@ -4603,8 +4644,8 @@ export function App() {
                         <button
                           type="button"
                           className="md-btn md-btn-outlined sm"
-                          disabled={!ant.activeDevice || ant.busy || isSpinDownActive}
-                          onClick={() => void ant.toggleBgScanning()}
+                          disabled={!trainer.activeDevice || trainer.busy || isSpinDownActive}
+                          onClick={() => void trainer.toggleBgScanning()}
                         >
                           Toggle PM Background Scan (0xF0/0x65)
                         </button>
@@ -4621,11 +4662,11 @@ export function App() {
                       </span>
                       <h2>Advanced Debug</h2>
                     </div>
-                    <span className="md-chip sm">Requires ANT+ USB</span>
+                    <span className="md-chip sm">Requires ANT+ / Admin BLE</span>
                   </div>
                   <p className="md-muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-                    ANT+ Power Meter background scan debugging (0xF0/0x65) requires an ANT+ USB
-                    connection.
+                    ANT+ Power Meter background scan debugging (0xF0/0x65) requires ANT+ USB or
+                    IRT Admin BLE (firmware v2.3.0+).
                   </p>
                 </section>
               )}
@@ -4715,6 +4756,7 @@ export function App() {
                             [
                               ['all', 'All'],
                               ['control', 'FTMS Control (0x2AD9)'],
+                              ['admin', 'IRT Admin'],
                               ['telemetry', 'Status / Telemetry'],
                               ['tx', 'TX only'],
                             ] as const

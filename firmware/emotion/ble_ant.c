@@ -30,9 +30,11 @@
 #include "ant_bike_speed.h"
 #include "ant_bg_scanner.h"
 #include "ant_fec.h"
+#include "wahoo.h"
 #include "ble_dis.h"
 #include "ble_cps.h"
 #include "ble_ftms.h"
+#include "ble_irt_admin.h"
 #include "ble_gap.h"
 #include "calibration.h"
 #include "app_util.h"
@@ -41,6 +43,7 @@
 /* Ensure DEVICE_NAME fits in 31-byte advdata alongside Appearance, Flags,
  * 2x 16-bit UUIDs (CPS + FTMS), and 7-byte FTMS Service Data (30/31 B for 8-char name). */
 STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 9u);
+STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 
 /* Gives the option to compile without BLE, which saves a huge amount of
  * program space (7+kb).
@@ -81,7 +84,16 @@ STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 9u);
 static uint16_t m_conn_handle = BLE_CONN_HANDLE_INVALID; /**< Handle of the current connection. */
 static ble_cps_t m_cps; /**< Structure used to identify the cycling power service. */
 static ble_ftms_t m_ftms; /**< Structure used to identify the fitness machine service. */
+static ble_irt_admin_t m_irt_admin; /**< Structure used to identify the IRT Admin service. */
+static const irt_context_t * mp_ctx = NULL;
 static ant_ble_evt_handlers_t * mp_ant_ble_evt_handlers;
+static uint8_t m_1hz_div = 0u;
+static uint8_t m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
+static bool m_ftms_cal_terminal_sent = false;
+static uint8_t m_ftms_cal_pending_status = 0u;
+static bool m_admin_cal_rsp_sent = false;
+static volatile uint8_t m_pending_dfu_ticks = 0u;
+static volatile uint8_t m_pending_sleep_ticks = 0u;
 
 ble_state_e irt_ble_ant_state = DISCONNECTED;
 
@@ -335,6 +347,88 @@ static void ble_ftms_service_init(void) {
 	err_code = ble_ftms_init(&m_ftms, &ftms_init);
 	APP_ERROR_CHECK(err_code);
 }
+
+static bool admin_encode_page(uint8_t page_id, uint8_t out[BLE_IRT_ADMIN_CMD_LEN])
+{
+	return ant_fec_encode_page(page_id, mp_ctx, out);
+}
+
+static void admin_move_servo(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
+{
+	ant_fec_apply_set_servo(page);
+	uint8_t lvl = resistance_pct_get(resistance_servo_position()) / 2u;
+	if (lvl > (uint8_t)BLE_FTMS_RES_MAX)
+	{
+		lvl = (uint8_t)BLE_FTMS_RES_MAX;
+	}
+	ble_ant_ftms_notify_resistance(lvl);
+}
+
+static void admin_enter_dfu(void)
+{
+	/* Wait 2 ticks (~250..500 ms on 4 Hz timer) so ACK_OK flushes before reset. */
+	m_pending_sleep_ticks = 0u;
+	m_pending_dfu_ticks = 2u;
+	__asm__ volatile("" ::: "memory");
+}
+
+static void admin_toggle_bg_scan(void)
+{
+	if (mp_ant_ble_evt_handlers != NULL && mp_ant_ble_evt_handlers->on_toggle_bg_scanning != NULL)
+	{
+		mp_ant_ble_evt_handlers->on_toggle_bg_scanning();
+	}
+}
+
+static void admin_blink_led(void)
+{
+	if (mp_ant_ble_evt_handlers != NULL && mp_ant_ble_evt_handlers->on_blink_led != NULL)
+	{
+		mp_ant_ble_evt_handlers->on_blink_led();
+	}
+}
+
+static void admin_set_parameter(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
+{
+	if (page != NULL && page[IRT_MSG_PAGE2_SUBPAGE_INDEX] == IRT_MSG_SUBPAGE_SLEEP)
+	{
+		/* Wait 2 ticks (~250..500 ms on 4 Hz timer) so ACK_OK flushes before SYSTEMOFF. */
+		m_pending_sleep_ticks = 2u;
+		__asm__ volatile("" ::: "memory");
+		return;
+	}
+	if (mp_ant_ble_evt_handlers != NULL && mp_ant_ble_evt_handlers->on_set_parameter != NULL)
+	{
+		mp_ant_ble_evt_handlers->on_set_parameter(page);
+	}
+}
+
+static void admin_request_calibration(uint8_t action, bool skip_warmup)
+{
+	if (mp_ant_ble_evt_handlers != NULL && mp_ant_ble_evt_handlers->on_request_calibration != NULL)
+	{
+		mp_ant_ble_evt_handlers->on_request_calibration(action, skip_warmup);
+	}
+}
+
+static const ble_irt_admin_ops_t m_irt_admin_ops = {
+	.is_calibration_active  = calibration_is_active,
+	.encode_page            = admin_encode_page,
+	.on_apply_user_config   = ant_fec_apply_user_config,
+	.on_apply_irt_settings  = ant_fec_apply_irt_settings,
+	.on_apply_power_adjust  = ant_fec_apply_power_adjust,
+	.on_move_servo          = admin_move_servo,
+	.on_enter_dfu           = admin_enter_dfu,
+	.on_toggle_bg_scan      = admin_toggle_bg_scan,
+	.on_blink_led           = admin_blink_led,
+	.on_set_parameter       = admin_set_parameter,
+	.on_request_calibration = admin_request_calibration
+};
+
+static void ble_irt_admin_service_init(void) {
+	uint32_t err_code = ble_irt_admin_init(&m_irt_admin, &m_irt_admin_ops);
+	APP_ERROR_CHECK(err_code);
+}
 #endif // BLE_ENABLED
 
 /**@brief Initialize services that will be used by the application.
@@ -344,10 +438,11 @@ static void ble_ftms_service_init(void) {
 static void services_init() {
 
 #if defined(BLE_ENABLED)
-	ble_dis_service_init();		// Discovery Service
-	ble_nus_service_init();		// Debug Info Service (BLE_UART)
-	ble_cps_service_init();		// Cycling Power Service
-	ble_ftms_service_init();	// Fitness Machine Service (0x1826)
+	ble_dis_service_init();			// Discovery Service
+	ble_nus_service_init();			// Debug Info Service (BLE_UART)
+	ble_cps_service_init();			// Cycling Power Service
+	ble_ftms_service_init();		// Fitness Machine Service (0x1826)
+	ble_irt_admin_service_init();	// IRT Admin Service (e8990001-...)
 #endif
 
 	// Initialize ANT+ FE-C transmit channel.
@@ -476,12 +571,20 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 	{
 		case BLE_GAP_EVT_CONNECTED:
 			irt_ble_ant_state = CONNECTED;
+			m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
+			m_ftms_cal_terminal_sent = false;
+			m_ftms_cal_pending_status = 0u;
+			m_admin_cal_rsp_sent = false;
 			mp_ant_ble_evt_handlers->on_ble_connected();
 			m_conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
 			break;
 
 		case BLE_GAP_EVT_DISCONNECTED:
 			irt_ble_ant_state = DISCONNECTED;
+			m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
+			m_ftms_cal_terminal_sent = false;
+			m_ftms_cal_pending_status = 0u;
+			m_admin_cal_rsp_sent = false;
 			mp_ant_ble_evt_handlers->on_ble_disconnected();
 			m_conn_handle = BLE_CONN_HANDLE_INVALID;
 
@@ -540,6 +643,7 @@ static void ble_evt_dispatch(ble_evt_t * p_ble_evt)
 	ble_conn_params_on_ble_evt(p_ble_evt);
 	ble_cps_on_ble_evt(&m_cps, p_ble_evt);
 	ble_ftms_on_ble_evt(&m_ftms, p_ble_evt);
+	ble_irt_admin_on_ble_evt(&m_irt_admin, p_ble_evt);
 #if defined(BLE_NUS_ENABLED)
 	ble_nus_on_ble_evt(&m_nus, p_ble_evt);
 #endif		
@@ -576,18 +680,218 @@ static void ble_ant_stack_init(void)
 	APP_ERROR_CHECK(err_code);
 }
 
+void ble_ant_set_context(const irt_context_t * p_ctx)
+{
+	mp_ctx = p_ctx;
+}
+
+void ble_ant_process_pending_dfu(void)
+{
+#if defined(BLE_ENABLED)
+	uint8_t dfu_ticks = m_pending_dfu_ticks;
+	if (dfu_ticks > 0u)
+	{
+		dfu_ticks--;
+		m_pending_dfu_ticks = dfu_ticks;
+		__asm__ volatile("" ::: "memory");
+		if (dfu_ticks == 0u &&
+		    mp_ant_ble_evt_handlers != NULL &&
+		    mp_ant_ble_evt_handlers->on_enable_dfu_mode != NULL)
+		{
+			mp_ant_ble_evt_handlers->on_enable_dfu_mode();
+		}
+		return;
+	}
+
+	uint8_t sleep_ticks = m_pending_sleep_ticks;
+	if (sleep_ticks > 0u)
+	{
+		sleep_ticks--;
+		m_pending_sleep_ticks = sleep_ticks;
+		__asm__ volatile("" ::: "memory");
+		if (sleep_ticks == 0u &&
+		    mp_ant_ble_evt_handlers != NULL &&
+		    mp_ant_ble_evt_handlers->on_set_parameter != NULL)
+		{
+			uint8_t sleep_page[TX_BUFFER_SIZE] = {
+				WF_ANT_RESPONSE_PAGE_ID, SET_PARAMETER_COMMAND, IRT_MSG_SUBPAGE_SLEEP,
+				0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
+			};
+			mp_ant_ble_evt_handlers->on_set_parameter(sleep_page);
+		}
+	}
+#endif
+}
+
+#if defined(BLE_ENABLED)
+static bool tick_1hz(void)
+{
+	if (++m_1hz_div >= 4u)
+	{
+		m_1hz_div = 0u;
+		return true;
+	}
+	return false;
+}
+
+static bool is_transient_ble_tx_err(uint32_t err_code)
+{
+	return (err_code == NRF_ERROR_BUSY) || (err_code == BLE_ERROR_NO_TX_BUFFERS);
+}
+
+static uint8_t to_ftms_cal_stage(calibration_state_e state)
+{
+	switch (state)
+	{
+		case CAL_STATE_WARMUP:
+		case CAL_STATE_ACCEL:
+			return (uint8_t)BLE_FTMS_CAL_STAGE_REQUESTED;
+
+		case CAL_STATE_COAST_READY:
+		case CAL_STATE_COASTING:
+			return (uint8_t)BLE_FTMS_CAL_STAGE_STOP_PEDALING;
+
+		case CAL_STATE_RESPONDING:
+			return (uint8_t)BLE_FTMS_CAL_STAGE_RESPONDING;
+
+		case CAL_STATE_IDLE:
+		default:
+			return (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
+	}
+}
+
+static uint32_t ftms_notify_spindown_err(uint8_t status)
+{
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_spindown(status, buf);
+	return ble_ftms_status_send(&m_ftms, buf, len);
+}
+
+static void sync_ftms_spindown_status(uint8_t cal_stage, bool cal_success)
+{
+	uint8_t status = ble_ftms_spindown_transition(&m_ftms_cal_stage,
+	                                              &m_ftms_cal_terminal_sent,
+	                                              cal_stage,
+	                                              cal_success);
+	if (status != 0u)
+	{
+		m_ftms_cal_pending_status = status;
+	}
+	if (m_ftms_cal_pending_status != 0u)
+	{
+		uint32_t err_code = ftms_notify_spindown_err(m_ftms_cal_pending_status);
+		if (!is_transient_ble_tx_err(err_code))
+		{
+			m_ftms_cal_pending_status = 0u;
+		}
+	}
+}
+
+static void admin_notify_extra_info(const irt_context_t * p_ctx)
+{
+	if (ble_irt_admin_is_notify_enabled(&m_irt_admin))
+	{
+		uint8_t page[TX_BUFFER_SIZE];
+		if (ant_fec_encode_page(ANT_IRT_PAGE_EXTRA_INFO, p_ctx, page))
+		{
+			(void)ble_irt_admin_notify_data_page(&m_irt_admin, page);
+		}
+	}
+}
+#endif // BLE_ENABLED
+
+void ble_ant_ftms_ibd_send_1hz(irt_context_t * p_cps_meas)
+{
+#if defined(BLE_ENABLED)
+	if (m_conn_handle != BLE_CONN_HANDLE_INVALID)
+	{
+		(void)ble_ftms_indoor_bike_data_send(&m_ftms, p_cps_meas,
+			resistance_pct_get(p_cps_meas->servo_position));
+	}
+#else
+	(void)p_cps_meas;
+#endif
+}
+
+void ble_ant_calibration_ble_send(irt_context_t * p_ctx)
+{
+#if defined(BLE_ENABLED)
+	calibration_tx_state_t tx_state;
+	calibration_tx_state_get(&tx_state);
+
+	/* 10C: Edge-triggered FTMS 0x2ADA Op 0x14 (runs before calibration_on_response_sent()). */
+	sync_ftms_spindown_status(to_ftms_cal_stage(tx_state.state), tx_state.success);
+
+	/* 10D: Cal Response (0x01) on CAL_STATE_RESPONDING (once, retrying transient TX errors). */
+	if (tx_state.state == CAL_STATE_RESPONDING)
+	{
+		if (!m_admin_cal_rsp_sent && ble_irt_admin_is_notify_enabled(&m_irt_admin))
+		{
+			uint8_t page[TX_BUFFER_SIZE];
+			calibration_encode_page1_response(&tx_state, page);
+			uint32_t err_code = ble_irt_admin_notify_data_page(&m_irt_admin, page);
+			if (!is_transient_ble_tx_err(err_code))
+			{
+				m_admin_cal_rsp_sent = true;
+			}
+		}
+	}
+	else
+	{
+		m_admin_cal_rsp_sent = false;
+	}
+
+	/* Shared 1 Hz divider: live 0x2AD2 speed (no CPS spikes) + Admin 0xF1 + Admin 0x02. */
+	if (tick_1hz() && m_conn_handle != BLE_CONN_HANDLE_INVALID)
+	{
+		ble_ant_ftms_ibd_send_1hz(p_ctx);
+		admin_notify_extra_info(p_ctx);
+
+		if ((tx_state.state != CAL_STATE_IDLE) &&
+		    (tx_state.state != CAL_STATE_RESPONDING) &&
+		    ble_irt_admin_is_notify_enabled(&m_irt_admin))
+		{
+			uint8_t page[TX_BUFFER_SIZE];
+			calibration_encode_page2(&tx_state, page);
+			(void)ble_irt_admin_notify_data_page(&m_irt_admin, page);
+		}
+	}
+#else
+	(void)p_ctx;
+#endif
+}
+
+void ble_ant_ftms_spindown_idle_sync(void)
+{
+#if defined(BLE_ENABLED)
+	m_admin_cal_rsp_sent = false;
+	if ((m_ftms_cal_stage != (uint8_t)BLE_FTMS_CAL_STAGE_IDLE) ||
+	    (m_ftms_cal_pending_status != 0u))
+	{
+		sync_ftms_spindown_status((uint8_t)BLE_FTMS_CAL_STAGE_IDLE, false);
+	}
+#endif
+}
+
+void ble_ant_ftms_notify_spindown(uint8_t status)
+{
+#if defined(BLE_ENABLED)
+	(void)ftms_notify_spindown_err(status);
+#else
+	(void)status;
+#endif
+}
+
 //
 // Sends ble & ant data messages.
 //
 void cycling_power_send(irt_context_t * p_cps_meas)
 {
 	uint32_t err_code;
-	// TODO: THIS IS A HACK, BUT NEED TO REFACTOR.
-	static uint32_t event_count = 0;
 
 #if defined(BLE_ENABLED)
-	// Only send BLE power & FTMS Indoor Bike Data every 4 messages (1hz vs. ANT is 4hz)
-	if (++event_count % 4 == 0)
+	// Only send BLE power, FTMS Indoor Bike Data, and Admin 0xF1 every 4 messages (1 Hz).
+	if (tick_1hz())
 	{
 		// Send ble message only if connected.
 		if (m_conn_handle != BLE_CONN_HANDLE_INVALID)
@@ -595,8 +899,8 @@ void cycling_power_send(irt_context_t * p_cps_meas)
 			err_code = ble_cps_cycling_power_measurement_send(&m_cps, p_cps_meas);
 			BLE_ERROR_CHECK(err_code);
 
-			(void)ble_ftms_indoor_bike_data_send(&m_ftms, p_cps_meas,
-				resistance_pct_get(p_cps_meas->servo_position));
+			ble_ant_ftms_ibd_send_1hz(p_cps_meas);
+			admin_notify_extra_info(p_cps_meas);
 		}
 	}
 #endif //BLE_ENABLED
@@ -669,7 +973,7 @@ uint32_t ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page)
 }
 
 // Encodes the resistance mode into the 2 most significant bits.
-uint8_t encode_resistance_level(irt_context_t * p_power_meas)
+uint8_t encode_resistance_level(const irt_context_t * p_power_meas)
 {
 	uint8_t target_msb;
 	uint8_t mode;

@@ -3,11 +3,15 @@ import {
   DEFAULT_BLE_SIM_PARAMS,
   applyFtmsStatusEvent,
   buildBleSimulationParams,
+  classifyBleDisconnectOutcome,
+  executeBleMoveServoSteps,
   isBlePickerCancelledError,
   mapDisToManufacturerInfo,
   mapDisToProductInfo,
   mergeTrackIntoSimParams,
+  reducePlainFtmsSpinDownStatus,
   resolveTargetResistanceFormat,
+  scaleTargetResistanceLevel,
   shouldResetRideOnBleConnect,
 } from './useBleFtmsDevice';
 import {
@@ -113,6 +117,8 @@ describe('deriveTrainerCapabilities', () => {
       canMoveServo: true,
       hasExtraInfo: true,
       canSpinDown: true,
+      canSpinDownMagOn: true,
+      canSkipWarmup: true,
       canReadWriteSettings: true,
       canReadBootDiag: true,
       canPowerControl: true,
@@ -131,10 +137,13 @@ describe('deriveTrainerCapabilities', () => {
     expect(oldAnt.canMoveServo).toBe(true);
   });
 
-  it('enables FTMS controls and hides ANT-only features in BLE FTMS mode', () => {
+  it('fails closed on plain BLE FTMS without bit 15 (v2.2.0 / v2.2.1)', () => {
     const bleFtms = deriveTrainerCapabilities({
       mode: 'ble',
       bleFtmsSupported: true,
+      bleAdminSupported: false,
+      bleSpinDownSupported: false,
+      bleHasControl: true,
       swRevision: '2.2.0',
     });
     expect(bleFtms).toEqual({
@@ -148,10 +157,77 @@ describe('deriveTrainerCapabilities', () => {
       canMoveServo: false,
       hasExtraInfo: false,
       canSpinDown: false,
+      canSpinDownMagOn: false,
+      canSkipWarmup: false,
       canReadWriteSettings: false,
       canReadBootDiag: false,
       canPowerControl: false,
       canTriggerDfuOverTransport: false,
+    });
+  });
+
+  it('enables Mag-OFF spin-down only on plain BLE FTMS with bit 15 and control', () => {
+    const withCtrl = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: true,
+      bleAdminSupported: false,
+      bleSpinDownSupported: true,
+      bleHasControl: true,
+      swRevision: '2.3.0',
+    });
+    expect(withCtrl.canSpinDown).toBe(true);
+    expect(withCtrl.canSpinDownMagOn).toBe(false);
+    expect(withCtrl.canSkipWarmup).toBe(false);
+    expect(withCtrl.canMoveServo).toBe(false);
+    expect(withCtrl.canReadWriteSettings).toBe(false);
+
+    const withoutCtrl = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: true,
+      bleAdminSupported: false,
+      bleSpinDownSupported: true,
+      bleHasControl: false,
+      swRevision: '2.3.0',
+    });
+    expect(withoutCtrl.canSpinDown).toBe(false);
+
+    // Omitted bleHasControl must fail closed
+    const omittedCtrl = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: true,
+      bleAdminSupported: false,
+      bleSpinDownSupported: true,
+      swRevision: '2.3.0',
+    });
+    expect(omittedCtrl.canSpinDown).toBe(false);
+  });
+
+  it('enables full IRT parity on BLE FTMS + Admin Service', () => {
+    const bleAdmin = deriveTrainerCapabilities({
+      mode: 'ble',
+      bleFtmsSupported: true,
+      bleAdminSupported: true,
+      bleSpinDownSupported: true,
+      bleHasControl: false,
+      swRevision: '2.3.0',
+    });
+    expect(bleAdmin).toEqual({
+      canControlErg: true,
+      canControlSim: true,
+      canControlWind: true,
+      canControlDrafting: false,
+      canControlBasicResistance: true,
+      canControlPauseResume: true,
+      canSetWheelCircumference: true,
+      canMoveServo: true,
+      hasExtraInfo: true,
+      canSpinDown: true,
+      canSpinDownMagOn: true,
+      canSkipWarmup: true,
+      canReadWriteSettings: true,
+      canReadBootDiag: true,
+      canPowerControl: true,
+      canTriggerDfuOverTransport: true,
     });
   });
 
@@ -172,6 +248,8 @@ describe('deriveTrainerCapabilities', () => {
       canMoveServo: false,
       hasExtraInfo: false,
       canSpinDown: false,
+      canSpinDownMagOn: false,
+      canSkipWarmup: false,
       canReadWriteSettings: false,
       canReadBootDiag: false,
       canPowerControl: false,
@@ -326,6 +404,21 @@ describe('useBleFtmsDevice pure helpers', () => {
     expect(sReset.ergTargetW).toBeNull();
     expect(sReset.trainerPaused).toBe(false);
     expect(sReset.hasControl).toBe(false);
+
+    const sSpinReq = applyFtmsStatusEvent(initial, {
+      kind: 'spin_down_status',
+      opCode: 0x14,
+      status: 'requested',
+      rawStatus: 0x01,
+    });
+    expect(sSpinReq.statusMessage).toMatch(/started/i);
+    const sSpinCoast = applyFtmsStatusEvent(initial, {
+      kind: 'spin_down_status',
+      opCode: 0x14,
+      status: 'stop_pedaling',
+      rawStatus: 0x04,
+    });
+    expect(sSpinCoast.statusMessage).toMatch(/stop pedaling/i);
   });
 
   it('detects cancelled Bluetooth picker errors for both DOMException and Error polyfills', () => {
@@ -359,6 +452,145 @@ describe('useBleFtmsDevice pure helpers', () => {
     expect(resolveTargetResistanceFormat({ min: 0, max: 256, increment: 1 })).toBe('sint16');
     expect(resolveTargetResistanceFormat({ min: 0, max: 1000, increment: 1 })).toBe('sint16');
     expect(resolveTargetResistanceFormat({ min: -10, max: 100, increment: 1 })).toBe('sint16');
+  });
+
+  it('scales target resistance levels and handles moveServo ERG/Sim control acquisition cleanly', async () => {
+    expect(scaleTargetResistanceLevel(50, null)).toBe(50);
+    expect(scaleTargetResistanceLevel(50, { min: 0, max: 100, increment: 1 })).toBe(50);
+    expect(scaleTargetResistanceLevel(50, { min: 0, max: 1000, increment: 1 })).toBe(500);
+    expect(scaleTargetResistanceLevel(25, { min: -100, max: 100, increment: 1 })).toBe(-50);
+    expect(() => scaleTargetResistanceLevel(101, { min: 0, max: 1000, increment: 1 })).toThrow(
+      RangeError,
+    );
+
+    // Exiting ERG (mode 2) with hasControl=false requests control, scales to 0..1000 sint16, then sends 0xF0:0x61
+    const order: string[] = [];
+    const setTargetResistance = vi.fn(async (level: number, fmt: 'uint8' | 'sint16') => {
+      order.push(`res:${level}:${fmt}`);
+    });
+    const requestControl = vi.fn(async () => {
+      order.push('reqCtrl');
+    });
+    const sendAdminPage = vi.fn(async (payload: Uint8Array) => {
+      order.push(`admin:${payload[0]}:${payload[1]}`);
+    });
+
+    await executeBleMoveServoSteps({
+      position: 1200, // 50% of 1600..800
+      currentResistanceMode: 2,
+      resistanceRange: { min: 0, max: 1000, increment: 1 },
+      hasControl: false,
+      requestControl,
+      setTargetResistance,
+      sendAdminPage,
+    });
+    expect(order).toEqual(['reqCtrl', 'res:500:sint16', 'admin:240:97']);
+
+    // If requestControl fails, surfaces clear error and sends neither 0x04 nor 0xF0:0x61
+    const setResFail = vi.fn(async () => {});
+    const sendAdminFail = vi.fn(async () => {});
+    await expect(
+      executeBleMoveServoSteps({
+        position: 1200,
+        currentResistanceMode: 3,
+        resistanceRange: { min: 0, max: 100, increment: 1 },
+        hasControl: false,
+        requestControl: async () => {
+          throw new Error('Control busy');
+        },
+        setTargetResistance: setResFail,
+        sendAdminPage: sendAdminFail,
+      }),
+    ).rejects.toThrow(/FTMS control required.*Control busy/i);
+    expect(setResFail).not.toHaveBeenCalled();
+    expect(sendAdminFail).not.toHaveBeenCalled();
+
+    // Standard mode (mode 1) skips FTMS control & resistance completely
+    const reqCtrlStd = vi.fn(async () => {});
+    const setResStd = vi.fn(async () => {});
+    const sendAdminStd = vi.fn(async () => {});
+    await executeBleMoveServoSteps({
+      position: 1400,
+      currentResistanceMode: 1,
+      resistanceRange: { min: 0, max: 1000, increment: 1 },
+      hasControl: false,
+      requestControl: reqCtrlStd,
+      setTargetResistance: setResStd,
+      sendAdminPage: sendAdminStd,
+    });
+    expect(reqCtrlStd).not.toHaveBeenCalled();
+    expect(setResStd).not.toHaveBeenCalled();
+    expect(sendAdminStd).toHaveBeenCalledTimes(1);
+  });
+
+  it('suppresses failed flash on plain-FTMS abort and clears stale state on external 0x14 0x01', () => {
+    // Trailing 0x14 0x03 after local abort stays idle with no failed marker
+    const aborted = reducePlainFtmsSpinDownStatus({
+      status: 'error',
+      expectingAbort: true,
+      startedLocally: false,
+      currentStage: 'idle',
+      currentResponse: null,
+      currentTargetRangeKmh: null,
+    });
+    expect(aborted).toEqual({
+      stage: 'idle',
+      response: null,
+      targetRangeKmh: null,
+      expectingAbort: false,
+      startedLocally: false,
+      requested: false,
+      recordMarkerSuccess: null,
+    });
+
+    // Real error (not expecting abort) transitions to failed
+    const realErr = reducePlainFtmsSpinDownStatus({
+      status: 'error',
+      expectingAbort: false,
+      startedLocally: true,
+      currentStage: 'coast',
+      currentResponse: null,
+      currentTargetRangeKmh: { low: 38.45, high: 42.05 },
+    });
+    expect(realErr.stage).toBe('failed');
+    expect(realErr.response?.spinDownSuccess).toBe(false);
+    expect(realErr.recordMarkerSuccess).toBe(false);
+
+    // External 0x14 0x01 after previous pass clears stale response & target range
+    const extStart = reducePlainFtmsSpinDownStatus({
+      status: 'requested',
+      expectingAbort: false,
+      startedLocally: false,
+      currentStage: 'passed',
+      currentResponse: { zeroOffsetSuccess: false, spinDownSuccess: true },
+      currentTargetRangeKmh: { low: 38.45, high: 42.05 },
+    });
+    expect(extStart.stage).toBe('warmup');
+    expect(extStart.response).toBeNull();
+    expect(extStart.targetRangeKmh).toBeNull();
+
+    // Local 0x14 0x01 keeps target range from Op 0x13 7 B response and clears stale response
+    const localStart = reducePlainFtmsSpinDownStatus({
+      status: 'requested',
+      expectingAbort: false,
+      startedLocally: true,
+      currentStage: 'starting',
+      currentResponse: { zeroOffsetSuccess: false, spinDownSuccess: true },
+      currentTargetRangeKmh: { low: 38.45, high: 42.05 },
+    });
+    expect(localStart.stage).toBe('warmup');
+    expect(localStart.response).toBeNull();
+    expect(localStart.targetRangeKmh).toEqual({ low: 38.45, high: 42.05 });
+  });
+
+  it('classifies expected DFU reboot disconnects as disconnected rather than lost', () => {
+    const dfuOut = classifyBleDisconnectOutcome(true, 'BLE device disconnected');
+    expect(dfuOut.connectionState).toBe('disconnected');
+    expect(dfuOut.statusMessage).toMatch(/DFU bootloader/i);
+
+    const dropOut = classifyBleDisconnectOutcome(false, 'BLE device disconnected');
+    expect(dropOut.connectionState).toBe('lost');
+    expect(dropOut.statusMessage).toMatch(/BLE connection lost/i);
   });
 });
 

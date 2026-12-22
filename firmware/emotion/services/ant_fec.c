@@ -302,19 +302,17 @@ static uint32_t FECapabilitiesDataPage_Send()
 		(uint8_t*)&page);       
 }
 
-static uint32_t ManufacturerSpecificPage_Send(irt_context_t* context)
+static void encode_extra_info_page(const irt_context_t* context, uint8_t tx_buffer[TX_BUFFER_SIZE])
 {
-	uint8_t tx_buffer[8];
-    uint16_t flywheel;
-	flywheel = context->accum_flywheel_ticks;
+    uint16_t flywheel = context->accum_flywheel_ticks;
 
-	tx_buffer[PAGE_NUMBER_INDEX]			= ANT_IRT_PAGE_EXTRA_INFO;
-	tx_buffer[EXTRA_INFO_SERVO_POS_LSB]		= LOW_BYTE(context->servo_position);
-	tx_buffer[EXTRA_INFO_SERVO_POS_MSB]		= HIGH_BYTE(context->servo_position);
-	tx_buffer[EXTRA_INFO_TARGET_LSB]		= LOW_BYTE(context->resistance_level);
-	tx_buffer[EXTRA_INFO_TARGET_MSB]		= encode_resistance_level(context);
-	tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_LSB]	= LOW_BYTE(flywheel);
-	tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_MSB]	= HIGH_BYTE(flywheel);
+    tx_buffer[PAGE_NUMBER_INDEX]            = ANT_IRT_PAGE_EXTRA_INFO;
+    tx_buffer[EXTRA_INFO_SERVO_POS_LSB]     = LOW_BYTE(context->servo_position);
+    tx_buffer[EXTRA_INFO_SERVO_POS_MSB]     = HIGH_BYTE(context->servo_position);
+    tx_buffer[EXTRA_INFO_TARGET_LSB]        = LOW_BYTE(context->resistance_level);
+    tx_buffer[EXTRA_INFO_TARGET_MSB]        = encode_resistance_level(context);
+    tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_LSB] = LOW_BYTE(flywheel);
+    tx_buffer[EXTRA_INFO_FLYWHEEL_REVS_MSB] = HIGH_BYTE(flywheel);
     float temp_c = context->temp;
     uint8_t temp_byte;
     if (!(temp_c > 0.0f))
@@ -332,70 +330,79 @@ static uint32_t ManufacturerSpecificPage_Send(irt_context_t* context)
     // Use MSB to indicate if power meter is paired.
     tx_buffer[EXTRA_INFO_TEMP]              = temp_byte |
                                               (context->power_meter_paired ? 0x80u : 0x00u);
+}
 
+static uint32_t ManufacturerSpecificPage_Send(irt_context_t* context)
+{
+	uint8_t tx_buffer[TX_BUFFER_SIZE];
+	encode_extra_info_page(context, tx_buffer);
 	return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }
 
-/**@brief   Parses user configuration and applies to the user profile.
- * 
+/**@brief   Encodes FE User Configuration page (0x37) from user profile into 8-byte buffer.
  */
-static uint32_t UserConfigurationPage_Send()
+static bool encode_user_config_page(uint8_t out[TX_BUFFER_SIZE])
 {
-    static FEC_Page55 page55 = {
-        .DataPageNumber = USER_CONFIGURATION_PAGE    
-    };
-    
-    // Calculate weight bike weight as total weight - user weight.
-    // Since we do not store bike weight directly.
-    // Currently, total weight will never be invalid because the user profile init
-    // routine will default the value.  
-    // TODO: reconsider who is responsible for what here as the code is getting too complicated.
+    if (mp_user_profile == NULL)
+    {
+        return false;
+    }
+
+    FEC_Page55 page55;
+    memset(&page55, 0, sizeof(page55));
+    page55.DataPageNumber = USER_CONFIGURATION_PAGE;
+
+    // Calculate bike weight as total weight - user weight, since bike weight isn't stored directly.
     uint16_t user_weight = mp_user_profile->user_weight_kg;
     uint16_t bike_weight = 0;
-    
-    //FE_LOG("[FE] User Weight:%i\r\n", user_weight);
-    
+
     // If user weight is invalid, set bike to default.
     if (user_weight == 0xFFFF)
     {
         bike_weight = DEFAULT_BIKE_WEIGHT_KG;
-        user_weight = (mp_user_profile->total_weight_kg - bike_weight); 
+        user_weight = (mp_user_profile->total_weight_kg - bike_weight);
     }
     else
     {
-        // Otherwise calculate from total.
         bike_weight = (mp_user_profile->total_weight_kg - user_weight);
     }
 
-    // Unit for bike weight is 0.05kg, 0x0FFF == 50kg, 
-    // Calculate wire value by dividing by 5.
+    // Unit for bike weight is 0.05kg, 0x0FFF == 50kg; divide by 5 for wire units.
     bike_weight = (uint16_t)(bike_weight / 5u);
-    
-    // Bike weight == 1.5 bytes.
+
     page55.BikeWeightMSB = (uint8_t)((bike_weight >> 4) & 0x0FF);
     page55.BikeWeightLSN = (uint8_t)(bike_weight & 0x000F);
-    
-    // User weight.
+
     page55.UserWeightLSB = LOW_BYTE(user_weight);
     page55.UserWeightMSB = HIGH_BYTE(user_weight);
 
-    // Wheel size is transmitted here in diameter, but we store and use in circumference.
-    // This is stored as another 1.5 byte field.
-    // Can't pass offset by ref because it's a bitfield, so this is very sloppy
-    // The method sets the value of wheel diameter and 4 bits of the return value 
-    // is used as the offset. 
+    uint8_t diameter_cm = 0u;
     page55.WheelDiameterOffset = 0xF & calc_wheel_diameter(
-            mp_user_profile->wheel_size_mm, &page55.WheelDiameter);
-            
-    page55.GearRatio = 0x00; // invalid.
-        
-	return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, 
-		(uint8_t*)&page55);    
-} 
+            mp_user_profile->wheel_size_mm, &diameter_cm);
+    page55.WheelDiameter = diameter_cm;
 
-/**@brief	Sends manufacturer specific page containing settings.
+    page55.GearRatio = 0x00; // invalid.
+
+    memcpy(out, &page55, TX_BUFFER_SIZE);
+    return true;
+}
+
+static uint32_t UserConfigurationPage_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    (void)encode_user_config_page(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
+/**@brief	Encodes IRT settings page (0xF2) into 8-byte buffer.
  */
-static uint32_t IRTSettingsPage_Send() {
+static bool encode_irt_settings_page(uint8_t out[TX_BUFFER_SIZE])
+{
+    if (mp_user_profile == NULL)
+    {
+        return false;
+    }
+
     uint16_t drag = (uint16_t) (mp_user_profile->ca_drag * 1000000.0f);
     uint16_t rr = (uint16_t) (mp_user_profile->ca_rr * 1000.0f);
     uint16_t servo_offset_u16 = (uint16_t)mp_user_profile->servo_offset;
@@ -410,14 +417,29 @@ static uint32_t IRTSettingsPage_Send() {
         .ServoOffsetMSB = HIGH_BYTE(servo_offset_u16),
         .Settings = (uint8_t)mp_user_profile->settings // truncated to 1 byte.
     };
-    
-    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, 
-		(uint8_t*)&page);
+
+    memcpy(out, &page, TX_BUFFER_SIZE);
+    return true;
 }
 
-/**@brief	Sends manufacturer specific page containing power adjustment settings.
+/**@brief	Sends manufacturer specific page containing settings.
  */
-static uint32_t IRTSettingsPowerAdjustSend() {
+static uint32_t IRTSettingsPage_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    (void)encode_irt_settings_page(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
+/**@brief	Encodes IRT power adjustment settings page (0xF3) into 8-byte buffer.
+ */
+static bool encode_irt_power_adjust_page(uint8_t out[TX_BUFFER_SIZE])
+{
+    if (mp_user_profile == NULL)
+    {
+        return false;
+    }
+
     FEC_IRTSettingsPowerAdjustPage page = {
         .DataPageNumber = ANT_IRT_PAGE_POWER_ADJUST,
         .PowerAdjustSeconds = mp_user_profile->power_adjust_seconds,
@@ -435,14 +457,23 @@ static uint32_t IRTSettingsPowerAdjustSend() {
         page.PowerMeterIdLSB = LOW_BYTE(connected_power_meter_id);
         page.PowerMeterIdMSB = HIGH_BYTE(connected_power_meter_id);
     }
-    else 
+    else
     {
         page.PowerMeterIdLSB = LOW_BYTE(mp_user_profile->power_meter_ant_id);
-        page.PowerMeterIdMSB = HIGH_BYTE(mp_user_profile->power_meter_ant_id)        ;
+        page.PowerMeterIdMSB = HIGH_BYTE(mp_user_profile->power_meter_ant_id);
     }
-    
-    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, 
-		(uint8_t*)&page);
+
+    memcpy(out, &page, TX_BUFFER_SIZE);
+    return true;
+}
+
+/**@brief	Sends manufacturer specific page containing power adjustment settings.
+ */
+static uint32_t IRTSettingsPowerAdjustSend(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    (void)encode_irt_power_adjust_page(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }
 
 /**@brief	Sends manufacturer specific page containing boot/error diagnostics (0xF4).
@@ -463,23 +494,74 @@ static uint32_t IRTMagCalPage_Send(void)
     return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }
 
+static void encode_battery_status_page(irt_battery_status_t status, uint8_t tx_buffer[TX_BUFFER_SIZE])
+{
+    tx_buffer[PAGE_NUMBER_INDEX]        = ANT_PAGE_BATTERY_STATUS;
+    tx_buffer[1]                        = 0xFF;
+    tx_buffer[ANT_BAT_ID_INDEX]         = 0b00010001; // bits 0:3 = Number of batteries, 4:7 = Identifier.
+    tx_buffer[ANT_BAT_TIME_LSB_INDEX]   = (uint8_t)status.operating_time;
+    tx_buffer[ANT_BAT_TIME_INDEX]       = (status.operating_time & 0x0000FF00) >> 8;
+    tx_buffer[ANT_BAT_TIME_MSB_INDEX]   = (status.operating_time & 0x00FF0000) >> 16;
+    tx_buffer[ANT_BAT_FRAC_VOLT_INDEX]  = status.fractional_volt;
+    tx_buffer[ANT_BAT_DESC_INDEX]       = status.coarse_volt |
+                                          status.status << 4 |
+                                          status.resolution << 7;
+}
+
 /**@brief   Sends current battery status (every 61 messages by spec.)
  */
 static uint32_t BatteryStatusSend(irt_battery_status_t status)
 {
-	uint8_t tx_buffer[8];
-    tx_buffer[PAGE_NUMBER_INDEX]		= ANT_PAGE_BATTERY_STATUS;
-	tx_buffer[1]						= 0xFF;
-	tx_buffer[ANT_BAT_ID_INDEX]			= 0b00010001;	// bits 0:3 = Number of batteries, 4:7 = Identifier.
-	tx_buffer[ANT_BAT_TIME_LSB_INDEX]	= (uint8_t)status.operating_time;
-	tx_buffer[ANT_BAT_TIME_INDEX]	 	= (status.operating_time & 0x0000FF00) >> 8;
-	tx_buffer[ANT_BAT_TIME_MSB_INDEX]	= (status.operating_time & 0x00FF0000) >> 16;
-	tx_buffer[ANT_BAT_FRAC_VOLT_INDEX]	= status.fractional_volt;
-	tx_buffer[ANT_BAT_DESC_INDEX]		= status.coarse_volt |
-											status.status << 4 |
-											status.resolution << 7;
-
+	uint8_t tx_buffer[TX_BUFFER_SIZE];
+	encode_battery_status_page(status, tx_buffer);
 	return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
+bool ant_fec_encode_page(uint8_t page_id, const irt_context_t * p_ctx, uint8_t out[TX_BUFFER_SIZE])
+{
+    if (out == NULL)
+    {
+        return false;
+    }
+
+    switch (page_id)
+    {
+        case USER_CONFIGURATION_PAGE:
+            return encode_user_config_page(out);
+
+        case ANT_PAGE_BATTERY_STATUS:
+            if (p_ctx == NULL)
+            {
+                return false;
+            }
+            encode_battery_status_page(p_ctx->battery_status, out);
+            return true;
+
+        case ANT_IRT_PAGE_EXTRA_INFO:
+            if (p_ctx == NULL)
+            {
+                return false;
+            }
+            encode_extra_info_page(p_ctx, out);
+            return true;
+
+        case ANT_IRT_PAGE_SETTINGS:
+            return encode_irt_settings_page(out);
+
+        case ANT_IRT_PAGE_POWER_ADJUST:
+            return encode_irt_power_adjust_page(out);
+
+        case ANT_IRT_PAGE_DIAGNOSTICS:
+            boot_diag_fill_page_f4(out);
+            return true;
+
+        case ANT_IRT_PAGE_MAG_CAL:
+            magnet_fill_page_f5(out);
+            return true;
+
+        default:
+            return false;
+    }
 }
 
 /**@brief	Processes pages responsible for setting resistance modes and 
@@ -603,7 +685,7 @@ static void HandleIRTCalibrationCommand(uint8_t* buffer)
 /**@brief   Parses user configuration and applies to the user profile.
  * 
  */
-static void HandleUserConfigurationPage(uint8_t* buffer)
+static void HandleUserConfigurationPage(const uint8_t* buffer)
 {
     bool dirty = false; 
     FEC_Page55 page55;
@@ -671,7 +753,7 @@ static void HandleUserConfigurationPage(uint8_t* buffer)
 /**@brief   Parses IRT specific settings and applies to the user profile.
  * 
  */
-static void HandleIRTSettingsPage(uint8_t* buffer) {
+static void HandleIRTSettingsPage(const uint8_t* buffer) {
     FEC_IRTSettingsPage page;
     bool dirty = false;
     bool persist = true;  // Flag whether to persist to flash or not.
@@ -743,7 +825,7 @@ static void HandleIRTSettingsPage(uint8_t* buffer) {
 /**@brief   Parses IRT specific settings for power adjust and applies to the user profile.
  * 
  */
-static void HandleIRTPowerAdjustPage(uint8_t* buffer) {
+static void HandleIRTPowerAdjustPage(const uint8_t* buffer) {
     FEC_IRTSettingsPowerAdjustPage page;
     bool dirty = false;
 
@@ -801,11 +883,51 @@ static void HandleIRTPowerAdjustPage(uint8_t* buffer) {
     }
 }
 
+/**@brief   Shared applicators reused by BLE IRT Admin Service.
+ */
+void ant_fec_apply_user_config(const uint8_t buffer[TX_BUFFER_SIZE])
+{
+    if (buffer != NULL && mp_user_profile != NULL)
+    {
+        HandleUserConfigurationPage(buffer);
+    }
+}
+
+void ant_fec_apply_irt_settings(const uint8_t buffer[TX_BUFFER_SIZE])
+{
+    if (buffer != NULL && mp_user_profile != NULL)
+    {
+        HandleIRTSettingsPage(buffer);
+    }
+}
+
+void ant_fec_apply_power_adjust(const uint8_t buffer[TX_BUFFER_SIZE])
+{
+    if (buffer != NULL && mp_user_profile != NULL)
+    {
+        HandleIRTPowerAdjustPage(buffer);
+    }
+}
+
+void ant_fec_apply_set_servo(uint8_t payload[TX_BUFFER_SIZE])
+{
+    if (payload == NULL || mp_evt_handlers == NULL || mp_evt_handlers->on_set_resistance == NULL)
+    {
+        return;
+    }
+
+    rc_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.operation = RESISTANCE_SET_SERVO_POS;
+    evt.pBuffer   = &payload[3]; /* Matches evt_buffer[ANT_BP_COMMAND_OFFSET + 2] */
+    mp_evt_handlers->on_set_resistance(evt);
+}
+
 /**@brief   Raises the set resistance event.
  */
 static void HandleSetServo(ant_evt_t * p_ant_evt) {
-    RC_EVT_SET_SERVO(p_ant_evt);
-	mp_evt_handlers->on_set_resistance(evt);
+    ANT_MESSAGE* p_mesg = (ANT_MESSAGE*)p_ant_evt->evt_buffer;
+    ant_fec_apply_set_servo(p_mesg->ANT_MESSAGE_aucPayload);
 }
 
 /**@brief   Checks if there are requested pages queued to send.

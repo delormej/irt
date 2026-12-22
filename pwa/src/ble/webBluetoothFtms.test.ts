@@ -21,8 +21,17 @@ import {
   CyclingPowerMeasurement,
 } from './bleFtmsProtocol';
 import {
+  IRT_ADMIN_CMD_CHAR_UUID,
+  IRT_ADMIN_EVT_CHAR_UUID,
+  IRT_ADMIN_SERVICE_UUID,
+  IRT_ADMIN_STATUS,
+  IrtAdminEvent,
+  encodeAdminEvent,
+} from './bleIrtAdminProtocol';
+import {
   BleGattLogEntry,
   WebBluetoothFtmsClient,
+  isExpectedDfuDisconnectError,
   isWebBluetoothFtmsSupported,
 } from './webBluetoothFtms';
 
@@ -99,15 +108,15 @@ class MockCharacteristic extends EventTarget {
 }
 
 class MockService {
-  private readonly chars = new Map<number, MockCharacteristic>();
+  private readonly chars = new Map<string, MockCharacteristic>();
 
-  addChar(uuid: number, char: MockCharacteristic): void {
-    this.chars.set(uuid, char);
+  addChar(uuid: number | string, char: MockCharacteristic): void {
+    this.chars.set(String(uuid).toLowerCase(), char);
   }
 
   async getCharacteristic(uuid: BluetoothCharacteristicUUID): Promise<BluetoothRemoteGATTCharacteristic> {
-    const num = typeof uuid === 'number' ? uuid : Number.parseInt(String(uuid), 16);
-    const found = this.chars.get(num);
+    const key = String(uuid).toLowerCase();
+    const found = this.chars.get(key);
     if (!found) {
       throw new Error(`Characteristic ${String(uuid)} not found`);
     }
@@ -118,7 +127,7 @@ class MockService {
 class MockDevice extends EventTarget {
   readonly id = 'mock-emotion-1';
   readonly name: string;
-  private readonly services = new Map<number, MockService>();
+  private readonly services = new Map<string, MockService>();
   disconnectCalls = 0;
 
   readonly gatt: {
@@ -142,8 +151,8 @@ class MockDevice extends EventTarget {
         this.gatt.connected = false;
       },
       getPrimaryService: async (uuid: BluetoothServiceUUID) => {
-        const num = typeof uuid === 'number' ? uuid : Number.parseInt(String(uuid), 16);
-        const svc = this.services.get(num);
+        const key = String(uuid).toLowerCase();
+        const svc = this.services.get(key);
         if (!svc) {
           throw new Error(`Service ${String(uuid)} not found`);
         }
@@ -152,8 +161,8 @@ class MockDevice extends EventTarget {
     };
   }
 
-  addService(uuid: number, svc: MockService): void {
-    this.services.set(uuid, svc);
+  addService(uuid: number | string, svc: MockService): void {
+    this.services.set(String(uuid).toLowerCase(), svc);
   }
 
   simulateUnexpectedDisconnect(): void {
@@ -170,18 +179,23 @@ interface MockRollerFixture {
   statusChar: MockCharacteristic;
   ibdChar: MockCharacteristic;
   cpsChar: MockCharacteristic;
+  adminCmdChar: MockCharacteristic;
+  adminEvtChar: MockCharacteristic;
   subscribeOrder: string[];
 }
 
 function createEmotionV220Fixture(options?: {
   includeFtms?: boolean;
   includeCps?: boolean;
+  includeAdmin?: boolean;
+  spinDownFeatureBit?: boolean;
   autoRespondControl?: boolean;
   failDisSerial?: boolean;
   legacyWriteOnly?: boolean;
 }): MockRollerFixture {
   const includeFtms = options?.includeFtms ?? true;
   const includeCps = options?.includeCps ?? true;
+  const includeAdmin = options?.includeAdmin ?? false;
   const autoRespondControl = options?.autoRespondControl ?? true;
   const subscribeOrder: string[] = [];
 
@@ -238,7 +252,16 @@ function createEmotionV220Fixture(options?: {
   if (includeFtms) {
     const ftms = new MockService();
     const featChar = new MockCharacteristic(FTMS_FEATURE_CHAR_UUID);
-    featChar.value = toDataView([0x80, 0x40, 0x00, 0x00, 0x0c, 0x60, 0x00, 0x00]);
+    featChar.value = toDataView([
+      0x80,
+      0x40,
+      0x00,
+      0x00,
+      0x0c,
+      options?.spinDownFeatureBit ? 0xe0 : 0x60,
+      0x00,
+      0x00,
+    ]);
     const resRangeChar = new MockCharacteristic(FTMS_RESISTANCE_RANGE_CHAR_UUID);
     resRangeChar.value = toDataView([0x00, 0x00, 0x64, 0x00, 0x01, 0x00]);
     const pwrRangeChar = new MockCharacteristic(FTMS_POWER_RANGE_CHAR_UUID);
@@ -262,6 +285,17 @@ function createEmotionV220Fixture(options?: {
     device.addService(CPS_SERVICE_UUID, cps);
   }
 
+  // IRT Admin Service (e8990001-...)
+  const adminCmdChar = new MockCharacteristic(IRT_ADMIN_CMD_CHAR_UUID);
+  const adminEvtChar = new MockCharacteristic(IRT_ADMIN_EVT_CHAR_UUID);
+  adminEvtChar.onStartNotifications = () => subscribeOrder.push('admin-0x0003');
+  if (includeAdmin) {
+    const admin = new MockService();
+    admin.addChar(IRT_ADMIN_CMD_CHAR_UUID, adminCmdChar);
+    admin.addChar(IRT_ADMIN_EVT_CHAR_UUID, adminEvtChar);
+    device.addService(IRT_ADMIN_SERVICE_UUID, admin);
+  }
+
   const requestDeviceSpy = vi.fn(async () => device as unknown as BluetoothDevice);
   const bluetooth = { requestDevice: requestDeviceSpy } as unknown as Bluetooth;
 
@@ -273,6 +307,8 @@ function createEmotionV220Fixture(options?: {
     statusChar,
     ibdChar,
     cpsChar,
+    adminCmdChar,
+    adminEvtChar,
     subscribeOrder,
   };
 }
@@ -303,7 +339,12 @@ describe('WebBluetoothFtmsClient', () => {
 
     expect(fixture.requestDeviceSpy).toHaveBeenCalledWith({
       filters: [{ services: [FTMS_SERVICE_UUID] }, { namePrefix: 'E-Motion' }],
-      optionalServices: [FTMS_SERVICE_UUID, CPS_SERVICE_UUID, DIS_SERVICE_UUID],
+      optionalServices: [
+        FTMS_SERVICE_UUID,
+        CPS_SERVICE_UUID,
+        DIS_SERVICE_UUID,
+        IRT_ADMIN_SERVICE_UUID,
+      ],
     });
     // Exact subscription ordering: 0x2AD9 FIRST, then 0x2ADA, then 0x2AD2
     expect(fixture.subscribeOrder).toEqual(['0x2AD9', '0x2ADA', '0x2AD2']);
@@ -314,6 +355,8 @@ describe('WebBluetoothFtmsClient', () => {
     expect(client.isConnected).toBe(true);
     expect(snapshot.ftmsSupported).toBe(true);
     expect(snapshot.cpsSupported).toBe(false);
+    expect(snapshot.adminSupported).toBe(false);
+    expect(client.adminSupported).toBe(false);
     expect(snapshot.hasControl).toBe(true);
     expect(snapshot.disInfo).toEqual({
       manufacturerName: 'Inside Ride',
@@ -731,5 +774,218 @@ describe('WebBluetoothFtmsClient', () => {
     // 3-byte sint16 LE: -50 = 0xFFCE -> [0x04, 0xCE, 0xFF]
     expect(fixtureNeg.ctrlChar.writes[1]).toEqual(new Uint8Array([0x04, 0xce, 0xff]));
     await clientNeg.disconnect();
+  });
+
+  it('Phase 10C: executes FTMS Op 0x13 spin-down start (7B response), Op 0x14 status, and ignore abort', async () => {
+    const fixture = createEmotionV220Fixture({
+      spinDownFeatureBit: true,
+      autoRespondControl: false,
+    });
+    const statuses: FtmsStatusEvent[] = [];
+    fixture.ctrlChar.onWrite = (payload) => {
+      queueMicrotask(() => {
+        if (payload[0] === 0x13 && payload[1] === 0x01) {
+          fixture.ctrlChar.emitValue([0x80, 0x13, 0x01, 0x05, 0x0f, 0x6d, 0x10]);
+          fixture.statusChar.emitValue([0x14, 0x01]);
+        } else {
+          fixture.ctrlChar.emitValue([0x80, payload[0], FTMS_RESULT.SUCCESS]);
+          if (payload[0] === 0x13 && payload[1] === 0x02) {
+            fixture.statusChar.emitValue([0x14, 0x03]);
+          }
+        }
+      });
+    };
+
+    const client = new WebBluetoothFtmsClient(
+      { onStatus: (s) => statuses.push(s) },
+      { bluetooth: fixture.bluetooth },
+    );
+    const snap = await client.connect();
+    expect(snap.features?.spinDownSupported).toBe(true);
+    expect(snap.adminSupported).toBe(false);
+
+    const startRsp = await client.startSpinDown();
+    expect(startRsp.success).toBe(true);
+    expect(startRsp.targetSpeedLowKmh).toBe(38.45);
+    expect(startRsp.targetSpeedHighKmh).toBe(42.05);
+    expect(fixture.ctrlChar.writes[1]).toEqual(new Uint8Array([0x13, 0x01]));
+
+    fixture.statusChar.emitValue([0x14, 0x04]);
+    await client.abortSpinDown();
+    expect(fixture.ctrlChar.writes[2]).toEqual(new Uint8Array([0x13, 0x02]));
+
+    expect(statuses.map((s) => (s.kind === 'spin_down_status' ? s.status : s.kind))).toEqual([
+      'requested',
+      'stop_pedaling',
+      'error',
+    ]);
+    await client.disconnect();
+  });
+
+  it('Phase 10D: discovers Admin Service, serializes 0x0002 FIFO, matches 0x46 byte 6, and forwards stream events', async () => {
+    const fixture = createEmotionV220Fixture({ includeAdmin: true, spinDownFeatureBit: true });
+    const receivedEvents: IrtAdminEvent[] = [];
+    const logs: BleGattLogEntry[] = [];
+    let seq = 0;
+
+    // Emit unsolicited 0xF4 automatically on CCCD enable
+    const origStart = fixture.adminEvtChar.onStartNotifications;
+    fixture.adminEvtChar.onStartNotifications = () => {
+      origStart?.();
+      queueMicrotask(() => {
+        fixture.adminEvtChar.emitValue(
+          encodeAdminEvent(
+            IRT_ADMIN_STATUS.DATA_PAGE,
+            seq++,
+            new Uint8Array([0xf4, 0x02, 0x04, 0x00, 0x00, 0x00, 0x00, 0x05]),
+          ),
+        );
+      });
+    };
+
+    const pendingResponders: Array<() => void> = [];
+    fixture.adminCmdChar.onWrite = (payload) => {
+      pendingResponders.push(() => {
+        if (payload[0] === 0x46) {
+          // Send an unrelated 0xF1 stream packet first to prove byte-6 matching ignores it
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(
+              IRT_ADMIN_STATUS.DATA_PAGE,
+              seq++,
+              new Uint8Array([0xf1, 0xd0, 0x07, 0x00, 0x40, 0x01, 0x00, 0x1e]),
+            ),
+          );
+          const reqPage = payload[6];
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(
+              IRT_ADMIN_STATUS.DATA_PAGE,
+              seq++,
+              new Uint8Array([reqPage, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]),
+            ),
+          );
+        } else {
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(IRT_ADMIN_STATUS.ACK_OK, seq++, payload),
+          );
+        }
+      });
+    };
+
+    const client = new WebBluetoothFtmsClient(
+      {
+        onAdminEvent: (evt) => receivedEvents.push(evt),
+        onGattLog: (entry) => logs.push(entry),
+      },
+      { bluetooth: fixture.bluetooth },
+    );
+
+    const snap = await client.connect();
+    expect(snap.adminSupported).toBe(true);
+    expect(client.adminSupported).toBe(true);
+    expect(fixture.subscribeOrder).toEqual(['0x2AD9', '0x2ADA', '0x2AD2', 'admin-0x0003']);
+    await vi.waitFor(() => expect(receivedEvents.some((e) => e.pageId === 0xf4)).toBe(true));
+
+    // Queue two concurrent Admin commands and verify strict FIFO ordering
+    const pReq = client.requestAdminPage(0xf2);
+    const pBlink = client.sendAdminPage(
+      new Uint8Array([0xf0, 0x66, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+    );
+
+    await vi.waitFor(() => expect(fixture.adminCmdChar.writes.length).toBe(1));
+    expect(fixture.adminCmdChar.writes[0][0]).toBe(0x46);
+    expect(fixture.adminCmdChar.writes[0][6]).toBe(0xf2);
+    expect(pendingResponders).toHaveLength(1);
+
+    pendingResponders.shift()!();
+    const rReq = await pReq;
+    expect(rReq.status).toBe(IRT_ADMIN_STATUS.DATA_PAGE);
+    expect(rReq.pageId).toBe(0xf2);
+
+    await vi.waitFor(() => expect(fixture.adminCmdChar.writes.length).toBe(2));
+    expect(fixture.adminCmdChar.writes[1][0]).toBe(0xf0);
+    expect(fixture.adminCmdChar.writes[1][1]).toBe(0x66);
+    pendingResponders.shift()!();
+    const rBlink = await pBlink;
+    expect(rBlink.status).toBe(IRT_ADMIN_STATUS.ACK_OK);
+
+    expect(receivedEvents.some((e) => e.pageId === 0xf1)).toBe(true);
+    expect(logs.some((l) => l.charUuid === IRT_ADMIN_CMD_CHAR_UUID && l.direction === 'TX')).toBe(
+      true,
+    );
+    expect(
+      logs.some((l) => l.charUuid === IRT_ADMIN_EVT_CHAR_UUID && l.direction === 'NOTIFY'),
+    ).toBe(true);
+
+    await client.disconnect();
+  });
+
+  it('Phase 10D: rejects ERR_BUSY_CALIBRATING and tolerates immediate disconnect on 0xF0:0x64 DFU', async () => {
+    const fixture = createEmotionV220Fixture({ includeAdmin: true });
+    fixture.adminCmdChar.onWrite = (payload) => {
+      if (payload[0] === 0xf0 && payload[1] === 0x61) {
+        queueMicrotask(() => {
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(IRT_ADMIN_STATUS.ERR_BUSY_CALIBRATING, 1, payload),
+          );
+        });
+      } else if (payload[0] === 0xf0 && payload[1] === 0x64) {
+        // Simulate immediate reboot disconnect before ACK_OK notification arrives
+        queueMicrotask(() => {
+          fixture.device.simulateUnexpectedDisconnect();
+        });
+      }
+    };
+
+    const onDisconnect = vi.fn();
+    const client = new WebBluetoothFtmsClient({ onDisconnect }, { bluetooth: fixture.bluetooth });
+    await client.connect();
+
+    await expect(
+      client.sendAdminPage(new Uint8Array([0xf0, 0x61, 0xff, 0xd0, 0x07, 0xff, 0xff, 0xff])),
+    ).rejects.toThrow(/Busy calibrating.*0x04/i);
+
+    const dfuAck = await client.sendAdminPage(
+      new Uint8Array([0xf0, 0x64, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+    );
+    expect(dfuAck.status).toBe(IRT_ADMIN_STATUS.ACK_OK);
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(client.isConnected).toBe(false);
+  });
+
+  it('Phase 10D: restricts tolerateDisconnect synthetic ACK_OK to disconnect errors and unexpected disconnects', async () => {
+    expect(isExpectedDfuDisconnectError(new DOMException('GATT gone', 'NetworkError'))).toBe(true);
+    expect(isExpectedDfuDisconnectError(new DOMException('Aborted', 'AbortError'))).toBe(true);
+    expect(isExpectedDfuDisconnectError(new Error('GATT Server is disconnected'))).toBe(true);
+    expect(isExpectedDfuDisconnectError(new DOMException('Nope', 'NotSupportedError'))).toBe(false);
+    expect(isExpectedDfuDisconnectError(new DOMException('Blocked', 'SecurityError'))).toBe(false);
+    expect(isExpectedDfuDisconnectError(new Error('Permission denied'))).toBe(false);
+    expect(isExpectedDfuDisconnectError(new RangeError('bad len'))).toBe(false);
+    expect(isExpectedDfuDisconnectError(new TypeError('bad type'))).toBe(false);
+
+    // 1. NotSupportedError during 0xF0:0x64 write MUST reject, not synthesize ACK_OK
+    const fixtureErr = createEmotionV220Fixture({ includeAdmin: true });
+    fixtureErr.adminCmdChar.onWrite = async () => {
+      throw new DOMException('Write not supported', 'NotSupportedError');
+    };
+    const clientErr = new WebBluetoothFtmsClient({}, { bluetooth: fixtureErr.bluetooth });
+    await clientErr.connect();
+    await expect(
+      clientErr.sendAdminPage(new Uint8Array([0xf0, 0x64, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])),
+    ).rejects.toThrow(/not supported/i);
+    await clientErr.disconnect();
+
+    // 2. Explicit user disconnect() while 0xF0:0x64 is pending MUST reject, not synthesize ACK_OK
+    const fixtureDisc = createEmotionV220Fixture({ includeAdmin: true });
+    fixtureDisc.adminCmdChar.onWrite = () => {
+      // Never respond; wait for explicit disconnect()
+    };
+    const clientDisc = new WebBluetoothFtmsClient({}, { bluetooth: fixtureDisc.bluetooth });
+    await clientDisc.connect();
+    const pendingDfu = clientDisc.sendAdminPage(
+      new Uint8Array([0xf0, 0x64, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+    );
+    await vi.waitFor(() => expect(fixtureDisc.adminCmdChar.writes.length).toBe(1));
+    await clientDisc.disconnect();
+    await expect(pendingDfu).rejects.toThrow(/disconnected/i);
   });
 });

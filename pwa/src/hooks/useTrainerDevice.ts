@@ -26,6 +26,8 @@ export interface TrainerCapabilities {
   canMoveServo: boolean;
   hasExtraInfo: boolean;
   canSpinDown: boolean;
+  canSpinDownMagOn: boolean;
+  canSkipWarmup: boolean;
   canReadWriteSettings: boolean;
   canReadBootDiag: boolean;
   canPowerControl: boolean;
@@ -55,6 +57,9 @@ export function resolveInitialTransportMode(opts: {
 export function deriveTrainerCapabilities(opts: {
   mode: TransportMode;
   bleFtmsSupported: boolean;
+  bleAdminSupported?: boolean;
+  bleSpinDownSupported?: boolean;
+  bleHasControl?: boolean;
   swRevision?: string;
 }): TrainerCapabilities {
   if (opts.mode === 'ant') {
@@ -70,6 +75,8 @@ export function deriveTrainerCapabilities(opts: {
       canMoveServo: true,
       hasExtraInfo: true,
       canSpinDown: true,
+      canSpinDownMagOn: true,
+      canSkipWarmup: true,
       canReadWriteSettings: true,
       canReadBootDiag: true,
       canPowerControl: true,
@@ -78,6 +85,9 @@ export function deriveTrainerCapabilities(opts: {
   }
 
   const ftms = opts.bleFtmsSupported;
+  const admin = Boolean(opts.bleAdminSupported);
+  const hasFtmsControl = opts.bleHasControl ?? false;
+  const ftmsSpinDown = ftms && Boolean(opts.bleSpinDownSupported) && hasFtmsControl;
   return {
     canControlErg: ftms,
     canControlSim: ftms,
@@ -86,13 +96,15 @@ export function deriveTrainerCapabilities(opts: {
     canControlBasicResistance: ftms,
     canControlPauseResume: ftms,
     canSetWheelCircumference: ftms,
-    canMoveServo: false,
-    hasExtraInfo: false,
-    canSpinDown: false,
-    canReadWriteSettings: false,
-    canReadBootDiag: false,
-    canPowerControl: false,
-    canTriggerDfuOverTransport: false,
+    canMoveServo: admin,
+    hasExtraInfo: admin,
+    canSpinDown: admin || ftmsSpinDown,
+    canSpinDownMagOn: admin,
+    canSkipWarmup: admin,
+    canReadWriteSettings: admin,
+    canReadBootDiag: admin,
+    canPowerControl: admin,
+    canTriggerDfuOverTransport: admin,
   };
 }
 
@@ -222,9 +234,21 @@ export function useTrainerDevice() {
       deriveTrainerCapabilities({
         mode: transportMode,
         bleFtmsSupported: ble.ftmsSupported,
+        bleAdminSupported: ble.adminSupported,
+        bleSpinDownSupported: ble.features?.spinDownSupported === true,
+        bleHasControl: ble.hasControl,
         swRevision: isBle ? ble.productInfo?.swRevision : ant.productInfo?.swRevision,
       }),
-    [transportMode, ble.ftmsSupported, ble.productInfo?.swRevision, ant.productInfo?.swRevision, isBle],
+    [
+      transportMode,
+      ble.ftmsSupported,
+      ble.adminSupported,
+      ble.features?.spinDownSupported,
+      ble.hasControl,
+      ble.productInfo?.swRevision,
+      ant.productInfo?.swRevision,
+      isBle,
+    ],
   );
 
   const bleActiveDevice = useMemo<ActiveDevice | null>(() => {
@@ -309,7 +333,7 @@ export function useTrainerDevice() {
     error: isBle ? ble.error : ant.error,
 
     telemetry: isBle ? ble.telemetry : ant.telemetry,
-    extraInfo: isBle ? null : ant.extraInfo,
+    extraInfo: isBle ? ble.extraInfo : ant.extraInfo,
     trainerMode: isBle ? ble.trainerMode : antTrainerMode,
     ergTargetW: isBle ? ble.ergTargetW : antErgTargetW,
     trainerPaused: isBle ? ble.trainerPaused : false,
@@ -320,6 +344,25 @@ export function useTrainerDevice() {
 
     productInfo: isBle ? ble.productInfo : ant.productInfo,
     manufacturerInfo: isBle ? ble.manufacturerInfo : ant.manufacturerInfo,
+    batteryStatus: isBle ? ble.batteryStatus : ant.batteryStatus,
+    fecSettings: isBle ? ble.fecSettings : ant.fecSettings,
+    fecUserConfig: isBle ? ble.fecUserConfig : ant.fecUserConfig,
+    fecPowerAdjust: isBle ? ble.fecPowerAdjust : ant.fecPowerAdjust,
+    fecMagCal: isBle ? ble.fecMagCal : ant.fecMagCal,
+    bootDiagnostics: isBle ? ble.bootDiagnostics : ant.bootDiagnostics,
+    rebootDetectedInSession: isBle ? ble.rebootDetectedInSession : ant.rebootDetectedInSession,
+
+    spinDownStage: isBle ? ble.spinDownStage : ant.spinDownStage,
+    spinDownMode: isBle ? ble.spinDownMode : ant.spinDownMode,
+    spinDownProgress: isBle ? ble.spinDownProgress : ant.spinDownProgress,
+    spinDownResponse: isBle ? ble.spinDownResponse : ant.spinDownResponse,
+    spinDownRefreshingSettings: isBle
+      ? ble.spinDownRefreshingSettings
+      : ant.spinDownRefreshingSettings,
+    spinDownPreviousRr: isBle ? ble.spinDownPreviousRr : ant.spinDownPreviousRr,
+    spinDownPreviousKGap: isBle ? ble.spinDownPreviousKGap : ant.spinDownPreviousKGap,
+    spinDownTargetSpeedRangeKmh: isBle ? ble.spinDownTargetSpeedRangeKmh : null,
+    warmupTicks: isBle ? ble.warmupTicks : ant.warmupTicks,
 
     recording: isBle ? ble.recording : ant.recording,
     recordingMode: isBle ? ble.recordingMode : ant.recordingMode,
@@ -335,6 +378,22 @@ export function useTrainerDevice() {
     setTrackResistance: isBle ? ble.setTrackResistance : ant.setTrackResistance,
     setSimulation: isBle ? ble.setSimulation : ant.setSimulation,
     setWheelCircumference,
+    moveServo: isBle ? ble.moveServo : ant.moveServo,
+    blinkLed: isBle ? ble.blinkLed : ant.blinkLed,
+    enterDfu: isBle ? ble.enterDfu : ant.enterDfu,
+    putDeviceToSleep: isBle ? ble.putDeviceToSleep : ant.putDeviceToSleep,
+    toggleBatteryCharger: isBle ? ble.toggleBatteryCharger : ant.toggleBatteryCharger,
+    toggleBgScanning: isBle ? ble.toggleBgScanning : ant.toggleBgScanning,
+    startMagOffSpinDown: isBle ? ble.startMagOffSpinDown : ant.startMagOffSpinDown,
+    startMagOnKGapSpinDown: isBle ? ble.startMagOnKGapSpinDown : ant.startMagOnKGapSpinDown,
+    abortSpinDown: isBle ? ble.abortSpinDown : ant.abortSpinDown,
+    clearSpinDownResult: isBle ? ble.clearSpinDownResult : ant.clearSpinDownResult,
+    readAllCalibration: isBle ? ble.readAllCalibration : ant.readAllCalibration,
+    writeFecSettings: isBle ? ble.writeFecSettings : ant.writeFecSettings,
+    writeFecGapOffset: isBle ? ble.writeFecGapOffset : ant.writeFecGapOffset,
+    writeFecPowerAdjust: isBle ? ble.writeFecPowerAdjust : ant.writeFecPowerAdjust,
+    writeFecUserConfig: isBle ? ble.writeFecUserConfig : ant.writeFecUserConfig,
+    restoreSettingsBackup: isBle ? ble.restoreSettingsBackup : ant.restoreSettingsBackup,
     startOrResume,
     pauseTrainer,
     stopTrainer,

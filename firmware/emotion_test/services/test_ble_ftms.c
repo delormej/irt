@@ -20,12 +20,12 @@ static void assert_bytes_equal(CuTest * tc,
 static void test_encode_features_and_ranges(CuTest * tc)
 {
     uint8_t feat[BLE_FTMS_FEATURE_LEN];
-    const uint8_t exp_feat[8] = { 0x80, 0x40, 0x00, 0x00, 0x0C, 0x60, 0x00, 0x00 };
+    const uint8_t exp_feat[8] = { 0x80, 0x40, 0x00, 0x00, 0x0C, 0xE0, 0x00, 0x00 };
     CuAssertIntEquals(tc, 8, (int)ble_ftms_encode_features(feat));
     assert_bytes_equal(tc, exp_feat, feat, sizeof(exp_feat));
-    /* Explicitly confirm Cadence Bit 1 = 0 and Spin Down Bit 15 = 0 */
+    /* Explicitly confirm Cadence Bit 1 = 0 and Spin Down Bit 15 = 1 */
     CuAssertIntEquals(tc, 0, (int)(feat[0] & (1u << 1)));
-    CuAssertIntEquals(tc, 0, (int)(feat[5] & (1u << 7)));
+    CuAssertTrue(tc, (feat[5] & (1u << 7)) != 0u);
 
     uint8_t res[BLE_FTMS_RES_RANGE_LEN];
     const uint8_t exp_res[6] = { 0x00, 0x00, 0x64, 0x00, 0x01, 0x00 };
@@ -357,7 +357,7 @@ static void test_ctrl_pt_wheel_circumference(CuTest * tc)
     CuAssertIntEquals(tc, BLE_FTMS_RSP_INVALID_PARAMETER, (int)result);
 }
 
-/* GV-15a/b: Unsupported opcodes (0x13 Spin Down, 0x99) & len==0 silent ignore */
+/* GV-15a/b: Unsupported opcodes (e.g. 0x99) & len==0 silent ignore */
 static void test_ctrl_pt_unsupported_and_empty(CuTest * tc)
 {
     ble_ftms_cmd_t cmd;
@@ -365,18 +365,11 @@ static void test_ctrl_pt_unsupported_and_empty(CuTest * tc)
     uint8_t result = 0u;
     uint8_t rsp[BLE_FTMS_CTRL_RSP_LEN];
 
-    /* GV-15a: Op 0x13 and 0x99 rejected with 0x02 regardless of has_control */
-    const uint8_t spin_down[] = { 0x13, 0x01 };
+    /* GV-15a: Unknown op 0x99 rejected with 0x02 regardless of has_control */
     const uint8_t unknown[]   = { 0x99 };
 
     for (int ctrl = 0; ctrl <= 1; ctrl++)
     {
-        CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(spin_down, sizeof(spin_down), ctrl != 0, false, &cmd, &req_op, &result));
-        CuAssertIntEquals(tc, BLE_FTMS_RSP_OP_CODE_NOT_SUPPORTED, (int)result);
-        ble_ftms_encode_ctrl_rsp(req_op, result, rsp);
-        const uint8_t exp_13[3] = { 0x80, 0x13, 0x02 };
-        assert_bytes_equal(tc, exp_13, rsp, 3);
-
         CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(unknown, sizeof(unknown), ctrl != 0, false, &cmd, &req_op, &result));
         CuAssertIntEquals(tc, BLE_FTMS_RSP_OP_CODE_NOT_SUPPORTED, (int)result);
         ble_ftms_encode_ctrl_rsp(req_op, result, rsp);
@@ -387,6 +380,139 @@ static void test_ctrl_pt_unsupported_and_empty(CuTest * tc)
     /* GV-15b: len == 0 returns false (silent ignore) */
     CuAssertTrue(tc, !ble_ftms_decode_ctrl_pt(unknown, 0u, true, false, &cmd, &req_op, &result));
     CuAssertTrue(tc, !ble_ftms_decode_ctrl_pt(NULL, 1u, true, false, &cmd, &req_op, &result));
+}
+
+/* Phase 10C: Op 0x13 Spin Down Control (Start 7B response, Ignore during cal, errors) */
+static void test_ctrl_pt_spin_down(CuTest * tc)
+{
+    ble_ftms_cmd_t cmd;
+    uint8_t req_op = 0u;
+    uint8_t result = 0u;
+    uint8_t rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
+    uint8_t status[BLE_FTMS_STATUS_MAX_LEN];
+
+    /* Verify integer target speed window derived from 11180 +/- 500 mm/s */
+    CuAssertIntEquals(tc, 3845, (int)BLE_FTMS_SPIN_DOWN_SPEED_LOW_001KMH);
+    CuAssertIntEquals(tc, 4205, (int)BLE_FTMS_SPIN_DOWN_SPEED_HIGH_001KMH);
+
+    /* Start (0x13 0x01) when idle & controlled -> 7 B indication with 3845..4205 */
+    const uint8_t start_cmd[] = { 0x13, 0x01 };
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(start_cmd, sizeof(start_cmd), true, false, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_OP_SPIN_DOWN_CONTROL, (int)req_op);
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_SUCCESS, (int)result);
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_START, (int)cmd.params.spin_down_param);
+    CuAssertIntEquals(tc, 7, (int)ble_ftms_encode_ctrl_rsp_for_cmd(req_op, result, &cmd, rsp));
+    const uint8_t exp_start[7] = { 0x80, 0x13, 0x01, 0x05, 0x0F, 0x6D, 0x10 };
+    assert_bytes_equal(tc, exp_start, rsp, 7);
+    /* Status is edge-triggered from calibration state, NOT immediate via status_for_cmd */
+    CuAssertIntEquals(tc, 0, (int)ble_ftms_encode_status_for_cmd(&cmd, status));
+
+    /* Start without control -> 0x05 (3 B) */
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(start_cmd, sizeof(start_cmd), false, false, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_CONTROL_NOT_PERMITTED, (int)result);
+    CuAssertIntEquals(tc, 3, (int)ble_ftms_encode_ctrl_rsp_for_cmd(req_op, result, &cmd, rsp));
+    const uint8_t exp_unauth[3] = { 0x80, 0x13, 0x05 };
+    assert_bytes_equal(tc, exp_unauth, rsp, 3);
+
+    /* Start while already calibrating -> 0x04 (3 B) */
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(start_cmd, sizeof(start_cmd), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_OPERATION_FAILED, (int)result);
+    CuAssertIntEquals(tc, 3, (int)ble_ftms_encode_ctrl_rsp_for_cmd(req_op, result, &cmd, rsp));
+    const uint8_t exp_busy[3] = { 0x80, 0x13, 0x04 };
+    assert_bytes_equal(tc, exp_busy, rsp, 3);
+
+    /* Ignore (0x13 0x02) allowed while calibrating (incl. ANT+-initiated) -> 0x01 (3 B) */
+    const uint8_t ignore_cmd[] = { 0x13, 0x02 };
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(ignore_cmd, sizeof(ignore_cmd), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_SUCCESS, (int)result);
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_IGNORE, (int)cmd.params.spin_down_param);
+    CuAssertIntEquals(tc, 3, (int)ble_ftms_encode_ctrl_rsp_for_cmd(req_op, result, &cmd, rsp));
+    const uint8_t exp_ignore[3] = { 0x80, 0x13, 0x01 };
+    assert_bytes_equal(tc, exp_ignore, rsp, 3);
+
+    /* Ignore idle & controlled -> 0x01 (3 B); without control -> 0x05 */
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(ignore_cmd, sizeof(ignore_cmd), true, false, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_SUCCESS, (int)result);
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(ignore_cmd, sizeof(ignore_cmd), false, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_CONTROL_NOT_PERMITTED, (int)result);
+
+    /* Invalid lengths & params -> 0x03 (precedes cal_active guard) */
+    const uint8_t bad_short[] = { 0x13 };
+    const uint8_t bad_long[]  = { 0x13, 0x01, 0x00 };
+    const uint8_t bad_zero[]  = { 0x13, 0x00 };
+    const uint8_t bad_three[] = { 0x13, 0x03 };
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(bad_short, sizeof(bad_short), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_INVALID_PARAMETER, (int)result);
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(bad_long, sizeof(bad_long), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_INVALID_PARAMETER, (int)result);
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(bad_zero, sizeof(bad_zero), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_INVALID_PARAMETER, (int)result);
+    CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(bad_three, sizeof(bad_three), true, true, &cmd, &req_op, &result));
+    CuAssertIntEquals(tc, BLE_FTMS_RSP_INVALID_PARAMETER, (int)result);
+}
+
+/* Phase 10C: Op 0x14 Spin Down Status encoding and edge-triggered transition tracking */
+static void test_spindown_status_and_transitions(CuTest * tc)
+{
+    uint8_t out[BLE_FTMS_STATUS_MAX_LEN];
+    const uint8_t exp_req[2]  = { 0x14, 0x01 };
+    const uint8_t exp_ok[2]   = { 0x14, 0x02 };
+    const uint8_t exp_err[2]  = { 0x14, 0x03 };
+    const uint8_t exp_stop[2] = { 0x14, 0x04 };
+
+    CuAssertIntEquals(tc, 2, (int)ble_ftms_encode_status_spindown(BLE_FTMS_SPIN_DOWN_STATUS_REQUESTED, out));
+    assert_bytes_equal(tc, exp_req, out, 2);
+    CuAssertIntEquals(tc, 2, (int)ble_ftms_encode_status_spindown(BLE_FTMS_SPIN_DOWN_STATUS_SUCCESS, out));
+    assert_bytes_equal(tc, exp_ok, out, 2);
+    CuAssertIntEquals(tc, 2, (int)ble_ftms_encode_status_spindown(BLE_FTMS_SPIN_DOWN_STATUS_ERROR, out));
+    assert_bytes_equal(tc, exp_err, out, 2);
+    CuAssertIntEquals(tc, 2, (int)ble_ftms_encode_status_spindown(BLE_FTMS_SPIN_DOWN_STATUS_STOP_PEDALING, out));
+    assert_bytes_equal(tc, exp_stop, out, 2);
+
+    uint8_t prev = BLE_FTMS_CAL_STAGE_IDLE;
+    bool term_sent = false;
+
+    /* Normal full cycle: IDLE -> REQUESTED -> REQUESTED (no dup) -> STOP_PEDALING -> RESPONDING(ok) -> IDLE */
+    CuAssertIntEquals(tc, 0, (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_REQUESTED,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_REQUESTED, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_REQUESTED, false));
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_STOP_PEDALING,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_STOP_PEDALING, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_STOP_PEDALING, false));
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_SUCCESS,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_RESPONDING, true));
+    /* Repeated responding ticks must NOT duplicate 0x02 */
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_RESPONDING, true));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
+
+    /* Abort/failure path: REQUESTED -> RESPONDING(fail) -> IDLE */
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_REQUESTED,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_REQUESTED, false));
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_ERROR,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_RESPONDING, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_RESPONDING, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
+
+    /* Direct IDLE -> RESPONDING(fail) (zero-offset reject) */
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_ERROR,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_RESPONDING, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
+
+    /* Direct active -> IDLE without RESPONDING must emit ERROR (0x03) */
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_REQUESTED,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_REQUESTED, false));
+    CuAssertIntEquals(tc, BLE_FTMS_SPIN_DOWN_STATUS_ERROR,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
+    CuAssertIntEquals(tc, 0,
+                      (int)ble_ftms_spindown_transition(&prev, &term_sent, BLE_FTMS_CAL_STAGE_IDLE, false));
 }
 
 /* GV-16: Calibration-active guard precedence */
@@ -420,57 +546,79 @@ static void test_ctrl_pt_calibration_guard(CuTest * tc)
     CuAssertIntEquals(tc, BLE_FTMS_RSP_SUCCESS, (int)result);
 }
 
-/* GV-17: 1-deep indication queue pacing, coalescing, stash, and reset */
+/* GV-17: 1-deep variable-length (3 B / 7 B) indication queue pacing, coalescing, stash, and reset */
 static void test_ind_queue_pacing_and_reset(CuTest * tc)
 {
     ble_ftms_ind_queue_t q;
-    uint8_t rsp[BLE_FTMS_CTRL_RSP_LEN];
+    uint8_t rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
+    uint8_t rsp_len = 0u;
+    const uint8_t in_1[3] = { 0x80, 0x00, 0x01 };
+    const uint8_t in_2[3] = { 0x80, 0x05, 0x01 };
+    const uint8_t in_3[7] = { 0x80, 0x13, 0x01, 0x05, 0x0F, 0x6D, 0x10 };
+
+    CuAssertIntEquals(tc, 10, (int)sizeof(ble_ftms_ind_queue_t));
 
     ble_ftms_ind_queue_reset(&q);
     CuAssertTrue(tc, !q.ind_pending);
     CuAssertTrue(tc, !q.has_queued);
+    CuAssertIntEquals(tc, 0, (int)q.queued_len);
 
-    /* Push 80 00 01 when idle -> TX immediately */
-    CuAssertTrue(tc, ble_ftms_ind_queue_prepare(&q, 0x00, 0x01, rsp));
-    const uint8_t exp_1[3] = { 0x80, 0x00, 0x01 };
-    assert_bytes_equal(tc, exp_1, rsp, 3);
+    /* Push 80 00 01 (3 B) when idle -> TX immediately */
+    CuAssertTrue(tc, ble_ftms_ind_queue_prepare(&q, in_1, sizeof(in_1), rsp, &rsp_len));
+    CuAssertIntEquals(tc, 3, (int)rsp_len);
+    assert_bytes_equal(tc, in_1, rsp, 3);
     ble_ftms_ind_queue_mark_sent(&q);
     CuAssertTrue(tc, q.ind_pending);
 
-    /* Push 80 05 01 when busy -> queued */
-    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, 0x05, 0x01, rsp));
+    /* Push 80 05 01 (3 B) when busy -> queued */
+    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, in_2, sizeof(in_2), rsp, &rsp_len));
     CuAssertTrue(tc, q.has_queued);
+    CuAssertIntEquals(tc, 3, (int)q.queued_len);
 
-    /* Push 80 04 01 when busy -> coalesced into 1-deep slot */
-    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, 0x04, 0x01, rsp));
+    /* Push 7 B spin-down response when busy -> coalesced into 1-deep slot */
+    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, in_3, sizeof(in_3), rsp, &rsp_len));
     CuAssertTrue(tc, q.has_queued);
+    CuAssertIntEquals(tc, 7, (int)q.queued_len);
 
-    /* HVC #1 -> pops coalesced 80 04 01 */
-    CuAssertTrue(tc, ble_ftms_ind_queue_on_hvc(&q, rsp));
-    const uint8_t exp_2[3] = { 0x80, 0x04, 0x01 };
-    assert_bytes_equal(tc, exp_2, rsp, 3);
+    /* HVC #1 -> pops coalesced 7 B spin-down response */
+    CuAssertTrue(tc, ble_ftms_ind_queue_on_hvc(&q, rsp, &rsp_len));
+    CuAssertIntEquals(tc, 7, (int)rsp_len);
+    assert_bytes_equal(tc, in_3, rsp, 7);
     CuAssertTrue(tc, !q.ind_pending);
     CuAssertTrue(tc, !q.has_queued);
+    CuAssertIntEquals(tc, 0, (int)q.queued_len);
     ble_ftms_ind_queue_mark_sent(&q);
 
     /* HVC #2 -> idle */
-    CuAssertTrue(tc, !ble_ftms_ind_queue_on_hvc(&q, rsp));
+    CuAssertTrue(tc, !ble_ftms_ind_queue_on_hvc(&q, rsp, &rsp_len));
     CuAssertTrue(tc, !q.ind_pending);
     CuAssertTrue(tc, !q.has_queued);
 
-    /* Stash path on NRF_ERROR_BUSY -> flushed on next HVC */
-    const uint8_t busy_rsp[3] = { 0x80, 0x11, 0x01 };
-    ble_ftms_ind_queue_stash(&q, busy_rsp);
+    /* Stash path on NRF_ERROR_BUSY (7 B) -> flushed on next HVC */
+    ble_ftms_ind_queue_stash(&q, in_3, sizeof(in_3));
     CuAssertTrue(tc, q.ind_pending);
     CuAssertTrue(tc, q.has_queued);
-    CuAssertTrue(tc, ble_ftms_ind_queue_on_hvc(&q, rsp));
-    assert_bytes_equal(tc, busy_rsp, rsp, 3);
+    CuAssertIntEquals(tc, 7, (int)q.queued_len);
+    CuAssertTrue(tc, ble_ftms_ind_queue_on_hvc(&q, rsp, &rsp_len));
+    CuAssertIntEquals(tc, 7, (int)rsp_len);
+    assert_bytes_equal(tc, in_3, rsp, 7);
+
+    /* Stash 3 B over previous slot -> length shrinks back to 3 B */
+    ble_ftms_ind_queue_stash(&q, in_2, sizeof(in_2));
+    CuAssertTrue(tc, ble_ftms_ind_queue_on_hvc(&q, rsp, &rsp_len));
+    CuAssertIntEquals(tc, 3, (int)rsp_len);
+    assert_bytes_equal(tc, in_2, rsp, 3);
+
+    /* Invalid lengths (0, >7) rejected cleanly */
+    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, in_3, 0u, rsp, &rsp_len));
+    CuAssertTrue(tc, !ble_ftms_ind_queue_prepare(&q, in_3, 8u, rsp, &rsp_len));
 
     /* reset() clears all state */
-    ble_ftms_ind_queue_stash(&q, busy_rsp);
+    ble_ftms_ind_queue_stash(&q, in_3, sizeof(in_3));
     ble_ftms_ind_queue_reset(&q);
     CuAssertTrue(tc, !q.ind_pending);
     CuAssertTrue(tc, !q.has_queued);
+    CuAssertIntEquals(tc, 0, (int)q.queued_len);
 }
 
 /* GV-18: Verify exact advdata (30/31 B) and scanrsp (8 B release / 26 B NUS) wire layout */
@@ -551,6 +699,8 @@ CuSuite * cu_getsuite_ble_ftms(void)
     SUITE_ADD_TEST(suite, test_ctrl_pt_simulation_params);
     SUITE_ADD_TEST(suite, test_ctrl_pt_wheel_circumference);
     SUITE_ADD_TEST(suite, test_ctrl_pt_unsupported_and_empty);
+    SUITE_ADD_TEST(suite, test_ctrl_pt_spin_down);
+    SUITE_ADD_TEST(suite, test_spindown_status_and_transitions);
     SUITE_ADD_TEST(suite, test_ctrl_pt_calibration_guard);
     SUITE_ADD_TEST(suite, test_ind_queue_pacing_and_reset);
     SUITE_ADD_TEST(suite, test_adv_and_scanrsp_byte_budget);

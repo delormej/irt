@@ -8,6 +8,8 @@ import {
   FTMS_CP_OP,
   FTMS_RESULT,
   FTMS_RESULT_LABELS,
+  FTMS_SPIN_DOWN_CTRL,
+  FTMS_SPIN_DOWN_STATUS,
   FTMS_STATUS_OP,
   FTMS_STOP_PAUSE,
   FTMS_WHEEL_CIRCUMFERENCE_MAX_MM,
@@ -23,6 +25,7 @@ import {
   encodeRequestControl,
   encodeReset,
   encodeSimulationParams,
+  encodeSpinDownControl,
   encodeStartResume,
   encodeStopPause,
   encodeTargetPower,
@@ -469,5 +472,62 @@ describe('bleFtmsProtocol — Generic FTMS Table 4.9, CPS 0x2A63, DIS 0x180A & F
     expect(formatShortUuid('00001530-6972-4d30-a1b2-496e73696465')).toBe(
       '00001530-6972-4d30-a1b2-496e73696465',
     );
+  });
+
+  it('Phase 10C: decodes 0x2ACC bit 15, encodes Op 0x13, decodes 7B response & Op 0x14 status', () => {
+    // Target features 0x0000E00C (bits 2, 3, 13, 14, 15) -> LE 0C E0 00 00
+    const feat = decodeFtmsFeatures(bytes(0x80, 0x40, 0x00, 0x00, 0x0c, 0xe0, 0x00, 0x00));
+    expect(feat.targetFeaturesRaw).toBe(0x0000e00c);
+    expect(feat.spinDownSupported).toBe(true);
+    expect(feat.wheelCircumferenceSupported).toBe(true);
+
+    // Op 0x13 Start / Ignore
+    expect(encodeSpinDownControl('start')).toEqual(
+      bytes(FTMS_CP_OP.SPIN_DOWN_CONTROL, FTMS_SPIN_DOWN_CTRL.START),
+    );
+    expect(encodeSpinDownControl('ignore')).toEqual(
+      bytes(FTMS_CP_OP.SPIN_DOWN_CONTROL, FTMS_SPIN_DOWN_CTRL.IGNORE),
+    );
+    expect(() => encodeSpinDownControl('invalid' as 'start')).toThrow(RangeError);
+
+    // 7-byte success response: 3845 = 0x0F05 (38.45 km/h), 4205 = 0x106D (42.05 km/h)
+    const rsp7 = decodeFtmsControlResponse(bytes(0x80, 0x13, 0x01, 0x05, 0x0f, 0x6d, 0x10));
+    expect(rsp7).toEqual({
+      requestOpCode: 0x13,
+      resultCode: FTMS_RESULT.SUCCESS,
+      resultLabel: 'Success',
+      success: true,
+      targetSpeedLowKmh: 38.45,
+      targetSpeedHighKmh: 42.05,
+    });
+
+    // 3-byte Ignore success response has no target window
+    const rsp3 = decodeFtmsControlResponse(bytes(0x80, 0x13, 0x01));
+    expect(rsp3.success).toBe(true);
+    expect(rsp3.targetSpeedLowKmh).toBeUndefined();
+    expect(rsp3.targetSpeedHighKmh).toBeUndefined();
+
+    // 0x2ADA Op 0x14 Spin-Down Status
+    expect(
+      decodeFtmsStatus(bytes(FTMS_STATUS_OP.SPIN_DOWN_STATUS, FTMS_SPIN_DOWN_STATUS.REQUESTED)),
+    ).toEqual({ kind: 'spin_down_status', opCode: 0x14, status: 'requested', rawStatus: 0x01 });
+    expect(
+      decodeFtmsStatus(bytes(FTMS_STATUS_OP.SPIN_DOWN_STATUS, FTMS_SPIN_DOWN_STATUS.SUCCESS)),
+    ).toEqual({ kind: 'spin_down_status', opCode: 0x14, status: 'success', rawStatus: 0x02 });
+    expect(
+      decodeFtmsStatus(bytes(FTMS_STATUS_OP.SPIN_DOWN_STATUS, FTMS_SPIN_DOWN_STATUS.ERROR)),
+    ).toEqual({ kind: 'spin_down_status', opCode: 0x14, status: 'error', rawStatus: 0x03 });
+    expect(
+      decodeFtmsStatus(
+        bytes(FTMS_STATUS_OP.SPIN_DOWN_STATUS, FTMS_SPIN_DOWN_STATUS.STOP_PEDALING),
+      ),
+    ).toEqual({ kind: 'spin_down_status', opCode: 0x14, status: 'stop_pedaling', rawStatus: 0x04 });
+    expect(decodeFtmsStatus(bytes(0x14, 0x99))).toEqual({
+      kind: 'spin_down_status',
+      opCode: 0x14,
+      status: 'unknown',
+      rawStatus: 0x99,
+    });
+    expect(() => decodeFtmsStatus(bytes(0x14))).toThrow(RangeError);
   });
 });

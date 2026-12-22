@@ -44,6 +44,7 @@ SOURCES += ../emotion/libraries/resistance.c
 SOURCES += ../emotion/libraries/boot_diag.c
 SOURCES += ../emotion/libraries/temperature.c
 SOURCES += ../emotion/services/ble_ftms_codec.c
+SOURCES += ../emotion/services/ble_irt_admin_codec.c
 
 POWER_SPEED_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/
 POWER_SPEED_CFLAGS = $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION

@@ -573,6 +573,23 @@ export function CalibrationLabView({
     }
   }, []);
 
+  // Restore the roller's original PM pairing (RAM-only) if unmounted mid-session.
+  useEffect(() => {
+    return () => {
+      if (
+        canReadWriteSettingsRef.current &&
+        savedRollerPmIdRef.current !== null &&
+        activeDeviceRef.current &&
+        onWritePowerAdjustRef.current
+      ) {
+        const restoreId = savedRollerPmIdRef.current;
+        savedRollerPmIdRef.current = null;
+        const params = buildRollerPmOverride(fecPowerAdjustRef.current, restoreId);
+        void onWritePowerAdjustRef.current(params).catch(() => {});
+      }
+    };
+  }, []);
+
   // 4 Hz sampling & auto-transition tick loop while running
   useEffect(() => {
     if (session.status !== 'running') return;
@@ -1331,7 +1348,9 @@ export function CalibrationLabView({
                     <span className="md-row" style={{ gap: 6 }}>
                       {isSelected && <CheckIcon size={18} />}
                       <strong>{proto.shortName}</strong>
-                      {requiresAntServo && <span className="md-chip warn sm">ANT+ USB only</span>}
+                      {requiresAntServo && (
+                        <span className="md-chip warn sm">ANT+ USB / Admin BLE</span>
+                      )}
                       {isCustom && (
                         <>
                           <span className="md-chip tertiary">Custom</span>
@@ -1583,9 +1602,9 @@ export function CalibrationLabView({
               <WarningIcon size={18} />
             </span>
             <span>
-              <strong>ANT+ USB required:</strong> This protocol uses direct servo positioning and
-              cannot run over BLE FTMS. Select an ERG, Simulation, or Basic Resistance workout
-              above, or switch to ANT+ USB in the Connection Card.
+              <strong>ANT+ USB or IRT Admin BLE required:</strong> This protocol uses direct servo
+              positioning and cannot run over plain BLE FTMS. Select an ERG, Simulation, or Basic
+              Resistance workout above, or connect via ANT+ USB / IRT Admin BLE.
             </span>
           </div>
         )}

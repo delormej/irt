@@ -29,6 +29,10 @@ export interface SpinDownCalibrationCardProps {
   connected: boolean;
   busy: boolean;
   unsupportedReason?: string;
+  canSpinDownMagOn?: boolean;
+  canSkipWarmup?: boolean;
+  hasDetailedTelemetry?: boolean;
+  targetSpeedRangeKmh?: { low: number; high: number } | null;
   speedUnit: SpeedUnit;
   onSpeedUnitChange: (unit: SpeedUnit) => void;
   liveSpeedMps?: number;
@@ -179,6 +183,10 @@ export function SpinDownCalibrationCard({
   connected,
   busy,
   unsupportedReason,
+  canSpinDownMagOn = true,
+  canSkipWarmup = true,
+  hasDetailedTelemetry = true,
+  targetSpeedRangeKmh = null,
   speedUnit,
   onSpeedUnitChange,
   liveSpeedMps,
@@ -201,6 +209,13 @@ export function SpinDownCalibrationCard({
   const [selectedMode, setSelectedMode] = useState<SpinDownMode>('mag_off');
   const [coastElapsedS, setCoastElapsedS] = useState(0);
 
+  // If Mag-ON becomes unavailable (e.g. switching to plain FTMS), fall back to Mag-OFF
+  useEffect(() => {
+    if (!canSpinDownMagOn && selectedMode === 'mag_on') {
+      setSelectedMode('mag_off');
+    }
+  }, [canSpinDownMagOn, selectedMode]);
+
   // Track real elapsed coasting seconds while in the coast stage
   useEffect(() => {
     if (stage !== 'coast') {
@@ -219,10 +234,18 @@ export function SpinDownCalibrationCard({
     stage === 'starting' || stage === 'warmup' || stage === 'accel' || stage === 'coast';
   const isResult = stage === 'passed' || stage === 'failed';
   const isUnsupported = Boolean(unsupportedReason);
-  const effectiveMode: SpinDownMode = isActive || isResult ? (activeMode ?? selectedMode) : selectedMode;
+  const rawSelectedMode: SpinDownMode =
+    !canSpinDownMagOn && selectedMode === 'mag_on' ? 'mag_off' : selectedMode;
+  const effectiveMode: SpinDownMode =
+    isActive || isResult ? (activeMode ?? rawSelectedMode) : rawSelectedMode;
   const isMagOn = effectiveMode === 'mag_on';
+  const effectiveSkipWarmup = canSkipWarmup && skipWarmup;
 
-  const targetSpeedMps = progress?.targetSpeedMps ?? DEFAULT_TARGET_SPEED_MPS;
+  const targetSpeedMps =
+    progress?.targetSpeedMps ??
+    (targetSpeedRangeKmh
+      ? (targetSpeedRangeKmh.low + targetSpeedRangeKmh.high) / 2 / 3.6
+      : DEFAULT_TARGET_SPEED_MPS);
   const targetSpinDownMs =
     progress?.targetSpinDownTimeMs ??
     (isMagOn ? DEFAULT_MAG_ON_TARGET_MS : DEFAULT_MAG_OFF_TARGET_MS);
@@ -235,6 +258,9 @@ export function SpinDownCalibrationCard({
   const warmupRemainingLabel = formatRemainingDistance(warmup.remainingMeters, speedUnit);
 
   const targetSpeedLabel = formatSpinDownSpeed(targetSpeedMps, speedUnit);
+  const targetWindowLabel = targetSpeedRangeKmh
+    ? `${formatSpinDownSpeed(targetSpeedRangeKmh.low / 3.6, speedUnit)}–${formatSpinDownSpeed(targetSpeedRangeKmh.high / 3.6, speedUnit)}`
+    : null;
   const warmupSpeedLabel = formatSpinDownSpeed(DEFAULT_WARMUP_SPEED_MPS, speedUnit);
   const stopSpeedLabel = formatSpinDownSpeed(COAST_STOP_SPEED_MPS, speedUnit);
 
@@ -270,7 +296,7 @@ export function SpinDownCalibrationCard({
         );
       default:
         return isUnsupported ? (
-          <span className="md-chip warn">ANT+ USB only</span>
+          <span className="md-chip warn">Unsupported on connection</span>
         ) : (
           <span className={`md-chip ${connected ? 'ok' : ''}`}>
             {connected ? 'Roller ready' : 'Roller disconnected'}
@@ -280,10 +306,10 @@ export function SpinDownCalibrationCard({
   })();
 
   const handleStart = () => {
-    if (selectedMode === 'mag_on') {
-      void onStartMagOnKGap({ skipWarmup }).catch(() => {});
+    if (rawSelectedMode === 'mag_on' && canSpinDownMagOn) {
+      void onStartMagOnKGap({ skipWarmup: effectiveSkipWarmup }).catch(() => {});
     } else {
-      void onStartMagOff({ skipWarmup }).catch(() => {});
+      void onStartMagOff({ skipWarmup: effectiveSkipWarmup }).catch(() => {});
     }
   };
 
@@ -408,7 +434,7 @@ export function SpinDownCalibrationCard({
               type="button"
               role="radio"
               aria-checked={effectiveMode === 'mag_on'}
-              disabled={isActive || isUnsupported}
+              disabled={isActive || isUnsupported || !canSpinDownMagOn}
               className={`md-sd-mode-card ${effectiveMode === 'mag_on' ? 'selected' : ''}`}
               onClick={() => setSelectedMode('mag_on')}
             >
@@ -428,16 +454,26 @@ export function SpinDownCalibrationCard({
                   {effectiveMode === 'mag_on' && <CheckIcon size={13} />}
                 </span>
               </div>
-              <p className="md-sd-mode-when">Run after service or if watts feel high/low.</p>
+              <p className="md-sd-mode-when">
+                {canSpinDownMagOn
+                  ? 'Run after service or if watts feel high/low.'
+                  : 'Requires ANT+ USB or IRT Admin BLE.'}
+              </p>
               <div className="md-sd-mode-meta tabular">
-                <span>~5 min</span>
-                <span>·</span>
-                <span>Run after Rolling Resistance</span>
-                {fecMagCal && (
+                {canSpinDownMagOn ? (
                   <>
+                    <span>~5 min</span>
                     <span>·</span>
-                    <span>Current: {fecMagCal.kGap.toFixed(3)}</span>
+                    <span>Run after Rolling Resistance</span>
+                    {fecMagCal && (
+                      <>
+                        <span>·</span>
+                        <span>Current: {fecMagCal.kGap.toFixed(3)}</span>
+                      </>
+                    )}
                   </>
+                ) : (
+                  <span className="md-chip warn sm">Requires ANT+ USB or IRT Admin BLE</span>
                 )}
               </div>
             </button>
@@ -446,7 +482,7 @@ export function SpinDownCalibrationCard({
           <div className="md-sd-plan">
             <div className="md-sd-plan-top">
               <h3>What happens next</h3>
-              {skipWarmup ? (
+              {effectiveSkipWarmup ? (
                 <span className="md-chip warn">
                   <WarningIcon size={14} /> Warmup skipped (bench override)
                 </span>
@@ -501,7 +537,7 @@ export function SpinDownCalibrationCard({
               </button>
               <span className="md-muted" style={{ fontSize: '0.78rem' }}>
                 {isUnsupported
-                  ? 'Switch to ANT+ USB in the Connection Card above to run spin-down calibration.'
+                  ? 'Switch to ANT+ USB or connect firmware supporting BLE spin-down.'
                   : connected
                     ? 'Screen stays awake during the test.'
                     : 'Connect a smart roller in Scan & Connect to start.'}
@@ -536,53 +572,95 @@ export function SpinDownCalibrationCard({
             <div className="md-sd-hero-top">
               <span className="md-sd-hero-pill">
                 <span className="md-pulse-dot" aria-hidden="true" />
-                Step 1 of 3 · Warming up
+                {hasDetailedTelemetry ? 'Step 1 of 3 · Warming up' : 'Warming up & Accelerating'}
               </span>
-              <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
-                {speedUnit === 'mph' ? '1.25 mi total' : '2.01 km total'}
-              </span>
+              {hasDetailedTelemetry ? (
+                <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
+                  {speedUnit === 'mph' ? '1.25 mi total' : '2.01 km total'}
+                </span>
+              ) : targetWindowLabel ? (
+                <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
+                  Target: {targetWindowLabel}
+                </span>
+              ) : null}
             </div>
             <div className="md-stack" style={{ gap: 6 }}>
-              <h3 className="md-sd-hero-heading">Warm up your tires</h3>
+              <h3 className="md-sd-hero-heading">
+                {hasDetailedTelemetry ? 'Warm up your tires' : 'Warm up & hold steady speed'}
+              </h3>
               <p className="md-sd-hero-desc">
-                Pedal steadily at a comfortable pace (around <strong>{warmupSpeedLabel}</strong>).
-                Acceleration starts automatically once warmup completes.
+                {hasDetailedTelemetry ? (
+                  <>
+                    Pedal steadily at a comfortable pace (around <strong>{warmupSpeedLabel}</strong>).
+                    Acceleration starts automatically once warmup completes.
+                  </>
+                ) : (
+                  <>
+                    Pedal steadily (~5 min warmup around <strong>{warmupSpeedLabel}</strong>), then
+                    build to <strong>{targetWindowLabel ?? targetSpeedLabel}</strong> until the
+                    screen switches to <strong>STOP PEDALING &amp; COAST</strong>. Warmup tick count
+                    and temperature require ANT+ USB or IRT Admin BLE.
+                  </>
+                )}
               </p>
             </div>
-            <div className="md-sd-tiles cols-3">
-              <div className="md-sd-tile span-mobile-2">
-                <div className="md-sd-tile-label">Est. remaining</div>
-                <div className="md-sd-tile-value">{formatWarmupEta(warmup.etaSeconds)}</div>
-              </div>
-              <div className="md-sd-tile">
-                <div className="md-sd-tile-label">Current speed</div>
-                <div className="md-sd-tile-value">
-                  {liveSpeedMps !== undefined ? formatSpinDownSpeed(liveSpeedMps, speedUnit) : '—'}
+            {hasDetailedTelemetry ? (
+              <>
+                <div className="md-sd-tiles cols-3">
+                  <div className="md-sd-tile span-mobile-2">
+                    <div className="md-sd-tile-label">Est. remaining</div>
+                    <div className="md-sd-tile-value">{formatWarmupEta(warmup.etaSeconds)}</div>
+                  </div>
+                  <div className="md-sd-tile">
+                    <div className="md-sd-tile-label">Current speed</div>
+                    <div className="md-sd-tile-value">
+                      {liveSpeedMps !== undefined ? formatSpinDownSpeed(liveSpeedMps, speedUnit) : '—'}
+                    </div>
+                  </div>
+                  <div className="md-sd-tile">
+                    <div className="md-sd-tile-label">Roller temp</div>
+                    <div className="md-sd-tile-value">
+                      {ambientTempC !== undefined ? `${ambientTempC.toFixed(1)} °C` : '—'}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div
+                    className="md-sd-progress-track"
+                    role="progressbar"
+                    aria-valuenow={warmup.progressPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Warmup progress from flywheel ticks"
+                  >
+                    <div className="md-sd-progress-fill" style={{ width: `${warmup.progressPct}%` }} />
+                  </div>
+                  <div className="md-sd-progress-meta tabular">
+                    <span>{warmup.progressPct}% complete</span>
+                    <span>{warmupRemainingLabel}</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="md-sd-tiles cols-3">
+                <div className="md-sd-tile span-mobile-2">
+                  <div className="md-sd-tile-label">Current speed</div>
+                  <div className="md-sd-tile-value">
+                    {liveSpeedMps !== undefined ? formatSpinDownSpeed(liveSpeedMps, speedUnit) : '—'}
+                  </div>
+                </div>
+                <div className="md-sd-tile">
+                  <div className="md-sd-tile-label">Target speed</div>
+                  <div className="md-sd-tile-value">{targetSpeedLabel}</div>
+                </div>
+                <div className="md-sd-tile">
+                  <div className="md-sd-tile-label">Mode</div>
+                  <div className="md-sd-tile-value" style={{ fontSize: '0.95rem' }}>
+                    BLE FTMS
+                  </div>
                 </div>
               </div>
-              <div className="md-sd-tile">
-                <div className="md-sd-tile-label">Roller temp</div>
-                <div className="md-sd-tile-value">
-                  {ambientTempC !== undefined ? `${ambientTempC.toFixed(1)} °C` : '—'}
-                </div>
-              </div>
-            </div>
-            <div>
-              <div
-                className="md-sd-progress-track"
-                role="progressbar"
-                aria-valuenow={warmup.progressPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Warmup progress from flywheel ticks"
-              >
-                <div className="md-sd-progress-fill" style={{ width: `${warmup.progressPct}%` }} />
-              </div>
-              <div className="md-sd-progress-meta tabular">
-                <span>{warmup.progressPct}% complete</span>
-                <span>{warmupRemainingLabel}</span>
-              </div>
-            </div>
+            )}
             {renderCancelButton()}
           </div>
         </div>
@@ -820,7 +898,9 @@ export function SpinDownCalibrationCard({
                       {gauge ? `${gauge.measuredS.toFixed(2)} s` : '—'}
                     </span>
                     <span className="md-muted" style={{ fontSize: '0.78rem' }}>
-                      vs. {(targetSpinDownMs / 1000).toFixed(2)} s ref
+                      {gauge
+                        ? `vs. ${(targetSpinDownMs / 1000).toFixed(2)} s ref`
+                        : 'Saved on roller (coast time & temp require ANT+ USB or IRT Admin BLE)'}
                     </span>
                   </div>
                 </div>
@@ -857,7 +937,7 @@ export function SpinDownCalibrationCard({
           </div>
 
           <div className="md-sd-actions">
-            {!isMagOn ? (
+            {!isMagOn && canSpinDownMagOn ? (
               <button
                 type="button"
                 className="md-btn md-btn-filled md-btn-primary-full"

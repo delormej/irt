@@ -121,4 +121,56 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(kphHtml).toContain('24.2 kph');
     expect(kphHtml).toContain('40.2 kph');
   });
+
+  it('gates Mag-ON and detailed telemetry cleanly in plain FTMS spin-down mode', () => {
+    const baseProps = {
+      connected: true,
+      busy: false,
+      canSpinDownMagOn: false,
+      canSkipWarmup: false,
+      hasDetailedTelemetry: false,
+      targetSpeedRangeKmh: { low: 38.45, high: 42.05 },
+      speedUnit: 'kph' as const,
+      warmupTicks: 0,
+      fecSettings: null,
+      previousRr: null,
+      fecMagCal: null,
+      previousKGap: null,
+      skipWarmup: true,
+      activeMode: 'mag_off' as const,
+      progress: null,
+      response: null,
+      refreshingSettings: false,
+      onSpeedUnitChange: vi.fn(),
+      onStartMagOff: vi.fn(async () => {}),
+      onStartMagOnKGap: vi.fn(async () => {}),
+      onAbort: vi.fn(async () => {}),
+      onClearResult: vi.fn(),
+    };
+
+    const idleHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, { ...baseProps, stage: 'idle' }),
+    );
+    expect(idleHtml).toContain('Requires ANT+ USB or IRT Admin BLE');
+    expect(idleHtml).not.toContain('Warmup skipped (bench override)');
+    expect(idleHtml).toContain('Start Rolling Resistance Test');
+
+    const warmupHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, { ...baseProps, stage: 'warmup', liveSpeedMps: 7.5 }),
+    );
+    expect(warmupHtml).toContain('38.5 kph–42.0 kph');
+    expect(warmupHtml).toContain('Warmup tick count and temperature require ANT+ USB or IRT Admin BLE');
+    expect(warmupHtml).not.toContain('role="progressbar"');
+
+    const passedHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        stage: 'passed',
+        response: { zeroOffsetSuccess: false, spinDownSuccess: true },
+      }),
+    );
+    expect(passedHtml).toContain('coast time &amp; temp require ANT+ USB or IRT Admin BLE');
+    expect(passedHtml).not.toContain('Next: Magnet Strength Test');
+    expect(passedHtml).toContain('Done');
+  });
 });

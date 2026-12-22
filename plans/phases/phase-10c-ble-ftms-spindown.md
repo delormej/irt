@@ -1,6 +1,6 @@
 # Phase 10C — BLE FTMS Spin-Down Calibration (`0x2AD9` Op `0x13` / `0x2ADA` Op `0x14`)
 
-**Status:** 📝 Planned *(optional standards-compliant follow-up to Phase 10A/10B)*  
+**Status:** ✅ Complete (`v2.3.0` released; live smoke test passed on roller `#5680`)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
 **Prerequisites:** Firmware `v2.2.0` (Phase 10A) & PWA Dual-Transport Mode (Phase 10B)  
 **Target Components:** `firmware/emotion/`, `firmware/emotion_test/`, `pwa/`  
@@ -110,11 +110,11 @@ Implementing standard FTMS Spin Down Control unlocks **Mag-OFF (`F_rr`) rolling-
 
 ## 10C.4 Resource Budget & Risk Assessment
 
-| Resource | Phase 10A (`v2.2.0`) Baseline | Estimated Phase 10C Delta | Remaining Headroom |
+| Resource | `v2.2.1` Baseline | Estimated Phase 10C Delta | Remaining Headroom |
 | :--- | :---: | :---: | :--- |
-| **Flash (`.bin`)** | `45,360 B` | **`+350 to +650 B`** | ~`75,800 B` under `121,856 B` DFU ceiling (~`13,900 B` under dual-bank `59,904 B`) |
-| **App RAM (free)** | `800 B` (`__StackLimit - __HeapLimit`) | **`-6 to -12 B`** (`ind_queue` +5 B, `last_cal_state` 1–2 B) | ~`788 B` free |
-| **S310 GATT Attr Table** | 4 services (`GAP/GATT/DIS/CPS/FTMS`) | **`0` new attributes** | Unchanged! |
+| **Flash (`.bin`)** | `45,336 B` | **`+400 to +700 B`** | ~`75,820 B` under `121,856 B` DFU ceiling (~`13,868 B` under dual-bank `59,904 B`) |
+| **App RAM (free)** | `800 B` (`__StackLimit - __HeapLimit`) | **`-6 B`** (`ind_queue` +4 B, `last_cal_state`/`last_cal_success` +2 B) | ~`794 B` free |
+| **S310 GATT Attr Table** | `GAP/GATT/DIS/CPS/FTMS` (`39` app attrs) | **`0` new attributes** | Unchanged! |
 | **Advertising Payload** | `30 B / 31 B` | **`0 B`** | Unchanged! |
 | **Flash ABI (`user_profile_t`)** | `108 B` | **`0 B`** | Unchanged! |
 
@@ -129,7 +129,7 @@ Implementing standard FTMS Spin Down Control unlocks **Mag-OFF (`F_rr`) rolling-
 ## 10C.5 Locked Decisions
 
 1. **D-1 — Warmup Gate on Standard FTMS Op `0x13` Start:** ✅ **Locked: Option A** — Keep full `calibration.c` warmup (`skip_warmup = false`) on standard FTMS `0x13` Start for thermal accuracy (consistent with ANT+ Page `0x01`), and document the ~5 min warmup in UI copy. Validate against Zwift/TrainerRoad timeout limits during bench testing.
-2. **D-2 — Target Speed Window in `0x2AD9` `0x80` Response:** ✅ **Locked: Option A** — Center on `CALIBRATION_TARGET_SPEED_MPS` (`11.18 m/s` = `40.25 km/h`) with ±`0.5 m/s` (`38.45..42.05 km/h`, i.e., `3845..4205` raw `0.01 km/h`).
+2. **D-2 — Target Speed Window in `0x2AD9` `0x80` Response:** ✅ **Locked: Option A** — Center on `CALIBRATION_TARGET_SPEED_MMPS` (`11180u` = `11.18 m/s` = `40.25 km/h`) with ±`500 mm/s` (`±0.5 m/s`), computed in integer math as `((mmps * 36u) + 50u) / 100u` → **`3845..4205`** (`0x0F05..0x106D`, raw `0.01 km/h`, zero float).
 3. **D-3 — `0x13, 0x02` (Ignore) During ANT+-Initiated Calibration:** ✅ **Locked: Option A** — Allow `0x13, 0x02` whenever `has_control == true && cal_active == true` (keeps cancel simple and safe).
 4. **D-4 — Disconnect During Active BLE Calibration:** ✅ **Locked: Option A** — Let `calibration.c` finish or hit its bounded stage timeout naturally (already WDT-fed, max ~10 min, fails safely without corrupting `F_rr`).
 

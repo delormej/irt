@@ -1,9 +1,72 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.2.1 down to 1.15.6 (newest first)
+Releases covered: 2.3.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.3.0  (2026-12-21)  [Phase 10C & 10D: BLE FTMS Spin-Down & IRT Admin Service]
+--------------------------------------------------------------------------------
+Added
+  - Phase 10C — Standard BLE FTMS Spin-Down Control (`0x2AD9` Op `0x13`) and
+    Status (`0x2ADA` Op `0x14`) mapped onto the existing `calibration.c`
+    Mag-OFF (`F_rr`) state machine:
+      * Advertises `Spin Down Control Supported` bit 15 in `0x2ACC`
+        (`0x0000E00C` LE: `0C E0 00 00`).
+      * Handles `0x2AD9` Op `0x13` (`0x01` Start returning 7 B integer target
+        speed window `3845..4205` in `0.01 km/h`, `0x02` Ignore/Abort allowed
+        during active calibration including ANT+-initiated sessions).
+      * Expanded `ble_ftms_ind_queue_t` to variable-length 3 B / 7 B pacing
+        (`10 B`, `+4 B` net RAM).
+      * Emits edge-triggered `0x2ADA` Op `0x14` (`0x01..0x04`) strictly after
+        `0x2AD9` `0x80` indications, preserving terminal `0x02`/`0x03` across
+        transient TX errors and resetting stage tracking on BLE reconnect.
+      * Keeps BLE `0x2AD2` (Indoor Bike Data) live at 1 Hz during calibration
+        without emitting CPS power spikes.
+  - Phase 10D — Compact BLE IRT Admin Service (`e8990001/0002/0003-efd1-41bf-
+    408c-e54bbbc844c4`; `+6` GATT attrs, `45` app attrs total, `0 B` advdata):
+      * Pure SoftDevice-free frame codec (`services/ble_irt_admin_codec.h/.c`)
+        and S310 GATTS adapter (`services/ble_irt_admin.h/.c`, `VLOC_STACK`,
+        open perms, zero `APP_ERROR_CHECK` on runtime TX).
+      * Reuses existing 8-byte ANT+ FE-C / IRT pages (`0x01`, `0x37`, `0x46`
+        allowlist `{0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5}`, `0xF0`
+        sub-commands `0x61`/`0x64`/`0x65`/`0x66`/`0x67`/`0x68`, `0xF2`, `0xF3`)
+        with `10 B` `[status, seq, page[0..7]]` response/event envelopes.
+      * Extracted shared `ant_fec_encode_page()` and `ant_fec_apply_*()`
+        helpers in `services/ant_fec.h/.c`; ANT+ TX/RX behavior unchanged.
+      * Streams `0xF4` automatically on `0x0003` CCCD enable, `0xF1` at 1 Hz,
+        and `0x02`/`0x01` during calibration (zero traffic when disabled).
+      * Enforces `ERR_BUSY_CAL` (`0x04`) for `0x01`, `0x37`, `0xF0:0x61`,
+        `0xF0:0x67:0x20`, `0xF0:0x68:0x01/0x02`, `0xF2`, and `0xF3` during
+        active calibration while keeping abort (`0xF0:0x68:0x00`) allowed.
+      * Defers BLE Admin DFU (`0xF0:0x64`) and Sleep (`0xF0:0x67:0x1B`) by 2
+        ticks (~250-500 ms) so `ACK_OK` flushes before reset/SYSTEMOFF (ANT+
+        DFU and sleep remain immediate).
+  - Added `emotion_test/services/test_ble_irt_admin.c` and expanded
+    `test_ble_ftms.c` and `test_ant_fec.c` (147/147 host unit tests).
+
+Changed
+  - Bumped `SW_REVISION_MIN` to `3` and `SW_REVISION_BLD` to `0` (`2.3.0`) in
+    `emotion/Makefile`.
+
+Verification / Release Artifacts
+  - Release image `IRT_V2_REV_A1_C_2_3_0.bin`: 48,700 B (up from 45,336 B
+    in 2.2.1, an increase of 3,364 B).
+  - DFU package `IRT_V2_REV_A1_C_2_3_0.zip`: 49,203 B (up from 45,839 B
+    in 2.2.1, an increase of 3,364 B).
+  - `arm-none-eabi-size`: text 48,376 B, data 324 B, bss 3,408 B.
+  - Flash headroom: 73,156 B free under the 121,856 B DFU ceiling
+    (11,204 B free under a 59,904 B dual-bank ceiling).
+  - Zero `__aeabi_d*` double-precision soft-float symbols in map file.
+  - Free RAM (`__StackLimit - __HeapLimit`): 768 B (-32 B vs. 2.2.1).
+  - Host unit tests: 147/147 passing (`test.exe`: 95, `test_power_speed.exe`:
+    8, `test_ant_bp.exe`: 12, `test_calibration.exe`: 18, `test_ant_fec.exe`:
+    12, `test_ctf_offset.exe`: 1, `test_ctf_offset.exe overflow`: 1).
+  - Hardware smoke test (roller #5680, `CE:77:86:CE:D0:FD`): passed 0x2ACC
+    bit 15, 0x13/0x14 + live 0x2AD2, Admin 0x46 allowlist & cal-active
+    guards, 0xF0:0x66 blink, buttonless 0xF0:0x64 DFU ACK flush & reboot,
+    ANT+ coexistence, and 0xF4 `last_err=0x0000`.
 
 --------------------------------------------------------------------------------
 Version 2.2.1  (2026-12-21)  [Phase 10.1: Page 0xF3 Sentinel Check Fix]

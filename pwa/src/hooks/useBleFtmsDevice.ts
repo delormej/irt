@@ -7,11 +7,44 @@ import {
   triggerJsonlDownload,
 } from '../ant/antRecorder';
 import {
+  AntPage,
+  BatteryStatus,
+  BootDiagnostics,
   DeviceType,
+  FecCalibrationProgress,
+  FecCalibrationResponse,
+  FecIrtSettings,
+  FecMagCal,
+  FecPowerAdjustSettings,
+  FecUserConfig,
+  IrtCalibrationMode,
+  IrtExtraInfo,
   ManufacturerInfo,
   ProductInfo,
+  SpinDownUiStage,
   TrainerMode,
   TrainerTelemetry,
+  decodeBatteryStatus,
+  decodeBootDiagnostics,
+  decodeFecCalibrationProgress,
+  decodeFecCalibrationResponse,
+  decodeFecIrtSettings,
+  decodeFecMagCal,
+  decodeFecPowerAdjust,
+  decodeFecUserConfig,
+  decodeIrtExtraInfo,
+  deriveSpinDownUiStage,
+  detectMidSessionReboot,
+  encodeBlinkLed,
+  encodeDeviceSleep,
+  encodeFecWriteGapOffset,
+  encodeFecWriteIrtSettings,
+  encodeFecWritePowerAdjust,
+  encodeFecWriteUserConfig,
+  encodeIrtCalibrationCommand,
+  encodeSetDfuMode,
+  encodeToggleBgScan,
+  encodeToggleCharger,
 } from '../ant/irtProtocol';
 import {
   CyclingPowerMeasurement,
@@ -30,13 +63,28 @@ import {
   WebBluetoothFtmsClient,
   isWebBluetoothFtmsSupported,
 } from '../ble/webBluetoothFtms';
+import { IRT_ADMIN_STATUS, IrtAdminEvent } from '../ble/bleIrtAdminProtocol';
+import { IrtSettingsBackup } from '../ant/settingsBackup';
 import {
   EMPTY_RIDE_STATS,
   RideSample,
   RideStats,
   RideStatsAccumulator,
 } from './rideStats';
-import type { DeviceConnectionState } from './useAntDevice';
+import {
+  DeviceConnectionState,
+  SpinDownMode,
+  WarmupTrackerState,
+  advanceWarmupTracker,
+  assertCanWriteServoOffset,
+  buildMagOffSpinDownPayload,
+  buildMoveServoPayloads,
+  createInitialWarmupTrackerState,
+  getPostSpinDownRefreshPage,
+  inferSpinDownModeFromProgress,
+  isExpectedSleepDisconnectError,
+  planSettingsBackupRestore,
+} from './useAntDevice';
 
 const MAX_GATT_LOG_ENTRIES = 200;
 
@@ -204,6 +252,21 @@ export function applyFtmsStatusEvent(
         statusMessage: `Wheel circumference updated to ${event.wheelCircumferenceMm.toFixed(1)} mm.`,
       };
 
+    case 'spin_down_status':
+      return {
+        ...current,
+        statusMessage:
+          event.status === 'requested'
+            ? 'Spin-down calibration started.'
+            : event.status === 'stop_pedaling'
+              ? 'Stop pedaling and coast to a stop.'
+              : event.status === 'success'
+                ? 'Spin-down calibration passed.'
+                : event.status === 'error'
+                  ? 'Spin-down calibration failed or aborted.'
+                  : null,
+      };
+
     case 'control_permission_lost':
       return {
         ...current,
@@ -242,6 +305,150 @@ export function resolveTargetResistanceFormat(
   return 'uint8';
 }
 
+export function scaleTargetResistanceLevel(
+  pct: number,
+  range: FtmsResistanceRange | null,
+): number {
+  if (range && range.max > range.min && (range.min !== 0 || range.max !== 100)) {
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      throw new RangeError(`Basic resistance must be 0..100%, received ${pct}`);
+    }
+    return range.min + (pct / 100) * (range.max - range.min);
+  }
+  return pct;
+}
+
+export async function executeBleMoveServoSteps(opts: {
+  position: number;
+  currentResistanceMode?: number;
+  resistanceRange: FtmsResistanceRange | null;
+  hasControl: boolean;
+  requestControl: () => Promise<unknown>;
+  setTargetResistance: (level: number, format: 'uint8' | 'sint16') => Promise<unknown>;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+}): Promise<void> {
+  // When exiting ERG/Sim, switch mode via FTMS Op 0x04 (Admin RX does not accept Page 0x30)
+  const steps = buildMoveServoPayloads(opts.position, opts.currentResistanceMode);
+  for (const step of steps) {
+    if (step.payload[0] === AntPage.BASIC_RESISTANCE) {
+      if (!opts.hasControl) {
+        try {
+          await opts.requestControl();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `Cannot exit ERG/Simulation mode before moving servo: FTMS control required (${msg}).`,
+          );
+        }
+      }
+      const pct = step.payload[7] / 2;
+      const level = scaleTargetResistanceLevel(pct, opts.resistanceRange);
+      const format = resolveTargetResistanceFormat(opts.resistanceRange);
+      await opts.setTargetResistance(level, format);
+    } else {
+      await opts.sendAdminPage(step.payload);
+    }
+  }
+}
+
+export function reducePlainFtmsSpinDownStatus(params: {
+  status: 'requested' | 'success' | 'error' | 'stop_pedaling' | 'unknown';
+  expectingAbort: boolean;
+  startedLocally: boolean;
+  currentStage: SpinDownUiStage;
+  currentResponse: FecCalibrationResponse | null;
+  currentTargetRangeKmh: { low: number; high: number } | null;
+}): {
+  stage: SpinDownUiStage;
+  response: FecCalibrationResponse | null;
+  targetRangeKmh: { low: number; high: number } | null;
+  expectingAbort: boolean;
+  startedLocally: boolean;
+  requested: boolean | null;
+  recordMarkerSuccess: boolean | null;
+} {
+  switch (params.status) {
+    case 'requested':
+      return {
+        stage: 'warmup',
+        response: null,
+        targetRangeKmh: params.startedLocally ? params.currentTargetRangeKmh : null,
+        expectingAbort: false,
+        startedLocally: params.startedLocally,
+        requested: null,
+        recordMarkerSuccess: null,
+      };
+    case 'stop_pedaling':
+      return {
+        stage: 'coast',
+        response: null,
+        targetRangeKmh: params.currentTargetRangeKmh,
+        expectingAbort: params.expectingAbort,
+        startedLocally: params.startedLocally,
+        requested: null,
+        recordMarkerSuccess: null,
+      };
+    case 'success':
+      return {
+        stage: 'passed',
+        response: { zeroOffsetSuccess: false, spinDownSuccess: true },
+        targetRangeKmh: params.currentTargetRangeKmh,
+        expectingAbort: false,
+        startedLocally: false,
+        requested: false,
+        recordMarkerSuccess: true,
+      };
+    case 'error':
+      if (params.expectingAbort) {
+        return {
+          stage: 'idle',
+          response: null,
+          targetRangeKmh: null,
+          expectingAbort: false,
+          startedLocally: false,
+          requested: false,
+          recordMarkerSuccess: null,
+        };
+      }
+      return {
+        stage: 'failed',
+        response: { zeroOffsetSuccess: false, spinDownSuccess: false },
+        targetRangeKmh: params.currentTargetRangeKmh,
+        expectingAbort: false,
+        startedLocally: false,
+        requested: false,
+        recordMarkerSuccess: false,
+      };
+    default:
+      return {
+        stage: params.currentStage,
+        response: params.currentResponse,
+        targetRangeKmh: params.currentTargetRangeKmh,
+        expectingAbort: params.expectingAbort,
+        startedLocally: params.startedLocally,
+        requested: null,
+        recordMarkerSuccess: null,
+      };
+  }
+}
+
+export function classifyBleDisconnectOutcome(
+  expectingDfu: boolean,
+  reason?: string,
+): { connectionState: DeviceConnectionState; statusMessage: string } {
+  if (expectingDfu) {
+    return {
+      connectionState: 'disconnected',
+      statusMessage:
+        'Roller rebooted into BLE DFU bootloader mode. Click "2. Connect BLE & Flash" to update firmware.',
+    };
+  }
+  return {
+    connectionState: 'lost',
+    statusMessage: `BLE connection lost${reason ? `: ${reason}` : ''}. Wake the roller and reconnect.`,
+  };
+}
+
 export function useBleFtmsDevice() {
   const clientRef = useRef<WebBluetoothFtmsClient | null>(null);
   const recorderRef = useRef<AntSessionRecorder>(new AntSessionRecorder());
@@ -257,6 +464,7 @@ export function useBleFtmsDevice() {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [ftmsSupported, setFtmsSupported] = useState(false);
   const [cpsSupported, setCpsSupported] = useState(false);
+  const [adminSupported, setAdminSupported] = useState(false);
   const [hasControl, setHasControl] = useState(false);
   const [trainerPaused, setTrainerPaused] = useState(false);
   const [trainerMode, setTrainerMode] = useState<TrainerMode | null>(null);
@@ -271,6 +479,27 @@ export function useBleFtmsDevice() {
   const [disInfo, setDisInfo] = useState<DisInfo | null>(null);
   const [productInfo, setProductInfo] = useState<ProductInfo | null>(null);
   const [manufacturerInfo, setManufacturerInfo] = useState<ManufacturerInfo | null>(null);
+  const [extraInfo, setExtraInfo] = useState<IrtExtraInfo | null>(null);
+  const [batteryStatus, setBatteryStatus] = useState<BatteryStatus | null>(null);
+  const [fecSettings, setFecSettings] = useState<FecIrtSettings | null>(null);
+  const [fecUserConfig, setFecUserConfig] = useState<FecUserConfig | null>(null);
+  const [fecPowerAdjust, setFecPowerAdjust] = useState<FecPowerAdjustSettings | null>(null);
+  const [fecMagCal, setFecMagCal] = useState<FecMagCal | null>(null);
+  const [bootDiagnostics, setBootDiagnostics] = useState<BootDiagnostics | null>(null);
+  const [rebootDetectedInSession, setRebootDetectedInSession] = useState(false);
+  const [spinDownMode, setSpinDownMode] = useState<SpinDownMode | null>(null);
+  const [spinDownRequested, setSpinDownRequested] = useState(false);
+  const [spinDownProgress, setSpinDownProgress] = useState<FecCalibrationProgress | null>(null);
+  const [spinDownResponse, setSpinDownResponse] = useState<FecCalibrationResponse | null>(null);
+  const [spinDownRefreshingSettings, setSpinDownRefreshingSettings] = useState(false);
+  const [spinDownPreviousRr, setSpinDownPreviousRr] = useState<number | null>(null);
+  const [spinDownPreviousKGap, setSpinDownPreviousKGap] = useState<number | null>(null);
+  const [spinDownTargetSpeedRangeKmh, setSpinDownTargetSpeedRangeKmh] = useState<{
+    low: number;
+    high: number;
+  } | null>(null);
+  const [ftmsSpinDownStage, setFtmsSpinDownStage] = useState<SpinDownUiStage>('idle');
+  const [warmupTicks, setWarmupTicks] = useState(0);
   const [telemetry, setTelemetry] = useState<TrainerTelemetry>({});
   const [rideSamples, setRideSamples] = useState<RideSample[]>([]);
   const [rideStats, setRideStats] = useState<RideStats>({ ...EMPTY_RIDE_STATS });
@@ -287,6 +516,7 @@ export function useBleFtmsDevice() {
   // Refs for synchronous access inside GATT callbacks and command helpers
   const deviceNameRef = useRef<string | null>(null);
   const ftmsSupportedRef = useRef(false);
+  const adminSupportedRef = useRef(false);
   const hasControlRef = useRef(false);
   const trainerPausedRef = useRef(false);
   const trainerModeRef = useRef<TrainerMode | null>(null);
@@ -297,6 +527,30 @@ export function useBleFtmsDevice() {
   const disInfoRef = useRef<DisInfo | null>(null);
   const productInfoRef = useRef<ProductInfo | null>(null);
   const manufacturerInfoRef = useRef<ManufacturerInfo | null>(null);
+  const latestExtraRef = useRef<IrtExtraInfo | null>(null);
+  const batteryStatusRef = useRef<BatteryStatus | null>(null);
+  const fecSettingsRef = useRef<FecIrtSettings | null>(null);
+  const fecUserConfigRef = useRef<FecUserConfig | null>(null);
+  const fecPowerAdjustRef = useRef<FecPowerAdjustSettings | null>(null);
+  const fecMagCalRef = useRef<FecMagCal | null>(null);
+  const bootDiagnosticsRef = useRef<BootDiagnostics | null>(null);
+  const spinDownModeRef = useRef<SpinDownMode | null>(null);
+  const spinDownRequestedRef = useRef(false);
+  const spinDownProgressRef = useRef<FecCalibrationProgress | null>(null);
+  const spinDownResponseRef = useRef<FecCalibrationResponse | null>(null);
+  const spinDownRespHandledRef = useRef(false);
+  const spinDownPreviousRrRef = useRef<number | null>(null);
+  const spinDownPreviousKGapRef = useRef<number | null>(null);
+  const warmupTrackerRef = useRef<WarmupTrackerState>(createInitialWarmupTrackerState());
+  const spinDownRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinDownRefreshFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinDownRefreshTargetPageRef = useRef<number | null>(null);
+  const expectingSpinDownAbortRef = useRef(false);
+  const ftmsSpinDownStartedLocallyRef = useRef(false);
+  const ftmsSpinDownStageRef = useRef<SpinDownUiStage>('idle');
+  const spinDownTargetSpeedRangeKmhRef = useRef<{ low: number; high: number } | null>(null);
+  const expectingDfuDisconnectRef = useRef(false);
+  const readingCalRef = useRef(false);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
 
   useEffect(() => {
@@ -316,9 +570,22 @@ export function useBleFtmsDevice() {
     return () => clearInterval(timer);
   }, [recording]);
 
+  const clearSpinDownRefreshTimers = useCallback(() => {
+    if (spinDownRefreshTimerRef.current !== null) {
+      clearTimeout(spinDownRefreshTimerRef.current);
+      spinDownRefreshTimerRef.current = null;
+    }
+    if (spinDownRefreshFallbackTimerRef.current !== null) {
+      clearTimeout(spinDownRefreshFallbackTimerRef.current);
+      spinDownRefreshFallbackTimerRef.current = null;
+    }
+    spinDownRefreshTargetPageRef.current = null;
+  }, []);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      clearSpinDownRefreshTimers();
       if (recorderRef.current.isRecording) {
         void recorderRef.current.stop().catch(() => {});
       }
@@ -328,7 +595,7 @@ export function useBleFtmsDevice() {
         void client.disconnect().catch(() => {});
       }
     };
-  }, []);
+  }, [clearSpinDownRefreshTimers]);
 
   const getSessionMetadata = useCallback((): SessionMetadata => {
     const serial = disInfoRef.current?.serialNumber;
@@ -345,11 +612,42 @@ export function useBleFtmsDevice() {
       powerMeter: null,
       productInfo: productInfoRef.current,
       manufacturerInfo: manufacturerInfoRef.current,
-      batteryStatus: null,
-      fecSettings: null,
-      fecUserConfig: null,
-      fecPowerAdjust: null,
+      batteryStatus: batteryStatusRef.current,
+      fecSettings: fecSettingsRef.current,
+      fecUserConfig: fecUserConfigRef.current,
+      fecPowerAdjust: fecPowerAdjustRef.current,
+      fecMagCal: fecMagCalRef.current,
+      bootDiagnostics: bootDiagnosticsRef.current,
     };
+  }, []);
+
+  const resetSpinDownState = useCallback(() => {
+    clearSpinDownRefreshTimers();
+    spinDownRequestedRef.current = false;
+    setSpinDownRequested(false);
+    spinDownModeRef.current = null;
+    setSpinDownMode(null);
+    spinDownProgressRef.current = null;
+    setSpinDownProgress(null);
+    spinDownResponseRef.current = null;
+    setSpinDownResponse(null);
+    spinDownRespHandledRef.current = false;
+    spinDownPreviousRrRef.current = null;
+    setSpinDownPreviousRr(null);
+    spinDownPreviousKGapRef.current = null;
+    setSpinDownPreviousKGap(null);
+    expectingSpinDownAbortRef.current = false;
+    ftmsSpinDownStartedLocallyRef.current = false;
+    ftmsSpinDownStageRef.current = 'idle';
+    spinDownTargetSpeedRangeKmhRef.current = null;
+    setSpinDownTargetSpeedRangeKmh(null);
+    setFtmsSpinDownStage('idle');
+    setSpinDownRefreshingSettings(false);
+  }, [clearSpinDownRefreshTimers]);
+
+  const resetWarmupTracker = useCallback(() => {
+    warmupTrackerRef.current = createInitialWarmupTrackerState();
+    setWarmupTicks(0);
   }, []);
 
   const resetRide = useCallback(() => {
@@ -361,6 +659,7 @@ export function useBleFtmsDevice() {
   const clearDeviceState = useCallback(() => {
     deviceNameRef.current = null;
     ftmsSupportedRef.current = false;
+    adminSupportedRef.current = false;
     hasControlRef.current = false;
     trainerPausedRef.current = false;
     trainerModeRef.current = null;
@@ -371,12 +670,20 @@ export function useBleFtmsDevice() {
     disInfoRef.current = null;
     productInfoRef.current = null;
     manufacturerInfoRef.current = null;
+    latestExtraRef.current = null;
+    batteryStatusRef.current = null;
+    fecSettingsRef.current = null;
+    fecUserConfigRef.current = null;
+    fecPowerAdjustRef.current = null;
+    fecMagCalRef.current = null;
+    bootDiagnosticsRef.current = null;
     latestTelemetryRef.current = {};
 
     setDeviceName(null);
     setDeviceId(null);
     setFtmsSupported(false);
     setCpsSupported(false);
+    setAdminSupported(false);
     setHasControl(false);
     setTrainerPaused(false);
     setTrainerMode(null);
@@ -389,8 +696,18 @@ export function useBleFtmsDevice() {
     setDisInfo(null);
     setProductInfo(null);
     setManufacturerInfo(null);
+    setExtraInfo(null);
+    setBatteryStatus(null);
+    setFecSettings(null);
+    setFecUserConfig(null);
+    setFecPowerAdjust(null);
+    setFecMagCal(null);
+    setBootDiagnostics(null);
+    setRebootDetectedInSession(false);
+    resetSpinDownState();
+    resetWarmupTracker();
     setTelemetry({});
-  }, []);
+  }, [resetSpinDownState, resetWarmupTracker]);
 
   const handleIndoorBikeData = useCallback((data: IndoorBikeData) => {
     const nextTelemetry: TrainerTelemetry = {
@@ -408,8 +725,8 @@ export function useBleFtmsDevice() {
       instantPowerW: data.instantPowerW,
       speedMps: data.speedMps,
       cadenceRpm: data.cadenceRpm ?? null,
-      servoPos: null,
-      target: ergTargetWRef.current,
+      servoPos: latestExtraRef.current?.servoPosition ?? null,
+      target: ergTargetWRef.current ?? latestExtraRef.current?.target ?? null,
       mode: trainerModeRef.current,
       integrateWallClock: true,
       bypassThrottle: true,
@@ -475,7 +792,241 @@ export function useBleFtmsDevice() {
     if (next.statusMessage) {
       setStatusMessage(next.statusMessage);
     }
+
+    // Plain FTMS spin-down status (when Admin Service is absent; Admin 0x01/0x02 is richer).
+    if (event.kind === 'spin_down_status' && !adminSupportedRef.current) {
+      const reduced = reducePlainFtmsSpinDownStatus({
+        status: event.status,
+        expectingAbort: expectingSpinDownAbortRef.current,
+        startedLocally: ftmsSpinDownStartedLocallyRef.current,
+        currentStage: ftmsSpinDownStageRef.current,
+        currentResponse: spinDownResponseRef.current,
+        currentTargetRangeKmh: spinDownTargetSpeedRangeKmhRef.current,
+      });
+      expectingSpinDownAbortRef.current = reduced.expectingAbort;
+      ftmsSpinDownStartedLocallyRef.current = reduced.startedLocally;
+      ftmsSpinDownStageRef.current = reduced.stage;
+      spinDownTargetSpeedRangeKmhRef.current = reduced.targetRangeKmh;
+      spinDownResponseRef.current = reduced.response;
+      setFtmsSpinDownStage(reduced.stage);
+      setSpinDownTargetSpeedRangeKmh(reduced.targetRangeKmh);
+      setSpinDownResponse(reduced.response);
+      if (reduced.requested !== null) {
+        spinDownRequestedRef.current = reduced.requested;
+        setSpinDownRequested(reduced.requested);
+      }
+      if (reduced.recordMarkerSuccess !== null) {
+        recorderRef.current.recordMarker('spindown_result', {
+          mode: 'mag_off',
+          transport: 'ftms',
+          spinDownSuccess: reduced.recordMarkerSuccess,
+        });
+      }
+    }
   }, []);
+
+  const handleAdminEvent = useCallback(
+    (evt: IrtAdminEvent) => {
+      if (evt.status !== IRT_ADMIN_STATUS.DATA_PAGE) return;
+      const data = evt.page;
+      const page = evt.pageId;
+      try {
+        if (page === AntPage.IRT_EXTRA_INFO) {
+          const decoded = decodeIrtExtraInfo(data);
+          const now = Date.now();
+          latestExtraRef.current = decoded;
+          setExtraInfo(decoded);
+          const nextWarmup = advanceWarmupTracker(warmupTrackerRef.current, decoded.flywheelRevs, now);
+          warmupTrackerRef.current = nextWarmup;
+          setWarmupTicks(Math.round(nextWarmup.warmupTicks));
+          return;
+        }
+        if (page === AntPage.CALIBRATION_IN_PROGRESS) {
+          const decoded = decodeFecCalibrationProgress(data);
+          if (decoded.spinDownPending && spinDownResponseRef.current !== null) {
+            clearSpinDownRefreshTimers();
+            spinDownResponseRef.current = null;
+            setSpinDownResponse(null);
+            spinDownModeRef.current = null;
+            spinDownRespHandledRef.current = false;
+            spinDownPreviousRrRef.current = null;
+            setSpinDownPreviousRr(null);
+            spinDownPreviousKGapRef.current = null;
+            setSpinDownPreviousKGap(null);
+            setSpinDownRefreshingSettings(false);
+          }
+          if (decoded.spinDownPending && spinDownModeRef.current === null) {
+            const inferred = inferSpinDownModeFromProgress(decoded);
+            spinDownModeRef.current = inferred;
+            setSpinDownMode(inferred);
+            if (inferred === 'mag_off' && spinDownPreviousRrRef.current === null) {
+              const prevRr = fecSettingsRef.current?.rr ?? null;
+              spinDownPreviousRrRef.current = prevRr;
+              setSpinDownPreviousRr(prevRr);
+            } else if (inferred === 'mag_on' && spinDownPreviousKGapRef.current === null) {
+              const prevKGap = fecMagCalRef.current?.kGap ?? null;
+              spinDownPreviousKGapRef.current = prevKGap;
+              setSpinDownPreviousKGap(prevKGap);
+            }
+          }
+          spinDownProgressRef.current = decoded;
+          setSpinDownProgress(decoded);
+          return;
+        }
+        if (page === AntPage.CALIBRATION_REQUEST_RESPONSE) {
+          const decoded = decodeFecCalibrationResponse(data);
+          if (spinDownRespHandledRef.current) return;
+          spinDownRespHandledRef.current = true;
+          spinDownRequestedRef.current = false;
+          setSpinDownRequested(false);
+          spinDownResponseRef.current = decoded;
+          setSpinDownResponse(decoded);
+
+          const activeMode = spinDownModeRef.current;
+          const lastProgress = spinDownProgressRef.current;
+          recorderRef.current.recordMarker('spindown_result', {
+            mode: activeMode ?? 'external',
+            transport: 'ble_admin',
+            spinDownSuccess: decoded.spinDownSuccess,
+            ...(decoded.spinDownTimeMs !== undefined
+              ? { spinDownTimeMs: decoded.spinDownTimeMs }
+              : {}),
+            ...(decoded.temperatureC !== undefined ? { temperatureC: decoded.temperatureC } : {}),
+          });
+
+          if (decoded.spinDownSuccess) {
+            const timeLabel =
+              decoded.spinDownTimeMs !== undefined ? ` (${decoded.spinDownTimeMs} ms)` : '';
+            setStatusMessage(`Spin-down calibration passed${timeLabel}.`);
+            const refreshPage = getPostSpinDownRefreshPage(decoded, activeMode, lastProgress);
+            if (refreshPage !== null) {
+              clearSpinDownRefreshTimers();
+              spinDownRefreshTargetPageRef.current = refreshPage;
+              setSpinDownRefreshingSettings(true);
+              const targetClient = clientRef.current;
+              spinDownRefreshTimerRef.current = setTimeout(() => {
+                spinDownRefreshTimerRef.current = null;
+                if (!targetClient || clientRef.current !== targetClient || !targetClient.connected) {
+                  spinDownRefreshTargetPageRef.current = null;
+                  setSpinDownRefreshingSettings(false);
+                  return;
+                }
+                spinDownRefreshFallbackTimerRef.current = setTimeout(() => {
+                  spinDownRefreshFallbackTimerRef.current = null;
+                  spinDownRefreshTargetPageRef.current = null;
+                  setSpinDownRefreshingSettings(false);
+                }, 3000);
+                void targetClient.requestAdminPage(refreshPage).catch(() => {
+                  if (spinDownRefreshFallbackTimerRef.current !== null) {
+                    clearTimeout(spinDownRefreshFallbackTimerRef.current);
+                    spinDownRefreshFallbackTimerRef.current = null;
+                  }
+                  spinDownRefreshTargetPageRef.current = null;
+                  setSpinDownRefreshingSettings(false);
+                });
+              }, 850);
+            }
+          } else {
+            setStatusMessage('Spin-down calibration failed or aborted.');
+          }
+          return;
+        }
+        if (page === AntPage.BATTERY_STATUS) {
+          const decoded = decodeBatteryStatus(data);
+          batteryStatusRef.current = decoded;
+          setBatteryStatus(decoded);
+          return;
+        }
+        if (page === AntPage.IRT_SETTINGS) {
+          const decoded = decodeFecIrtSettings(data);
+          fecSettingsRef.current = decoded;
+          setFecSettings(decoded);
+          if (
+            spinDownRefreshTimerRef.current === null &&
+            spinDownRefreshTargetPageRef.current === AntPage.IRT_SETTINGS
+          ) {
+            if (spinDownRefreshFallbackTimerRef.current !== null) {
+              clearTimeout(spinDownRefreshFallbackTimerRef.current);
+              spinDownRefreshFallbackTimerRef.current = null;
+            }
+            spinDownRefreshTargetPageRef.current = null;
+            setSpinDownRefreshingSettings(false);
+          }
+          recorderRef.current.recordMeta(getSessionMetadata());
+          return;
+        }
+        if (page === AntPage.USER_CONFIGURATION) {
+          const decoded = decodeFecUserConfig(data);
+          fecUserConfigRef.current = decoded;
+          setFecUserConfig(decoded);
+          if (decoded.wheelSizeMm !== undefined) {
+            wheelCircumferenceMmRef.current = decoded.wheelSizeMm;
+            setWheelCircumferenceMm(decoded.wheelSizeMm);
+          }
+          recorderRef.current.recordMeta(getSessionMetadata());
+          return;
+        }
+        if (page === AntPage.IRT_POWER_ADJUST) {
+          const decoded = decodeFecPowerAdjust(data);
+          fecPowerAdjustRef.current = decoded;
+          setFecPowerAdjust(decoded);
+          recorderRef.current.recordMeta(getSessionMetadata());
+          return;
+        }
+        if (page === AntPage.IRT_MAG_CAL) {
+          const decoded = decodeFecMagCal(data);
+          fecMagCalRef.current = decoded;
+          setFecMagCal(decoded);
+          if (
+            spinDownRefreshTimerRef.current === null &&
+            spinDownRefreshTargetPageRef.current === AntPage.IRT_MAG_CAL
+          ) {
+            if (spinDownRefreshFallbackTimerRef.current !== null) {
+              clearTimeout(spinDownRefreshFallbackTimerRef.current);
+              spinDownRefreshFallbackTimerRef.current = null;
+            }
+            spinDownRefreshTargetPageRef.current = null;
+            setSpinDownRefreshingSettings(false);
+          }
+          recorderRef.current.recordMeta(getSessionMetadata());
+          return;
+        }
+        if (page === AntPage.IRT_DIAGNOSTICS) {
+          const decoded = decodeBootDiagnostics(data);
+          const prev = bootDiagnosticsRef.current;
+          const reboot = detectMidSessionReboot(prev, decoded);
+          if (reboot.rebooted && prev) {
+            setRebootDetectedInSession(true);
+            recorderRef.current.recordMarker('device_reboot', {
+              detectionReason: reboot.reason,
+              prevBootCount: prev.bootCount,
+              bootCount: decoded.bootCount,
+              resetReasonMask: decoded.resetReasonMask,
+              resetReasons: decoded.resetReasons,
+              lastErrorCode: decoded.lastErrorCode,
+              lastLine: decoded.lastLine,
+              prevUptimeS: prev.uptimeS,
+              uptimeS: decoded.uptimeS,
+            });
+          }
+          const metaChanged =
+            !prev ||
+            prev.bootCount !== decoded.bootCount ||
+            prev.resetReasonMask !== decoded.resetReasonMask ||
+            prev.lastErrorCode !== decoded.lastErrorCode ||
+            prev.lastLine !== decoded.lastLine;
+          bootDiagnosticsRef.current = decoded;
+          setBootDiagnostics(decoded);
+          if (metaChanged) {
+            recorderRef.current.recordMeta(getSessionMetadata());
+          }
+        }
+      } catch {
+        // Ignore malformed Admin payload frames safely
+      }
+    },
+    [clearSpinDownRefreshTimers, getSessionMetadata],
+  );
 
   const handleControlChange = useCallback((nextControl: boolean) => {
     hasControlRef.current = nextControl;
@@ -503,14 +1054,22 @@ export function useBleFtmsDevice() {
     });
   }, []);
 
-  const handleUnexpectedDisconnect = useCallback((reason?: string) => {
-    hasControlRef.current = false;
-    setHasControl(false);
-    setConnectionState('lost');
-    setStatusMessage(
-      `BLE connection lost${reason ? `: ${reason}` : ''}. Wake the roller and reconnect.`,
-    );
-  }, []);
+  const handleUnexpectedDisconnect = useCallback(
+    (reason?: string) => {
+      const expectingDfu = expectingDfuDisconnectRef.current;
+      expectingDfuDisconnectRef.current = false;
+      hasControlRef.current = false;
+      setHasControl(false);
+      const outcome = classifyBleDisconnectOutcome(expectingDfu, reason);
+      if (expectingDfu) {
+        clientRef.current = null;
+        clearDeviceState();
+      }
+      setConnectionState(outcome.connectionState);
+      setStatusMessage(outcome.statusMessage);
+    },
+    [clearDeviceState],
+  );
 
   const stopRecording = useCallback(async () => {
     const rec = recorderRef.current;
@@ -561,6 +1120,7 @@ export function useBleFtmsDevice() {
   }, []);
 
   const connect = useCallback(async () => {
+    expectingDfuDisconnectRef.current = false;
     setError(null);
     inFlightCommandsRef.current += 1;
     setBusy(true);
@@ -568,6 +1128,8 @@ export function useBleFtmsDevice() {
     setStatusMessage('Select your e-Motion roller in the Bluetooth chooser…');
 
     let client: WebBluetoothFtmsClient | null = null;
+    const earlyAdminEvents: IrtAdminEvent[] = [];
+    let handshakeComplete = false;
     try {
       if (clientRef.current) {
         await clientRef.current.disconnect().catch(() => {});
@@ -578,6 +1140,13 @@ export function useBleFtmsDevice() {
         onIndoorBikeData: handleIndoorBikeData,
         onCyclingPower: handleCyclingPower,
         onStatus: handleStatusEvent,
+        onAdminEvent: (evt) => {
+          if (!handshakeComplete) {
+            earlyAdminEvents.push(evt);
+            return;
+          }
+          handleAdminEvent(evt);
+        },
         onControlChange: handleControlChange,
         onDisconnect: handleUnexpectedDisconnect,
         onGattLog: handleGattLog,
@@ -597,6 +1166,7 @@ export function useBleFtmsDevice() {
 
       deviceNameRef.current = snapshot.deviceName;
       ftmsSupportedRef.current = snapshot.ftmsSupported;
+      adminSupportedRef.current = snapshot.adminSupported;
       hasControlRef.current = snapshot.hasControl;
       resistanceRangeRef.current = snapshot.resistanceRange;
       disInfoRef.current = snapshot.disInfo;
@@ -607,6 +1177,7 @@ export function useBleFtmsDevice() {
       setDeviceId(snapshot.deviceId);
       setFtmsSupported(snapshot.ftmsSupported);
       setCpsSupported(snapshot.cpsSupported);
+      setAdminSupported(snapshot.adminSupported);
       setHasControl(snapshot.hasControl);
       setFeatures(snapshot.features);
       setResistanceRange(snapshot.resistanceRange);
@@ -616,18 +1187,52 @@ export function useBleFtmsDevice() {
       setManufacturerInfo(mfg);
       setConnectionState('connected');
 
+      handshakeComplete = true;
+      for (const evt of earlyAdminEvents) {
+        handleAdminEvent(evt);
+      }
+
       if (recorderRef.current.isRecording) {
         recorderRef.current.recordMeta(getSessionMetadata());
       }
 
       if (snapshot.ftmsSupported) {
+        const suffix = snapshot.adminSupported ? ' + IRT Admin' : '';
         setStatusMessage(
-          `Connected to ${snapshot.deviceName} via BLE FTMS${snapshot.hasControl ? ' (Control Granted)' : ''}.`,
+          `Connected to ${snapshot.deviceName} via BLE FTMS${suffix}${snapshot.hasControl ? ' (Control Granted)' : ''}.`,
         );
       } else {
         setStatusMessage(
           `Connected to ${snapshot.deviceName} (CPS read-only — upgrade to v2.2.0+ for BLE FTMS control).`,
         );
+      }
+
+      if (snapshot.adminSupported) {
+        const connectedClient = client;
+        void (async () => {
+          if (readingCalRef.current) return;
+          readingCalRef.current = true;
+          try {
+            const pages = [
+              AntPage.BATTERY_STATUS,
+              AntPage.IRT_SETTINGS,
+              AntPage.USER_CONFIGURATION,
+              AntPage.IRT_POWER_ADJUST,
+              AntPage.IRT_DIAGNOSTICS,
+              AntPage.IRT_MAG_CAL,
+            ];
+            for (const pageId of pages) {
+              if (clientRef.current !== connectedClient || !connectedClient.connected) return;
+              try {
+                await connectedClient.requestAdminPage(pageId);
+              } catch {
+                // Non-fatal if a specific page is unsupported or times out
+              }
+            }
+          } finally {
+            readingCalRef.current = false;
+          }
+        })();
       }
     } catch (err) {
       if (clientRef.current === client) {
@@ -650,6 +1255,7 @@ export function useBleFtmsDevice() {
   }, [
     clearDeviceState,
     getSessionMetadata,
+    handleAdminEvent,
     handleControlChange,
     handleCyclingPower,
     handleGattLog,
@@ -660,6 +1266,7 @@ export function useBleFtmsDevice() {
   ]);
 
   const disconnect = useCallback(async () => {
+    expectingDfuDisconnectRef.current = false;
     inFlightCommandsRef.current += 1;
     setBusy(true);
     setError(null);
@@ -743,13 +1350,7 @@ export function useBleFtmsDevice() {
     async (pct: number) => {
       await runCommand(`Basic Resistance ${pct}%`, async (client) => {
         const range = resistanceRangeRef.current;
-        let level = pct;
-        if (range && range.max > range.min && (range.min !== 0 || range.max !== 100)) {
-          if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-            throw new RangeError(`Basic resistance must be 0..100%, received ${pct}`);
-          }
-          level = range.min + (pct / 100) * (range.max - range.min);
-        }
+        const level = scaleTargetResistanceLevel(pct, range);
         const format = resolveTargetResistanceFormat(range);
         await client.setTargetResistance(level, format);
         trainerModeRef.current = 'resistance';
@@ -875,7 +1476,491 @@ export function useBleFtmsDevice() {
     [runCommand],
   );
 
+  // --- Phase 10C / 10D: Spin-Down & IRT Admin Service actions ---
+
+  const requestAdminDataPage = useCallback(
+    async (pageId: number, label: string) => {
+      await runCommand(label, async (client) => {
+        await client.requestAdminPage(pageId);
+      });
+    },
+    [runCommand],
+  );
+
+  const requestFecSettings = useCallback(
+    () => requestAdminDataPage(AntPage.IRT_SETTINGS, 'Read IRT Settings (0xF2)'),
+    [requestAdminDataPage],
+  );
+
+  const requestFecUserConfig = useCallback(
+    () => requestAdminDataPage(AntPage.USER_CONFIGURATION, 'Read User Config (0x37)'),
+    [requestAdminDataPage],
+  );
+
+  const requestFecPowerAdjust = useCallback(
+    () => requestAdminDataPage(AntPage.IRT_POWER_ADJUST, 'Read Power Adjust (0xF3)'),
+    [requestAdminDataPage],
+  );
+
+  const requestFecMagCal = useCallback(
+    () => requestAdminDataPage(AntPage.IRT_MAG_CAL, 'Read Mag Cal (0xF5)'),
+    [requestAdminDataPage],
+  );
+
+  const requestBootDiagnostics = useCallback(
+    () => requestAdminDataPage(AntPage.IRT_DIAGNOSTICS, 'Read Boot Diagnostics (0xF4)'),
+    [requestAdminDataPage],
+  );
+
+  const readAllCalibration = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client || !client.connected || !adminSupportedRef.current || readingCalRef.current) {
+      return;
+    }
+    readingCalRef.current = true;
+    inFlightCommandsRef.current += 1;
+    setError(null);
+    setBusy(true);
+    setStatusMessage('Reading calibration & settings via IRT Admin BLE…');
+    try {
+      const pages = [
+        AntPage.BATTERY_STATUS,
+        AntPage.IRT_SETTINGS,
+        AntPage.USER_CONFIGURATION,
+        AntPage.IRT_POWER_ADJUST,
+        AntPage.IRT_DIAGNOSTICS,
+        AntPage.IRT_MAG_CAL,
+      ];
+      for (const pageId of pages) {
+        if (clientRef.current !== client || !client.connected) return;
+        try {
+          await client.requestAdminPage(pageId);
+        } catch {
+          // Ignore unsupported pages on partial firmware
+        }
+      }
+      if (clientRef.current === client) {
+        setStatusMessage('Finished calibration readout.');
+      }
+    } finally {
+      readingCalRef.current = false;
+      inFlightCommandsRef.current = Math.max(0, inFlightCommandsRef.current - 1);
+      if (inFlightCommandsRef.current === 0) {
+        setBusy(false);
+      }
+    }
+  }, []);
+
+  const moveServo = useCallback(
+    async (position: number) => {
+      await runCommand(`Set Servo ${position}`, async (client) => {
+        await executeBleMoveServoSteps({
+          position,
+          currentResistanceMode: latestExtraRef.current?.resistanceMode,
+          resistanceRange: resistanceRangeRef.current,
+          hasControl: hasControlRef.current,
+          requestControl: async () => {
+            await client.requestControl();
+            hasControlRef.current = true;
+            setHasControl(true);
+          },
+          setTargetResistance: (level, format) => client.setTargetResistance(level, format),
+          sendAdminPage: (payload) => client.sendAdminPage(payload),
+        });
+        setStatusMessage(`BLE Admin: Set Servo ${position}.`);
+      });
+    },
+    [runCommand],
+  );
+
+  const writeFecSettings = useCallback(
+    async (opts: {
+      drag?: number;
+      rr?: number;
+      servoOffset?: number;
+      settingsFlags?: number;
+      persist: boolean;
+    }) => {
+      await runCommand('Write IRT Settings (0xF2)', async (client) => {
+        assertCanWriteServoOffset(opts.servoOffset, productInfoRef.current?.swRevision);
+        const payload = encodeFecWriteIrtSettings({
+          ...opts,
+          settingsFlags: opts.settingsFlags ?? fecSettingsRef.current?.settingsFlags ?? 0x00,
+        });
+        await client.sendAdminPage(payload);
+        await client.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
+        setStatusMessage('BLE Admin: Saved IRT Settings (0xF2).');
+      });
+    },
+    [runCommand],
+  );
+
+  const writeFecUserConfig = useCallback(
+    async (opts: { userWeightKg?: number; bikeWeightKg?: number; wheelSizeMm?: number }) => {
+      await runCommand('Write User Config (0x37)', async (client) => {
+        const payload = encodeFecWriteUserConfig(opts);
+        await client.sendAdminPage(payload);
+        await client.requestAdminPage(AntPage.USER_CONFIGURATION).catch(() => {});
+        setStatusMessage('BLE Admin: Saved User Config (0x37).');
+      });
+    },
+    [runCommand],
+  );
+
+  const writeFecPowerAdjust = useCallback(
+    async (opts: {
+      powerMeterId: number;
+      adjustSeconds: number;
+      averageSeconds: number;
+      servoSmoothingSteps: number;
+      minAdjustSpeedMps: number;
+      persist: boolean;
+    }) => {
+      await runCommand(`Write Power Adjust (0xF3, PM=${opts.powerMeterId})`, async (client) => {
+        const payload = encodeFecWritePowerAdjust(opts);
+        await client.sendAdminPage(payload);
+        await client.requestAdminPage(AntPage.IRT_POWER_ADJUST).catch(() => {});
+        setStatusMessage(
+          opts.persist
+            ? 'BLE Admin: Saved Power Adjust (0xF3).'
+            : 'BLE Admin: Updated Power Adjust (0xF3, RAM only).',
+        );
+      });
+    },
+    [runCommand],
+  );
+
+  const writeFecGapOffset = useCallback(
+    async (gapOffset: number) => {
+      await runCommand(`Write Magnet Gap Offset (${gapOffset} × 0.1%)`, async (client) => {
+        const payload = encodeFecWriteGapOffset(gapOffset);
+        await client.sendAdminPage(payload);
+        await client.requestAdminPage(AntPage.IRT_MAG_CAL).catch(() => {});
+        setStatusMessage('BLE Admin: Saved Magnet Gap Offset (0xF5).');
+      });
+    },
+    [runCommand],
+  );
+
+  const startMagOffSpinDown = useCallback(
+    async (opts?: { skipWarmup?: boolean }) => {
+      const skipWarmup = Boolean(opts?.skipWarmup);
+      clearSpinDownRefreshTimers();
+      spinDownModeRef.current = 'mag_off';
+      setSpinDownMode('mag_off');
+      spinDownProgressRef.current = null;
+      setSpinDownProgress(null);
+      spinDownResponseRef.current = null;
+      setSpinDownResponse(null);
+      spinDownRespHandledRef.current = false;
+      const prevRr = fecSettingsRef.current?.rr ?? null;
+      spinDownPreviousRrRef.current = prevRr;
+      setSpinDownPreviousRr(prevRr);
+      spinDownPreviousKGapRef.current = null;
+      setSpinDownPreviousKGap(null);
+      expectingSpinDownAbortRef.current = false;
+      ftmsSpinDownStartedLocallyRef.current = !adminSupportedRef.current;
+      ftmsSpinDownStageRef.current = 'idle';
+      spinDownTargetSpeedRangeKmhRef.current = null;
+      setSpinDownTargetSpeedRangeKmh(null);
+      setFtmsSpinDownStage('idle');
+      setSpinDownRefreshingSettings(false);
+      spinDownRequestedRef.current = true;
+      setSpinDownRequested(true);
+
+      try {
+        await runCommand('Start Mag-OFF Spin-Down', async (client) => {
+          if (adminSupportedRef.current) {
+            const { payload } = buildMagOffSpinDownPayload(skipWarmup);
+            await client.sendAdminPage(payload);
+            recorderRef.current.recordMarker('spindown_start', {
+              mode: 'mag_off',
+              transport: 'ble_admin',
+              skipWarmup,
+            });
+            setStatusMessage('BLE Admin: Mag-OFF spin-down calibration started.');
+          } else {
+            if (skipWarmup) {
+              throw new Error('Skip warmup requires ANT+ USB or IRT Admin BLE.');
+            }
+            const rsp = await client.startSpinDown();
+            if (
+              rsp.targetSpeedLowKmh !== undefined &&
+              rsp.targetSpeedHighKmh !== undefined
+            ) {
+              const range = {
+                low: rsp.targetSpeedLowKmh,
+                high: rsp.targetSpeedHighKmh,
+              };
+              spinDownTargetSpeedRangeKmhRef.current = range;
+              setSpinDownTargetSpeedRangeKmh(range);
+            }
+            if (ftmsSpinDownStageRef.current === 'idle') {
+              ftmsSpinDownStageRef.current = 'starting';
+              setFtmsSpinDownStage('starting');
+            }
+            recorderRef.current.recordMarker('spindown_start', {
+              mode: 'mag_off',
+              transport: 'ftms',
+              skipWarmup: false,
+            });
+            setStatusMessage('BLE FTMS: Mag-OFF spin-down calibration started.');
+          }
+        });
+      } catch (err) {
+        spinDownRequestedRef.current = false;
+        setSpinDownRequested(false);
+        spinDownModeRef.current = null;
+        setSpinDownMode(null);
+        spinDownPreviousRrRef.current = null;
+        setSpinDownPreviousRr(null);
+        ftmsSpinDownStartedLocallyRef.current = false;
+        ftmsSpinDownStageRef.current = 'idle';
+        spinDownTargetSpeedRangeKmhRef.current = null;
+        setSpinDownTargetSpeedRangeKmh(null);
+        setFtmsSpinDownStage('idle');
+        throw err;
+      }
+    },
+    [clearSpinDownRefreshTimers, runCommand],
+  );
+
+  const startMagOnKGapSpinDown = useCallback(
+    async (opts?: { skipWarmup?: boolean }) => {
+      const skipWarmup = Boolean(opts?.skipWarmup);
+      clearSpinDownRefreshTimers();
+      spinDownModeRef.current = 'mag_on';
+      setSpinDownMode('mag_on');
+      spinDownProgressRef.current = null;
+      setSpinDownProgress(null);
+      spinDownResponseRef.current = null;
+      setSpinDownResponse(null);
+      spinDownRespHandledRef.current = false;
+      spinDownPreviousRrRef.current = null;
+      setSpinDownPreviousRr(null);
+      const prevKGap = fecMagCalRef.current?.kGap ?? null;
+      spinDownPreviousKGapRef.current = prevKGap;
+      setSpinDownPreviousKGap(prevKGap);
+      setSpinDownTargetSpeedRangeKmh(null);
+      setSpinDownRefreshingSettings(false);
+      spinDownRequestedRef.current = true;
+      setSpinDownRequested(true);
+
+      try {
+        await runCommand('Start Mag-ON k_gap Spin-Down', async (client) => {
+          if (!adminSupportedRef.current) {
+            throw new Error('Mag-ON k_gap calibration requires ANT+ USB or IRT Admin BLE.');
+          }
+          const payload = encodeIrtCalibrationCommand(IrtCalibrationMode.MAG_ON_KGAP, {
+            skipWarmup,
+          });
+          await client.sendAdminPage(payload);
+          recorderRef.current.recordMarker('spindown_start', {
+            mode: 'mag_on',
+            transport: 'ble_admin',
+            skipWarmup,
+          });
+          setStatusMessage('BLE Admin: Mag-ON k_gap spin-down calibration started.');
+        });
+      } catch (err) {
+        spinDownRequestedRef.current = false;
+        setSpinDownRequested(false);
+        spinDownModeRef.current = null;
+        setSpinDownMode(null);
+        spinDownPreviousKGapRef.current = null;
+        setSpinDownPreviousKGap(null);
+        throw err;
+      }
+    },
+    [clearSpinDownRefreshTimers, runCommand],
+  );
+
+  const abortSpinDown = useCallback(async () => {
+    const isPlainFtms = !adminSupportedRef.current;
+    if (isPlainFtms) {
+      expectingSpinDownAbortRef.current = true;
+    }
+    try {
+      await runCommand('Abort Spin-Down', async (client) => {
+        if (adminSupportedRef.current) {
+          await client.sendAdminPage(encodeIrtCalibrationCommand(IrtCalibrationMode.ABORT));
+        } else {
+          await client.abortSpinDown();
+        }
+        spinDownRequestedRef.current = false;
+        setSpinDownRequested(false);
+        if (isPlainFtms) {
+          ftmsSpinDownStartedLocallyRef.current = false;
+          ftmsSpinDownStageRef.current = 'idle';
+          spinDownTargetSpeedRangeKmhRef.current = null;
+          spinDownResponseRef.current = null;
+          setFtmsSpinDownStage('idle');
+          setSpinDownTargetSpeedRangeKmh(null);
+          setSpinDownResponse(null);
+        }
+        if (spinDownProgressRef.current === null) {
+          spinDownModeRef.current = null;
+          setSpinDownMode(null);
+          spinDownPreviousRrRef.current = null;
+          setSpinDownPreviousRr(null);
+          spinDownPreviousKGapRef.current = null;
+          setSpinDownPreviousKGap(null);
+        }
+        recorderRef.current.recordMarker('spindown_abort', {
+          transport: adminSupportedRef.current ? 'ble_admin' : 'ftms',
+        });
+        setStatusMessage('Spin-down calibration aborted.');
+      });
+    } catch (err) {
+      if (isPlainFtms) {
+        expectingSpinDownAbortRef.current = false;
+      }
+      throw err;
+    }
+  }, [runCommand]);
+
+  const clearSpinDownResult = useCallback(() => {
+    resetSpinDownState();
+  }, [resetSpinDownState]);
+
+  const blinkLed = useCallback(async () => {
+    await runCommand('Blink LED', async (client) => {
+      await client.sendAdminPage(encodeBlinkLed());
+      setStatusMessage('BLE Admin: Blink LED command sent.');
+    });
+  }, [runCommand]);
+
+  const toggleBgScanning = useCallback(async () => {
+    await runCommand('Toggle PM Background Scan', async (client) => {
+      await client.sendAdminPage(encodeToggleBgScan());
+      setStatusMessage(
+        'PM background scan toggle sent (logs discovered IDs to UART/RTT).',
+      );
+    });
+  }, [runCommand]);
+
+  const toggleBatteryCharger = useCallback(async () => {
+    await runCommand('Toggle Battery Charger', async (client) => {
+      await client.sendAdminPage(encodeToggleCharger());
+      setStatusMessage(
+        'Charger toggle sent (blind toggle — no-op without battery charger hardware).',
+      );
+    });
+  }, [runCommand]);
+
+  const putDeviceToSleep = useCallback(async () => {
+    inFlightCommandsRef.current += 1;
+    setError(null);
+    setBusy(true);
+    try {
+      const client = requireConnectedClient();
+      try {
+        await client.sendAdminPage(encodeDeviceSleep());
+      } catch (err) {
+        if (!isExpectedSleepDisconnectError(err)) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setError(`Put Device to Sleep failed: ${msg}`);
+          throw err;
+        }
+      }
+      clientRef.current = null;
+      await client.disconnect().catch(() => {});
+      clearDeviceState();
+      setConnectionState('disconnected');
+      setStatusMessage(
+        'Sleep command sent — roller powering down (press board button to wake).',
+      );
+    } finally {
+      inFlightCommandsRef.current = Math.max(0, inFlightCommandsRef.current - 1);
+      if (inFlightCommandsRef.current === 0) {
+        setBusy(false);
+      }
+    }
+  }, [clearDeviceState, requireConnectedClient]);
+
+  const enterDfu = useCallback(async () => {
+    expectingDfuDisconnectRef.current = true;
+    try {
+      await runCommand('Enter DFU Mode', async (client) => {
+        await client.sendAdminPage(encodeSetDfuMode(), { tolerateDisconnect: true });
+        setStatusMessage(
+          'DFU reboot command sent — roller entering BLE DFU bootloader mode.',
+        );
+      });
+    } catch (err) {
+      expectingDfuDisconnectRef.current = false;
+      throw err;
+    }
+  }, [runCommand]);
+
+  const restoreSettingsBackup = useCallback(
+    async (backup: IrtSettingsBackup, persist: boolean) => {
+      const client = clientRef.current;
+      if (!client || !client.connected || !adminSupportedRef.current) {
+        throw new Error('Connect to a roller with IRT Admin BLE before restoring settings.');
+      }
+
+      inFlightCommandsRef.current += 1;
+      setError(null);
+      setBusy(true);
+      setStatusMessage('Restoring settings from backup…');
+
+      try {
+        const plan = planSettingsBackupRestore(
+          backup,
+          persist,
+          fecSettingsRef.current?.settingsFlags ?? 0x00,
+          productInfoRef.current?.swRevision,
+        );
+
+        for (const step of plan.steps) {
+          await client.sendAdminPage(step.payload);
+        }
+
+        const count = plan.steps.length;
+        if (count === 0) {
+          if (plan.skippedMagCalForRamOnly) {
+            setStatusMessage(
+              'Skipped Mag Cal: gap_offset always persists to flash (enable Persist to Flash to restore).',
+            );
+            return;
+          }
+          throw new Error('No applicable settings found in backup file.');
+        }
+
+        const skipSuffix = plan.skippedMagCalForRamOnly
+          ? ' (skipped Mag Cal: gap_offset always persists to flash)'
+          : '';
+        setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(`Restore failed: ${msg}`);
+        return;
+      } finally {
+        inFlightCommandsRef.current = Math.max(0, inFlightCommandsRef.current - 1);
+        if (inFlightCommandsRef.current === 0) {
+          setBusy(false);
+        }
+      }
+
+      await readAllCalibration();
+    },
+    [readAllCalibration],
+  );
+
   const clearLogs = useCallback(() => setGattLogs([]), []);
+
+  const spinDownStage: SpinDownUiStage = adminSupported
+    ? deriveSpinDownUiStage({
+        requested: spinDownRequested,
+        progress: spinDownProgress,
+        response: spinDownResponse,
+      })
+    : ftmsSpinDownStage !== 'idle'
+      ? ftmsSpinDownStage
+      : spinDownRequested
+        ? 'starting'
+        : 'idle';
 
   return {
     webBleSupported,
@@ -884,6 +1969,7 @@ export function useBleFtmsDevice() {
     deviceId,
     ftmsSupported,
     cpsSupported,
+    adminSupported,
     hasControl,
     trainerPaused,
     trainerMode,
@@ -896,6 +1982,23 @@ export function useBleFtmsDevice() {
     disInfo,
     productInfo,
     manufacturerInfo,
+    extraInfo,
+    batteryStatus,
+    fecSettings,
+    fecUserConfig,
+    fecPowerAdjust,
+    fecMagCal,
+    bootDiagnostics,
+    rebootDetectedInSession,
+    spinDownStage,
+    spinDownMode,
+    spinDownProgress,
+    spinDownResponse,
+    spinDownRefreshingSettings,
+    spinDownPreviousRr,
+    spinDownPreviousKGap,
+    spinDownTargetSpeedRangeKmh,
+    warmupTicks,
     telemetry,
     rideSamples,
     rideStats,
@@ -927,5 +2030,26 @@ export function useBleFtmsDevice() {
     pauseTrainer,
     stopTrainer,
     setWheelCircumference,
+    requestFecSettings,
+    requestFecUserConfig,
+    requestFecPowerAdjust,
+    requestFecMagCal,
+    requestBootDiagnostics,
+    readAllCalibration,
+    moveServo,
+    writeFecSettings,
+    writeFecUserConfig,
+    writeFecPowerAdjust,
+    writeFecGapOffset,
+    startMagOffSpinDown,
+    startMagOnKGapSpinDown,
+    abortSpinDown,
+    clearSpinDownResult,
+    blinkLed,
+    toggleBgScanning,
+    toggleBatteryCharger,
+    putDeviceToSleep,
+    enterDfu,
+    restoreSettingsBackup,
   };
 }

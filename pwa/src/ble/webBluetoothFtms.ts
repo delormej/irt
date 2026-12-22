@@ -7,6 +7,7 @@
  * the nRF51 S310 1-deep indication queue never drops a response.
  */
 
+import { AntPage, encodeRequestDataPage } from '../ant/irtProtocol';
 import {
   CPS_MEASUREMENT_CHAR_UUID,
   CPS_SERVICE_UUID,
@@ -26,6 +27,7 @@ import {
   FTMS_RESISTANCE_RANGE_CHAR_UUID,
   FTMS_RESULT,
   FTMS_SERVICE_UUID,
+  FTMS_SPIN_DOWN_CTRL,
   FTMS_STATUS_CHAR_UUID,
   FtmsControlResponse,
   FtmsFeatures,
@@ -45,6 +47,7 @@ import {
   encodeRequestControl,
   encodeReset,
   encodeSimulationParams,
+  encodeSpinDownControl,
   encodeStartResume,
   encodeStopPause,
   encodeTargetPower,
@@ -52,6 +55,16 @@ import {
   encodeWheelCircumference,
   formatShortUuid,
 } from './bleFtmsProtocol';
+import {
+  IRT_ADMIN_CMD_CHAR_UUID,
+  IRT_ADMIN_EVT_CHAR_UUID,
+  IRT_ADMIN_SERVICE_UUID,
+  IRT_ADMIN_STATUS,
+  IrtAdminEvent,
+  decodeAdminEvent,
+  describeAdminPageId,
+  encodeAdminCommand,
+} from './bleIrtAdminProtocol';
 
 export type BleGattLogDirection = 'TX' | 'RX' | 'NOTIFY' | 'INDICATE' | 'READ';
 
@@ -71,6 +84,7 @@ export interface BleFtmsConnectionSnapshot {
   deviceId: string;
   ftmsSupported: boolean;
   cpsSupported: boolean;
+  adminSupported: boolean;
   disInfo: DisInfo;
   features: FtmsFeatures | null;
   resistanceRange: FtmsResistanceRange | null;
@@ -82,6 +96,7 @@ export interface BleFtmsClientCallbacks {
   onIndoorBikeData?: (data: IndoorBikeData, raw: Uint8Array) => void;
   onCyclingPower?: (data: CyclingPowerMeasurement, raw: Uint8Array) => void;
   onStatus?: (status: FtmsStatusEvent, raw: Uint8Array) => void;
+  onAdminEvent?: (event: IrtAdminEvent, raw: Uint8Array) => void;
   onControlChange?: (hasControl: boolean) => void;
   onDisconnect?: (reason?: string) => void;
   onGattLog?: (entry: BleGattLogEntry) => void;
@@ -89,6 +104,7 @@ export interface BleFtmsClientCallbacks {
 
 export interface WebBluetoothFtmsOptions {
   commandTimeoutMs?: number;
+  adminCommandTimeoutMs?: number;
   bluetooth?: Bluetooth;
 }
 
@@ -100,7 +116,19 @@ interface PendingControlCommand {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+interface PendingAdminCommand {
+  payload: Uint8Array;
+  mode: 'ack' | 'request_page';
+  expectedPageId: number;
+  expectedSubCmd?: number;
+  tolerateDisconnect: boolean;
+  resolve: (evt: IrtAdminEvent) => void;
+  reject: (err: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 const DEFAULT_COMMAND_TIMEOUT_MS = 3000;
+const DEFAULT_ADMIN_COMMAND_TIMEOUT_MS = 2000;
 
 const DIS_CHAR_UUIDS = [
   DIS_MANUFACTURER_NAME_CHAR_UUID,
@@ -152,6 +180,12 @@ function describeControlPointTx(payload: Uint8Array): string {
       return 'Set Indoor Bike Simulation (0x11)';
     case FTMS_CP_OP.SET_WHEEL_CIRCUMFERENCE:
       return 'Set Wheel Circumference (0x12)';
+    case FTMS_CP_OP.SPIN_DOWN_CONTROL:
+      return payload[1] === FTMS_SPIN_DOWN_CTRL.START
+        ? 'Start Spin-Down (0x13 0x01)'
+        : payload[1] === FTMS_SPIN_DOWN_CTRL.IGNORE
+          ? 'Ignore Spin-Down (0x13 0x02)'
+          : 'Spin-Down Control (0x13)';
     default:
       return `Control Op 0x${op.toString(16).toUpperCase().padStart(2, '0')}`;
   }
@@ -173,11 +207,70 @@ function describeStatusEvent(status: FtmsStatusEvent): string {
       return `Sim grade=${status.params.gradePct.toFixed(2)}% wind=${status.params.windSpeedMps.toFixed(2)} m/s`;
     case 'wheel_circumference_changed':
       return `Wheel Circumference ${status.wheelCircumferenceMm} mm`;
+    case 'spin_down_status':
+      return `Spin-Down Status: ${status.status}`;
     case 'control_permission_lost':
       return 'Control Permission Lost';
     default:
       return `Status Op 0x${status.opCode.toString(16).toUpperCase().padStart(2, '0')}`;
   }
+}
+
+function describeAdminPayload(page: Uint8Array): string {
+  const pageId = page[0];
+  if (pageId === AntPage.REQUEST_DATA) {
+    return describeAdminPageId(pageId, page[6]);
+  }
+  if (pageId === AntPage.IRT_SPECIFIC) {
+    return describeAdminPageId(pageId, page[1]);
+  }
+  return describeAdminPageId(pageId);
+}
+
+function formatAdminError(evt: IrtAdminEvent, requestPayload: Uint8Array): Error {
+  const pageHex = `0x${requestPayload[0].toString(16).toUpperCase().padStart(2, '0')}`;
+  const statusHex = `0x${evt.status.toString(16).toUpperCase().padStart(2, '0')}`;
+  return new Error(`IRT Admin ${pageHex} failed: ${evt.statusLabel} (${statusHex}).`);
+}
+
+export function isExpectedDfuDisconnectError(err: unknown): boolean {
+  if (err instanceof RangeError || err instanceof TypeError) return false;
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name: unknown }).name);
+    if (name === 'NotSupportedError' || name === 'SecurityError') {
+      return false;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/not supported|security|permission|denied|unauthorized/i.test(msg)) {
+    return false;
+  }
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name: unknown }).name);
+    if (name === 'NetworkError' || name === 'AbortError') {
+      return true;
+    }
+  }
+  return /disconnect|network|abort|closed|connection lost|gatt operation failed|no longer connected/i.test(
+    msg,
+  );
+}
+
+function makeSyntheticDfuAck(payload: Uint8Array): IrtAdminEvent {
+  const page = payload.slice(0, 8);
+  return {
+    status: IRT_ADMIN_STATUS.ACK_OK,
+    statusKind: 'ack_ok',
+    statusLabel: 'OK (device rebooted to DFU)',
+    isError: false,
+    seq: 0,
+    pageId: page[0] ?? 0,
+    page,
+  };
+}
+
+function isEnterDfuPayload(payload: Uint8Array): boolean {
+  return payload.byteLength >= 2 && payload[0] === AntPage.IRT_SPECIFIC && payload[1] === 0x64;
 }
 
 function formatControlError(response: FtmsControlResponse): Error {
@@ -207,6 +300,7 @@ function formatControlError(response: FtmsControlResponse): Error {
 export class WebBluetoothFtmsClient {
   private readonly callbacks: BleFtmsClientCallbacks;
   private readonly commandTimeoutMs: number;
+  private readonly adminCommandTimeoutMs: number;
   private readonly bluetoothOverride?: Bluetooth;
 
   private device: BluetoothDevice | null = null;
@@ -214,11 +308,14 @@ export class WebBluetoothFtmsClient {
   private statusChar: BluetoothRemoteGATTCharacteristic | null = null;
   private indoorBikeDataChar: BluetoothRemoteGATTCharacteristic | null = null;
   private cpsMeasurementChar: BluetoothRemoteGATTCharacteristic | null = null;
+  private adminCmdChar: BluetoothRemoteGATTCharacteristic | null = null;
+  private adminEvtChar: BluetoothRemoteGATTCharacteristic | null = null;
 
   private _connected = false;
   private _hasControl = false;
   private ftmsSupported = false;
   private cpsSupported = false;
+  private _adminSupported = false;
   private disInfo: DisInfo = {};
   private features: FtmsFeatures | null = null;
   private resistanceRange: FtmsResistanceRange | null = null;
@@ -226,6 +323,8 @@ export class WebBluetoothFtmsClient {
 
   private commandQueue: PendingControlCommand[] = [];
   private activeCommand: PendingControlCommand | null = null;
+  private adminCommandQueue: PendingAdminCommand[] = [];
+  private activeAdminCommand: PendingAdminCommand | null = null;
   private logSeq = 0;
   private connectEpoch = 0;
 
@@ -255,12 +354,16 @@ export class WebBluetoothFtmsClient {
     }
 
     const opHex = `0x${rsp.requestOpCode.toString(16).toUpperCase().padStart(2, '0')}`;
+    const speedWindow =
+      rsp.targetSpeedLowKmh !== undefined && rsp.targetSpeedHighKmh !== undefined
+        ? ` (${rsp.targetSpeedLowKmh.toFixed(2)}–${rsp.targetSpeedHighKmh.toFixed(2)} km/h)`
+        : '';
     this.emitLog(
       'INDICATE',
       FTMS_SERVICE_UUID,
       FTMS_CONTROL_POINT_CHAR_UUID,
       raw,
-      `Rsp ${opHex}: ${rsp.resultLabel}`,
+      `Rsp ${opHex}: ${rsp.resultLabel}${speedWindow}`,
     );
 
     if (rsp.requestOpCode === FTMS_CP_OP.REQUEST_CONTROL && rsp.success) {
@@ -388,9 +491,80 @@ export class WebBluetoothFtmsClient {
     this.callbacks.onCyclingPower?.(data, raw);
   };
 
+  private readonly onAdminEventNotify = (ev: Event): void => {
+    const char = ev.target as BluetoothRemoteGATTCharacteristic | null;
+    const dv = char?.value;
+    if (!dv) return;
+    const raw = copyDataView(dv);
+
+    let evt: IrtAdminEvent;
+    try {
+      evt = decodeAdminEvent(raw);
+    } catch (err) {
+      this.emitLog(
+        'NOTIFY',
+        IRT_ADMIN_SERVICE_UUID,
+        IRT_ADMIN_EVT_CHAR_UUID,
+        raw,
+        undefined,
+        err instanceof Error ? err.message : 'Malformed IRT Admin event',
+      );
+      return;
+    }
+
+    this.emitLog(
+      'NOTIFY',
+      IRT_ADMIN_SERVICE_UUID,
+      IRT_ADMIN_EVT_CHAR_UUID,
+      raw,
+      `${evt.statusLabel} #${evt.seq} · ${describeAdminPayload(evt.page)}`,
+    );
+
+    const pending = this.activeAdminCommand;
+    if (pending) {
+      let matched = false;
+      let shouldReject: Error | null = null;
+
+      if (evt.isError) {
+        if (pending.mode === 'request_page') {
+          matched = evt.pageId === AntPage.REQUEST_DATA || evt.pageId === pending.expectedPageId;
+        } else {
+          matched = evt.pageId === pending.expectedPageId || evt.pageId === pending.payload[0];
+        }
+        if (matched) {
+          shouldReject = formatAdminError(evt, pending.payload);
+        }
+      } else if (pending.mode === 'request_page') {
+        matched =
+          evt.status === IRT_ADMIN_STATUS.DATA_PAGE && evt.pageId === pending.expectedPageId;
+      } else {
+        matched =
+          evt.status === IRT_ADMIN_STATUS.ACK_OK &&
+          evt.pageId === pending.expectedPageId &&
+          (pending.expectedSubCmd === undefined || evt.page[1] === pending.expectedSubCmd);
+      }
+
+      if (matched) {
+        this.activeAdminCommand = null;
+        if (pending.timer !== undefined) {
+          clearTimeout(pending.timer);
+        }
+        if (shouldReject) {
+          pending.reject(shouldReject);
+        } else {
+          pending.resolve(evt);
+        }
+        this.drainAdminQueue();
+      }
+    }
+
+    this.callbacks.onAdminEvent?.(evt, raw);
+  };
+
   constructor(callbacks: BleFtmsClientCallbacks = {}, options: WebBluetoothFtmsOptions = {}) {
     this.callbacks = callbacks;
     this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    this.adminCommandTimeoutMs = options.adminCommandTimeoutMs ?? DEFAULT_ADMIN_COMMAND_TIMEOUT_MS;
     this.bluetoothOverride = options.bluetooth;
   }
 
@@ -406,6 +580,10 @@ export class WebBluetoothFtmsClient {
     return this._hasControl;
   }
 
+  get adminSupported(): boolean {
+    return this._adminSupported;
+  }
+
   getSnapshot(): BleFtmsConnectionSnapshot | null {
     if (!this._connected || !this.device) return null;
     return {
@@ -413,6 +591,7 @@ export class WebBluetoothFtmsClient {
       deviceId: this.device.id,
       ftmsSupported: this.ftmsSupported,
       cpsSupported: this.cpsSupported,
+      adminSupported: this._adminSupported,
       disInfo: { ...this.disInfo },
       features: this.features ? { ...this.features } : null,
       resistanceRange: this.resistanceRange ? { ...this.resistanceRange } : null,
@@ -439,7 +618,12 @@ export class WebBluetoothFtmsClient {
 
     const device = await bluetooth.requestDevice({
       filters: [{ services: [FTMS_SERVICE_UUID] }, { namePrefix: 'E-Motion' }],
-      optionalServices: [FTMS_SERVICE_UUID, CPS_SERVICE_UUID, DIS_SERVICE_UUID],
+      optionalServices: [
+        FTMS_SERVICE_UUID,
+        CPS_SERVICE_UUID,
+        DIS_SERVICE_UUID,
+        IRT_ADMIN_SERVICE_UUID,
+      ],
     });
 
     if (this.connectEpoch !== epoch) {
@@ -455,6 +639,7 @@ export class WebBluetoothFtmsClient {
     let statusChar: BluetoothRemoteGATTCharacteristic | null = null;
     let ibdChar: BluetoothRemoteGATTCharacteristic | null = null;
     let cpsChar: BluetoothRemoteGATTCharacteristic | null = null;
+    let adminEvtChar: BluetoothRemoteGATTCharacteristic | null = null;
 
     const cleanupAbortedAttempt = (): void => {
       try {
@@ -479,6 +664,11 @@ export class WebBluetoothFtmsClient {
       }
       try {
         cpsChar?.removeEventListener('characteristicvaluechanged', this.onCpsMeasurementNotify);
+      } catch {
+        // Ignore
+      }
+      try {
+        adminEvtChar?.removeEventListener('characteristicvaluechanged', this.onAdminEventNotify);
       } catch {
         // Ignore
       }
@@ -588,6 +778,10 @@ export class WebBluetoothFtmsClient {
         this._connected = true;
       }
 
+      // 3. Optionally discover & subscribe to IRT Admin Service (fail-closed if absent)
+      adminEvtChar = await this.setupAdminService(server, epoch);
+      assertConnectEpoch();
+
       const snapshot = this.getSnapshot();
       if (!snapshot) {
         throw new Error('BLE device disconnected during handshake.');
@@ -689,6 +883,91 @@ export class WebBluetoothFtmsClient {
     const rsp = await this.sendControlPoint(payload);
     if (!rsp.success) throw formatControlError(rsp);
     return rsp;
+  }
+
+  async startSpinDown(): Promise<FtmsControlResponse> {
+    const rsp = await this.sendControlPoint(encodeSpinDownControl('start'));
+    if (!rsp.success) throw formatControlError(rsp);
+    return rsp;
+  }
+
+  async abortSpinDown(): Promise<FtmsControlResponse> {
+    const rsp = await this.sendControlPoint(encodeSpinDownControl('ignore'));
+    if (!rsp.success) throw formatControlError(rsp);
+    return rsp;
+  }
+
+  async sendAdminPage(
+    page: ArrayLike<number>,
+    opts?: { tolerateDisconnect?: boolean },
+  ): Promise<IrtAdminEvent> {
+    if (!this._connected || !this._adminSupported || !this.adminCmdChar) {
+      throw new Error('IRT Admin Service is not available on this connection.');
+    }
+    const payload = encodeAdminCommand(page);
+    const isRequestPage = payload[0] === AntPage.REQUEST_DATA;
+    const isIrtCmd = payload[0] === AntPage.IRT_SPECIFIC;
+    const tolerateDisconnect = Boolean(opts?.tolerateDisconnect) || isEnterDfuPayload(payload);
+
+    return new Promise<IrtAdminEvent>((resolve, reject) => {
+      this.adminCommandQueue.push({
+        payload,
+        mode: isRequestPage ? 'request_page' : 'ack',
+        expectedPageId: isRequestPage ? payload[6] : payload[0],
+        expectedSubCmd: isIrtCmd ? payload[1] : undefined,
+        tolerateDisconnect,
+        resolve,
+        reject,
+      });
+      this.drainAdminQueue();
+    });
+  }
+
+  async requestAdminPage(pageId: number, subpage = 0xff): Promise<IrtAdminEvent> {
+    return this.sendAdminPage(encodeRequestDataPage(pageId, subpage));
+  }
+
+  private async setupAdminService(
+    server: BluetoothRemoteGATTServer,
+    epoch: number,
+  ): Promise<BluetoothRemoteGATTCharacteristic | null> {
+    let adminService: BluetoothRemoteGATTService;
+    try {
+      adminService = await server.getPrimaryService(IRT_ADMIN_SERVICE_UUID);
+    } catch {
+      this._adminSupported = false;
+      return null;
+    }
+    if (this.connectEpoch !== epoch) return null;
+
+    let cmdChar: BluetoothRemoteGATTCharacteristic;
+    let evtChar: BluetoothRemoteGATTCharacteristic;
+    try {
+      cmdChar = await adminService.getCharacteristic(IRT_ADMIN_CMD_CHAR_UUID);
+      if (this.connectEpoch !== epoch) return null;
+      evtChar = await adminService.getCharacteristic(IRT_ADMIN_EVT_CHAR_UUID);
+      if (this.connectEpoch !== epoch) return null;
+    } catch {
+      this._adminSupported = false;
+      return null;
+    }
+
+    this.adminCmdChar = cmdChar;
+    this.adminEvtChar = evtChar;
+    evtChar.addEventListener('characteristicvaluechanged', this.onAdminEventNotify);
+    try {
+      await evtChar.startNotifications();
+    } catch {
+      evtChar.removeEventListener('characteristicvaluechanged', this.onAdminEventNotify);
+      this.adminCmdChar = null;
+      this.adminEvtChar = null;
+      this._adminSupported = false;
+      return null;
+    }
+    if (this.connectEpoch !== epoch) return evtChar;
+
+    this._adminSupported = true;
+    return evtChar;
   }
 
   private async readDisInfo(server: BluetoothRemoteGATTServer, epoch: number): Promise<void> {
@@ -823,6 +1102,54 @@ export class WebBluetoothFtmsClient {
     });
   }
 
+  private drainAdminQueue(): void {
+    if (this.activeAdminCommand !== null) return;
+    const next = this.adminCommandQueue.shift();
+    if (!next) return;
+
+    const char = this.adminCmdChar;
+    if (!this._connected || !char) {
+      next.reject(new Error('IRT Admin Service disconnected.'));
+      this.drainAdminQueue();
+      return;
+    }
+
+    this.activeAdminCommand = next;
+    const desc = describeAdminPayload(next.payload);
+    next.timer = setTimeout(() => {
+      if (this.activeAdminCommand !== next) return;
+      this.activeAdminCommand = null;
+      next.reject(
+        new Error(
+          `IRT Admin command ${desc} timed out after ${this.adminCommandTimeoutMs} ms.`,
+        ),
+      );
+      this.drainAdminQueue();
+    }, this.adminCommandTimeoutMs);
+
+    this.emitLog(
+      'TX',
+      IRT_ADMIN_SERVICE_UUID,
+      IRT_ADMIN_CMD_CHAR_UUID,
+      next.payload,
+      desc,
+    );
+
+    void writeControlPointValue(char, next.payload).catch((err) => {
+      if (this.activeAdminCommand !== next) return;
+      this.activeAdminCommand = null;
+      if (next.timer !== undefined) {
+        clearTimeout(next.timer);
+      }
+      if (next.tolerateDisconnect && isExpectedDfuDisconnectError(err)) {
+        next.resolve(makeSyntheticDfuAck(next.payload));
+      } else {
+        next.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+      this.drainAdminQueue();
+    });
+  }
+
   private setHasControl(next: boolean): void {
     if (this._hasControl === next) return;
     this._hasControl = next;
@@ -883,14 +1210,23 @@ export class WebBluetoothFtmsClient {
         this.onCpsMeasurementNotify,
       );
     }
+    if (this.adminEvtChar) {
+      this.adminEvtChar.removeEventListener(
+        'characteristicvaluechanged',
+        this.onAdminEventNotify,
+      );
+    }
 
     this.device = null;
     this.controlPointChar = null;
     this.statusChar = null;
     this.indoorBikeDataChar = null;
     this.cpsMeasurementChar = null;
+    this.adminCmdChar = null;
+    this.adminEvtChar = null;
     this.ftmsSupported = false;
     this.cpsSupported = false;
+    this._adminSupported = false;
     this.disInfo = {};
     this.features = null;
     this.resistanceRange = null;
@@ -907,6 +1243,24 @@ export class WebBluetoothFtmsClient {
     }
     if (this.commandQueue.length > 0) {
       const queued = this.commandQueue.splice(0);
+      for (const item of queued) {
+        item.reject(disconnectErr);
+      }
+    }
+    if (this.activeAdminCommand) {
+      const pending = this.activeAdminCommand;
+      this.activeAdminCommand = null;
+      if (pending.timer !== undefined) {
+        clearTimeout(pending.timer);
+      }
+      if (pending.tolerateDisconnect && options.notifyDisconnect) {
+        pending.resolve(makeSyntheticDfuAck(pending.payload));
+      } else {
+        pending.reject(disconnectErr);
+      }
+    }
+    if (this.adminCommandQueue.length > 0) {
+      const queued = this.adminCommandQueue.splice(0);
       for (const item of queued) {
         item.reject(disconnectErr);
       }

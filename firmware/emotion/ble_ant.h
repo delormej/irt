@@ -138,8 +138,14 @@ typedef struct ant_request_data_page_s
 void ble_ant_init(ant_ble_evt_handlers_t * ant_ble_evt_handlers);
 void ble_ant_start(void);
 void ble_advertising_start(void);
-uint8_t encode_resistance_level(irt_context_t * p_power_meas);
+uint8_t encode_resistance_level(const irt_context_t * p_power_meas);
+void ble_ant_set_context(const irt_context_t * p_ctx);
 void cycling_power_send(irt_context_t * p_cps_meas);
+void ble_ant_ftms_ibd_send_1hz(irt_context_t * p_cps_meas);
+void ble_ant_calibration_ble_send(irt_context_t * p_ctx);
+void ble_ant_ftms_spindown_idle_sync(void);
+void ble_ant_ftms_notify_spindown(uint8_t status);
+void ble_ant_process_pending_dfu(void);
 void ble_ant_ftms_notify_resistance(uint8_t level_0_100);
 void ble_ant_ftms_notify_target_power(int16_t watts);
 void ble_ant_ftms_notify_sim(float wind_mps, float grade, float crr, float cw);

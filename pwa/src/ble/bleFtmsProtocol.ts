@@ -40,8 +40,23 @@ export const FTMS_CP_OP = {
   STOP_OR_PAUSE: 0x08,
   SET_SIMULATION: 0x11,
   SET_WHEEL_CIRCUMFERENCE: 0x12,
+  SPIN_DOWN_CONTROL: 0x13,
   RESPONSE_CODE: 0x80,
 } as const;
+
+export const FTMS_SPIN_DOWN_CTRL = {
+  START: 0x01,
+  IGNORE: 0x02,
+} as const;
+
+export const FTMS_SPIN_DOWN_STATUS = {
+  REQUESTED: 0x01,
+  SUCCESS: 0x02,
+  ERROR: 0x03,
+  STOP_PEDALING: 0x04,
+} as const;
+
+export type FtmsSpinDownStatus = 'requested' | 'success' | 'error' | 'stop_pedaling' | 'unknown';
 
 export const FTMS_RESULT = {
   SUCCESS: 0x01,
@@ -67,6 +82,7 @@ export const FTMS_STATUS_OP = {
   TARGET_POWER_CHANGED: 0x08,
   SIMULATION_CHANGED: 0x12,
   WHEEL_CIRCUMFERENCE_CHANGED: 0x13,
+  SPIN_DOWN_STATUS: 0x14,
   CONTROL_PERMISSION_LOST: 0xff,
 } as const;
 
@@ -147,6 +163,8 @@ export interface FtmsControlResponse {
   resultCode: number;
   resultLabel: string;
   success: boolean;
+  targetSpeedLowKmh?: number;
+  targetSpeedHighKmh?: number;
 }
 
 export interface FtmsSimulationParams {
@@ -173,6 +191,12 @@ export type FtmsStatusEvent =
       opCode: 0x13;
       wheelCircumferenceMm: number;
       rawTenthMm: number;
+    }
+  | {
+      kind: 'spin_down_status';
+      opCode: 0x14;
+      status: FtmsSpinDownStatus;
+      rawStatus: number;
     }
   | { kind: 'control_permission_lost'; opCode: 0xff }
   | { kind: 'unknown'; opCode: number; raw: Uint8Array };
@@ -411,11 +435,24 @@ export function decodeFtmsControlResponse(data: Uint8Array): FtmsControlResponse
     FTMS_RESULT_LABELS[resultCode] ??
     `Unknown (0x${resultCode.toString(16).toUpperCase().padStart(2, '0')})`;
 
+  const success = resultCode === FTMS_RESULT.SUCCESS;
+  if (requestOpCode === FTMS_CP_OP.SPIN_DOWN_CONTROL && success && data.byteLength >= 7) {
+    const view = makeView(data);
+    return {
+      requestOpCode,
+      resultCode,
+      resultLabel,
+      success,
+      targetSpeedLowKmh: view.getUint16(3, true) / 100,
+      targetSpeedHighKmh: view.getUint16(5, true) / 100,
+    };
+  }
+
   return {
     requestOpCode,
     resultCode,
     resultLabel,
-    success: resultCode === FTMS_RESULT.SUCCESS,
+    success,
   };
 }
 
@@ -490,6 +527,35 @@ export function decodeFtmsStatus(data: Uint8Array): FtmsStatusEvent {
         opCode: 0x13,
         wheelCircumferenceMm: rawTenthMm / 10,
         rawTenthMm,
+      };
+    }
+
+    case FTMS_STATUS_OP.SPIN_DOWN_STATUS: {
+      assertMinLength(data, 2, 'FTMS Status Spin Down Status (0x14)');
+      const rawStatus = data[1];
+      let status: FtmsSpinDownStatus;
+      switch (rawStatus) {
+        case FTMS_SPIN_DOWN_STATUS.REQUESTED:
+          status = 'requested';
+          break;
+        case FTMS_SPIN_DOWN_STATUS.SUCCESS:
+          status = 'success';
+          break;
+        case FTMS_SPIN_DOWN_STATUS.ERROR:
+          status = 'error';
+          break;
+        case FTMS_SPIN_DOWN_STATUS.STOP_PEDALING:
+          status = 'stop_pedaling';
+          break;
+        default:
+          status = 'unknown';
+          break;
+      }
+      return {
+        kind: 'spin_down_status',
+        opCode: 0x14,
+        status,
+        rawStatus,
       };
     }
 
@@ -729,6 +795,16 @@ export function encodeWheelCircumference(mm: number): Uint8Array {
   out[0] = FTMS_CP_OP.SET_WHEEL_CIRCUMFERENCE;
   makeView(out).setUint16(1, raw, true);
   return out;
+}
+
+export function encodeSpinDownControl(action: 'start' | 'ignore'): Uint8Array {
+  if (action === 'start') {
+    return new Uint8Array([FTMS_CP_OP.SPIN_DOWN_CONTROL, FTMS_SPIN_DOWN_CTRL.START]);
+  }
+  if (action === 'ignore') {
+    return new Uint8Array([FTMS_CP_OP.SPIN_DOWN_CONTROL, FTMS_SPIN_DOWN_CTRL.IGNORE]);
+  }
+  throw new RangeError(`Invalid spin-down control action: ${String(action)}`);
 }
 
 // ---------------------------------------------------------------------------

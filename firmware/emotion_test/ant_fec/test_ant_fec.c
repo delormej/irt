@@ -115,7 +115,7 @@ uint8_t resistance_pct_get(uint16_t position)
     return 0u;
 }
 
-uint8_t encode_resistance_level(irt_context_t * p_power_meas)
+uint8_t encode_resistance_level(const irt_context_t * p_power_meas)
 {
     (void)p_power_meas;
     return 0u;
@@ -741,6 +741,78 @@ static void test_page_f3_sentinel_checks_and_recovery(CuTest* tc)
     CuAssertIntEquals(tc, 3, (int)s_store_calls);
 }
 
+static void test_encode_page_and_apply_set_servo(CuTest* tc)
+{
+    setup_fixture();
+
+    s_profile.user_weight_kg = 7500u;     /* 75.00 kg */
+    s_profile.total_weight_kg = 8500u;    /* bike = 10.00 kg -> 200 (0x00C8) in 0.05 kg */
+    s_profile.wheel_size_mm = 2096u;
+    s_profile.ca_drag = 0.0025f;
+    s_profile.ca_rr = 12.345f;
+    s_profile.servo_offset = -150;
+    s_profile.power_meter_ant_id = 0x1234u;
+    s_profile.power_adjust_seconds = 3u;
+    s_profile.power_average_seconds = 4u;
+    s_profile.servo_smoothing_steps = 2u;
+    s_profile.min_adjust_speed_mps = 40u;
+
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.servo_position = 1200u;
+    ctx.resistance_level = 250u;
+    ctx.accum_flywheel_ticks = 0x1234u;
+    ctx.temp = 24.6f;
+    ctx.power_meter_paired = true;
+    ctx.battery_status.operating_time = 0x010203u;
+    ctx.battery_status.fractional_volt = 0x80u;
+    ctx.battery_status.coarse_volt = 0x08u;
+    ctx.battery_status.status = 0x02u;
+    ctx.battery_status.resolution = 1u;
+
+    uint8_t page[8];
+    CuAssertTrue(tc, ant_fec_encode_page(USER_CONFIGURATION_PAGE, &ctx, page));
+    CuAssertIntEquals(tc, 0x37, (int)page[0]);
+    CuAssertIntEquals(tc, 0x4C, (int)page[1]); /* 7500 = 0x1D4C */
+    CuAssertIntEquals(tc, 0x1D, (int)page[2]);
+
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, page));
+    const uint8_t exp_bat[8] = { 0x52, 0xFF, 0x11, 0x03, 0x02, 0x01, 0x80, 0xA8 };
+    for (int i = 0; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, (int)exp_bat[i], (int)page[i]);
+    }
+    CuAssertTrue(tc, !ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, NULL, page));
+
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_EXTRA_INFO, &ctx, page));
+    CuAssertIntEquals(tc, 0xF1, (int)page[0]);
+    CuAssertIntEquals(tc, 0xB0, (int)page[1]); /* 1200 = 0x04B0 */
+    CuAssertIntEquals(tc, 0x04, (int)page[2]);
+    CuAssertIntEquals(tc, 0xFA, (int)page[3]); /* 250 */
+    CuAssertIntEquals(tc, 0x34, (int)page[5]);
+    CuAssertIntEquals(tc, 0x12, (int)page[6]);
+    CuAssertIntEquals(tc, 25 | 0x80, (int)page[7]); /* rounded 24.6 + PM paired */
+    CuAssertTrue(tc, !ant_fec_encode_page(ANT_IRT_PAGE_EXTRA_INFO, NULL, page));
+
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, NULL, page));
+    CuAssertIntEquals(tc, 0xF2, (int)page[0]);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_POWER_ADJUST, NULL, page));
+    CuAssertIntEquals(tc, 0xF3, (int)page[0]);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_DIAGNOSTICS, NULL, page));
+    CuAssertIntEquals(tc, 0xF4, (int)page[0]);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_MAG_CAL, NULL, page));
+    CuAssertIntEquals(tc, 0xF5, (int)page[0]);
+    CuAssertTrue(tc, !ant_fec_encode_page(0x99u, &ctx, page));
+
+    /* ant_fec_apply_set_servo uses payload[3..4] (matching RC_EVT_SET_SERVO) */
+    uint8_t servo_cmd[8] = { 0xF0, 0x61, 0xFF, 0x4C, 0x04, 0xFF, 0xFF, 0xFF }; /* 1100 = 0x044C */
+    ant_fec_apply_set_servo(servo_cmd);
+    CuAssertIntEquals(tc, 1, (int)s_rc_evt_calls);
+    CuAssertIntEquals(tc, RESISTANCE_SET_SERVO_POS, (int)s_last_rc_evt.operation);
+    CuAssertIntEquals(tc, 0x4C, (int)s_last_rc_evt.pBuffer[0]);
+    CuAssertIntEquals(tc, 0x04, (int)s_last_rc_evt.pBuffer[1]);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -757,6 +829,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_page_33_track_resistance_rx_and_tx);
     SUITE_ADD_TEST(suite, test_page_f2_negative_servo_offset_rx_and_tx);
     SUITE_ADD_TEST(suite, test_page_f3_sentinel_checks_and_recovery);
+    SUITE_ADD_TEST(suite, test_encode_page_and_apply_set_servo);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

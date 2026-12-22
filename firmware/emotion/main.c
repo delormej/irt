@@ -472,6 +472,9 @@ static void ant_4hz_timeout_handler(void * p_context)
 	// Monotonic 4 Hz uptime tick (runs even while stopped or calibrating).
 	boot_diag_tick_4hz();
 
+	// Consume deferred BLE Admin DFU reset request after ACK_OK has flushed.
+	ble_ant_process_pending_dfu();
+
 	// All ANT messages on the Bike Power channel are sent in this function:
 
 	// Standard ANT+ Device broadcast (cycle of 5 messages)
@@ -541,11 +544,14 @@ static void ant_4hz_timeout_handler(void * p_context)
         // Keep WDT fed across bounded calibration stage timeouts even while paused/slow.
         WDT_RELOAD();
         calibration_progress(&m_current_state);
+        ble_ant_calibration_ble_send(&m_current_state);
         ant_fec_calibration_send(&m_current_state);
     }
     else 
     {
-        // Transmit the power & FTMS Indoor Bike Data messages.
+        ble_ant_ftms_spindown_idle_sync();
+
+        // Transmit the power, FTMS Indoor Bike Data, and Admin 0xF1 messages.
         cycling_power_send(&m_current_state);
 
         // Transmit FE-C messages.
@@ -1054,7 +1060,26 @@ static void on_set_resistance(rc_evt_t rc_evt)
 
 static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 {
-	if (p_cmd == NULL || calibration_is_active())
+	if (p_cmd == NULL)
+	{
+		return;
+	}
+
+	if (p_cmd->op_code == BLE_FTMS_OP_SPIN_DOWN_CONTROL)
+	{
+		if (p_cmd->params.spin_down_param == BLE_FTMS_SPIN_DOWN_IGNORE)
+		{
+			on_request_calibration((uint8_t)CAL_RX_ABORT, false);
+		}
+		else if ((p_cmd->params.spin_down_param == BLE_FTMS_SPIN_DOWN_START) &&
+		         !calibration_is_active())
+		{
+			on_request_calibration((uint8_t)CAL_RX_START_MAG_OFF, false);
+		}
+		return;
+	}
+
+	if (calibration_is_active())
 	{
 		return;
 	}
@@ -1709,6 +1734,7 @@ int main(void)
 	config_dcpower();
 
 	// Initializes the Bluetooth and ANT stacks.
+	ble_ant_set_context(&m_current_state);
 	ble_ant_init(&ant_ble_handlers);
 
 	// Initialize the user profile.

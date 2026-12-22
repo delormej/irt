@@ -191,20 +191,25 @@ static uint32_t status_char_add(ble_ftms_t * p_ftms)
                                            &p_ftms->status_handles);
 }
 
-static void send_ctrl_pt_indication(ble_ftms_t *  p_ftms,
-                                    const uint8_t rsp[BLE_FTMS_CTRL_RSP_LEN])
+static void send_ctrl_pt_indication(ble_ftms_t *    p_ftms,
+                                    const uint8_t * p_rsp,
+                                    uint8_t         rsp_len)
 {
-    if (p_ftms->conn_handle == BLE_CONN_HANDLE_INVALID || !p_ftms->ctrl_pt_indicate_enabled)
+    if (p_ftms->conn_handle == BLE_CONN_HANDLE_INVALID ||
+        !p_ftms->ctrl_pt_indicate_enabled ||
+        p_rsp == NULL ||
+        rsp_len == 0u ||
+        rsp_len > BLE_FTMS_CTRL_RSP_MAX_LEN)
     {
         return;
     }
 
-    uint8_t                buf[BLE_FTMS_CTRL_RSP_LEN];
-    uint16_t               hvx_len = BLE_FTMS_CTRL_RSP_LEN;
+    uint8_t                buf[BLE_FTMS_CTRL_RSP_MAX_LEN];
+    uint16_t               hvx_len = rsp_len;
     ble_gatts_hvx_params_t hvx_params;
     uint32_t               err_code;
 
-    memcpy(buf, rsp, BLE_FTMS_CTRL_RSP_LEN);
+    memcpy(buf, p_rsp, rsp_len);
     memset(&hvx_params, 0, sizeof(hvx_params));
     hvx_params.handle = p_ftms->ctrl_pt_handles.value_handle;
     hvx_params.type   = BLE_GATT_HVX_INDICATION;
@@ -216,7 +221,7 @@ static void send_ctrl_pt_indication(ble_ftms_t *  p_ftms,
     if (err_code == BLE_ERROR_GATTS_SYS_ATTR_MISSING)
     {
         (void)sd_ble_gatts_sys_attr_set(p_ftms->conn_handle, NULL, 0);
-        hvx_len = BLE_FTMS_CTRL_RSP_LEN;
+        hvx_len = rsp_len;
         err_code = sd_ble_gatts_hvx(p_ftms->conn_handle, &hvx_params);
     }
 
@@ -226,7 +231,7 @@ static void send_ctrl_pt_indication(ble_ftms_t *  p_ftms,
     }
     else if (err_code == NRF_ERROR_BUSY)
     {
-        ble_ftms_ind_queue_stash(&p_ftms->ind_queue, buf);
+        ble_ftms_ind_queue_stash(&p_ftms->ind_queue, buf, rsp_len);
     }
     else
     {
@@ -299,10 +304,13 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
 
         if (p_ftms->ctrl_pt_indicate_enabled)
         {
-            uint8_t rsp[BLE_FTMS_CTRL_RSP_LEN];
-            if (ble_ftms_ind_queue_prepare(&p_ftms->ind_queue, req_op, result, rsp))
+            uint8_t raw_rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
+            uint8_t raw_len = ble_ftms_encode_ctrl_rsp_for_cmd(req_op, result, &cmd, raw_rsp);
+            uint8_t rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
+            uint8_t rsp_len = 0u;
+            if (ble_ftms_ind_queue_prepare(&p_ftms->ind_queue, raw_rsp, raw_len, rsp, &rsp_len))
             {
-                send_ctrl_pt_indication(p_ftms, rsp);
+                send_ctrl_pt_indication(p_ftms, rsp, rsp_len);
             }
         }
 
@@ -427,10 +435,11 @@ void ble_ftms_on_ble_evt(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
         case BLE_GATTS_EVT_HVC:
             if (p_ble_evt->evt.gatts_evt.params.hvc.handle == p_ftms->ctrl_pt_handles.value_handle)
             {
-                uint8_t rsp[BLE_FTMS_CTRL_RSP_LEN];
-                if (ble_ftms_ind_queue_on_hvc(&p_ftms->ind_queue, rsp))
+                uint8_t rsp[BLE_FTMS_CTRL_RSP_MAX_LEN];
+                uint8_t rsp_len = 0u;
+                if (ble_ftms_ind_queue_on_hvc(&p_ftms->ind_queue, rsp, &rsp_len))
                 {
-                    send_ctrl_pt_indication(p_ftms, rsp);
+                    send_ctrl_pt_indication(p_ftms, rsp, rsp_len);
                 }
             }
             break;

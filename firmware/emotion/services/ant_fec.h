@@ -192,4 +192,11 @@ void ant_fec_calibration_send(irt_context_t * p_power_meas);
 
 void ant_fec_power_adjust_send(void);
 
+/* Shared transport-agnostic 8-byte page encoders/applicators reused by BLE IRT Admin. */
+bool ant_fec_encode_page(uint8_t page_id, const irt_context_t * p_ctx, uint8_t out[TX_BUFFER_SIZE]);
+void ant_fec_apply_user_config(const uint8_t buffer[TX_BUFFER_SIZE]);
+void ant_fec_apply_irt_settings(const uint8_t buffer[TX_BUFFER_SIZE]);
+void ant_fec_apply_power_adjust(const uint8_t buffer[TX_BUFFER_SIZE]);
+void ant_fec_apply_set_servo(uint8_t payload[TX_BUFFER_SIZE]);
+
 #endif	// ANT_FE_C_H__

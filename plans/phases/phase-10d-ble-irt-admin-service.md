@@ -1,6 +1,6 @@
 # Phase 10D — BLE IRT Admin / Config Service (Settings `0xF0–0xF5`, Mag-ON `k_gap`, Direct Servo, Diagnostics & Power Controls)
 
-**Status:** 📝 Planned  
+**Status:** ✅ Complete (`v2.3.0` released; live smoke test passed on roller `#5680`)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
 **Prerequisites:** Firmware `v2.2.0` (Phase 10A) & PWA Dual-Transport Mode (Phase 10B); pairs cleanly with Phase 10C  
 **Target Components:** `firmware/emotion/`, `firmware/emotion_test/`, `pwa/`  
@@ -32,7 +32,7 @@
 The nRF51422 running S310 v2.0.1 has **severe hardware constraints**:
 - **800 B free RAM** (`__StackLimit - __HeapLimit` in `v2.2.0`)
 - **Fixed S310 v2.0.1 GATT attribute table** (no dynamic `attr_tab_size` knob in SDK 7.2 `ble_gatts_enable_params_t`)
-- **121,856 B DFU flash ceiling** (`59,904 B` dual-bank ceiling; `v2.2.0` is `45,360 B`)
+- **121,856 B DFU flash ceiling** (`59,904 B` dual-bank reference ceiling; `v2.2.1` is `45,336 B`)
 - **30 B / 31 B advertising payload** (no room for a 128-bit UUID)
 
 Building separate BLE characteristics for `drag`, `rr`, `servo_offset`, `gap_offset`, `k_gap`, `power_adjust`, `user_config`, `boot_diag`, `extra_info`, `servo`, `sleep`, `charger`, `blink`, `dfu`, and `mag_cal` would consume **20–30+ GATT attributes**, **hundreds of bytes of RAM**, and **several KB of duplicated codec flash** across both firmware and PWA.
@@ -45,7 +45,7 @@ Instead, **Phase 10D uses a single 2-characteristic "IRT Admin Frame" service** 
 | **Vendor UUID Slots** | Only **1** `sd_ble_uuid_vs_add()` call (`BLE_NUS_ENABLED` is OFF in release builds at `Makefile:82`) |
 | **Firmware Code Reuse** | Directly reuses `ant_fec.c` decoders/encoders, `irt_settings_codec.h`, `boot_diag_fill_page_f4`, `magnet_fill_page_f5`, `calibration_decode_irt_command`, `calibration_encode_page1_response`, `calibration_encode_page2` |
 | **PWA Code Reuse** | Directly reuses **100%** of `irtProtocol.ts`, `settingsValidation.ts`, `settingsBackup.ts`, `bootDiagnosticsInfo.ts`, and `SpinDownCalibrationCard.tsx`! |
-| **Flash / RAM Delta** | Estimated **`~650–1,100 B` flash** and **`~24–40 B` static RAM** (keeping `> 750 B` free RAM) |
+| **Flash / RAM Delta** | Estimated **`~1,200–2,200 B` flash** (skeleton spike measured `+556 B`) and **`~32–40 B` static RAM** (skeleton measured `-24 B`), keeping `~748–762 B` free RAM |
 | **Advertising Packet** | **`0 B` added** — PWA filters on `0x1826` (`FTMS`) and includes IRT Admin Service UUID in `optionalServices` |
 
 ---
@@ -53,7 +53,9 @@ Instead, **Phase 10D uses a single 2-characteristic "IRT Admin Frame" service** 
 ## 10D.2 GATT Service & Wire Protocol Contract
 
 ### 1. UUID Assignment
-Allocate a single fixed random 128-bit vendor base UUID (generated once during implementation via UUIDv4, distinct from Nordic NUS `6E400001-...` and Legacy DFU `00001530-...`), using 16-bit offsets in bytes 12–13:
+Locked UUIDv4 base (verified end-to-end on roller `5680` in the §10D.3 Step 0 spike; Nordic `ble_uuid128_t` bytes are little-endian):
+- **Air UUIDs:** `e8990001/0002/0003-efd1-41bf-408c-e54bbbc844c4`
+- **Nordic `ble_uuid128_t`:** `{ 0xC4, 0x44, 0xC8, 0xBB, 0x4B, 0xE5, 0x8C, 0x40, 0xBF, 0x41, 0xD1, 0xEF, 0x00, 0x00, 0x99, 0xE8 }`
 
 | Attribute | 16-bit Offset | Properties | `max_len` / `vlen` | `vloc` | Security |
 | :--- | :---: | :--- | :---: | :---: | :--- |
@@ -98,20 +100,15 @@ Keep framing dead simple and self-describing:
 
 ---
 
-## 10D.3 Pre-Implementation Gate: S310 v2.0.1 Attribute Table Spike
+## 10D.3 Pre-Implementation Gate: S310 v2.0.1 Attribute Table Spike — ✅ PASS (2026-12-21)
 
-**Step 0 (Mandatory before coding the full feature):**
-Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not expose `attr_tab_size`, run a minimal hardware boot spike first:
-1. Add the empty `ble_irt_admin` primary service + 2 characteristics (`Write`, `Notify + CCCD`) with `sd_ble_uuid_vs_add()`.
-2. Flash to an nRF51422 roller and verify:
-   - `sd_ble_uuid_vs_add()`, `sd_ble_gatts_service_add()`, and both `sd_ble_gatts_characteristic_add()` calls return `NRF_SUCCESS` (NOT `NRF_ERROR_NO_MEM`!).
-   - Free RAM `__StackLimit - __HeapLimit` remains **`>= 740 B`**.
-   - **Page `0xF4`** reports `lastErrorCode == 0`.
-   - Service discovery in **nRF Connect** shows `DIS`, `CPS`, `FTMS`, and `IRT Admin` cleanly.
-3. **Contingency if S310 returns `NRF_ERROR_NO_MEM`:**
-   - Option 1: Remove `BLE_NUS_ENABLED` dead code references (already disabled in release, confirm no VS UUID slot consumed).
-   - Option 2: Combine into **1 characteristic** (`Write` + `Notify` + `CCCD` = 4 attributes total instead of 6).
-   - Option 3: Check whether `BLE_CPS` (`0x1818`) is still required once FTMS `0x1826` is present (last resort; avoid dropping `0x1818` if older CPS-only head units matter).
+Verified end-to-end on roller **`5680`** (`CE:77:86:CE:D0:FD`) via BLE DFU OTA (`ble_irt_admin` skeleton + non-resetting `boot_diag_record_error()` guard, then cleanly reverted and restored to `v2.2.1`):
+- **All 4 S310 init calls returned `NRF_SUCCESS`** (`sd_ble_uuid_vs_add`, `sd_ble_gatts_service_add`, `cmd` `Write`, `evt` `Notify + CCCD`, `max_len=10`, `vlen=1`, `VLOC_STACK`).
+- **Page `0xF4`:** `boot_count=2`, `reset_reason=0x04` (`SREQ`), **`last_err=0x0000`**, `last_line=0`.
+- **BLE GATT discovery (after clearing BlueZ cache):** `e8990001-efd1-41bf-408c-e54bbbc844c4` with `e8990002` (`write`) and `e8990003` (`notify` + `0x2902` CCCD), alongside intact `GAP`, `GATT`, `DIS`, `CPS`, and `FTMS`; advdata unchanged (`0x1818`, `0x1826` + `01 20 00`, `0x180A`).
+- **Measured app attrs:** Baseline had **`39` app attrs** (CPS `0x2A63` includes both `0x2901` User Description and `0x2902` CCCD, and `0x2A66` includes `0x2902`), so **`45` app attrs** total with IRT Admin — S310 v2.0.1 accepted it cleanly.
+- **Measured skeleton footprint vs. `v2.2.1` (`45,336 B`, `800 B` free RAM):** `45,892 B` (**`+556 B`** flash), **`776 B` free RAM** (**`-24 B`**), `0` `__aeabi_d*` symbols.
+- *(Contingency no longer required; fallbacks remain documented for reference: 1-char `Write + Notify + CCCD` = 4 attrs, or `0x2AD9` vendor opcode.)*
 
 ---
 
@@ -166,7 +163,7 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
 
 ## 10D.5 Locked Decisions
 
-1. **D-1 — Fixed Vendor UUID Base:** ✅ **Locked** — Generate a single permanent UUIDv4 base (for `Inside Ride e-Motion Admin Service`) during implementation and record it in `ble_irt_admin.h`, `bleIrtAdminProtocol.ts`, and `docs/`.
+1. **D-1 — Fixed Vendor UUID Base:** ✅ **Locked** — `e8990001/0002/0003-efd1-41bf-408c-e54bbbc844c4` (Nordic LE `ble_uuid128_t`: `{ 0xC4, 0x44, 0xC8, 0xBB, 0x4B, 0xE5, 0x8C, 0x40, 0xBF, 0x41, 0xD1, 0xEF, 0x00, 0x00, 0x99, 0xE8 }`), verified on roller `5680`.
 2. **D-2 — `0xF1` Extra Info Notification Rate:** ✅ **Locked: Option A** — **`1 Hz`** when `0x0003` CCCD is enabled (low airtime alongside `0x2AD2` + `0x2A63` + ANT+, keeps Servo/Temp/Warmup Ticks live without polling; zero traffic when CCCD is disabled).
 3. **D-3 — Authorization / Security Model for Admin Writes:** ✅ **Locked: Option B** — **Purely open** (no bonding/encryption and no FTMS `has_control` check required on Admin writes). Matches the unencrypted ANT+ trust model and keeps manual debugging in nRF Connect simple. Calibration-active guards (`ERR_BUSY_CALIBRATING` = `0x04`) still apply to prevent corrupting an active spin-down.
 4. **D-4 — Fix `ant_fec.c:763-775` Sentinel Bug:** ✅ **Split Out → Phase 10.1 (`v2.2.1`, [Issue #1](https://github.com/delormej/irt/issues/1))** — Prioritized ahead of 10C/10D as a standalone patch release rather than bundled into 10D.
@@ -180,16 +177,16 @@ Because S310 v2.0.1 has a fixed internal attribute table and SDK 7.2 does not ex
 
 ## 10D.6 Resource Budget & Key Hazards
 
-| Resource | Phase 10A (`v2.2.0`) Baseline | Estimated Phase 10C + 10D Combined Delta | Remaining Headroom |
+| Resource | `v2.2.1` Baseline | Estimated Phase 10C + 10D Combined Delta | Remaining Headroom |
 | :--- | :---: | :---: | :--- |
-| **Flash (`.bin`)** | `45,360 B` | **`+1,000 to +1,750 B`** | ~`74,700 B` under `121,856 B` DFU ceiling (~`12,800 B` under dual-bank `59,904 B`) |
-| **App RAM (free)** | `800 B` | **`-32 to -52 B`** (`ind_queue` +5 B, `m_irt_admin` ~24–32 B) | ~`748–768 B` free |
-| **S310 GATT Attr Table** | `GAP/GATT/DIS/CPS/FTMS` | **`+6` attributes** (`1` svc + `2` chars + `1` CCCD) | Verified by **§10D.3 Step 0 spike**! |
+| **Flash (`.bin`)** | `45,336 B` | **`+1,600 to +2,900 B`** *(+`~80–150 B` if deferred DFU timer)* | ~`73,620 B` under `121,856 B` DFU ceiling (~`11,668 B` under dual-bank `59,904 B`) |
+| **App RAM (free)** | `800 B` | **`-38 to -52 B`** (`ind_queue` +4 B, `cal_edge` +2 B, `m_irt_admin` ~24–40 B, optional DFU flag +1 B) | ~`748–762 B` free |
+| **S310 GATT Attr Table** | `GAP/GATT/DIS/CPS/FTMS` (`39` app attrs) | **`+6` attributes** (`45` app attrs total + `1` VS UUID) | ✅ **Verified PASS in §10D.3 Step 0 spike** |
 | **Advertising Payload** | `30 B / 31 B` | **`0 B`** | Unchanged |
 | **Flash ABI (`user_profile_t`)** | `108 B` | **`0 B`** | Unchanged |
 
 ### Key Hazards & Mitigations
-- **BLE DFU Reboot Race (`0xF0:0x64`):** Ensure `ACK_OK` notification is attempted before the deferred reset timer fires (existing DFU reboot delay gives BLE stack time to ack); PWA expects disconnect immediately after sending `0xF0:0x64` and proceeds to DFU scan.
+- **BLE DFU Reboot Race (`0xF0:0x64`):** `on_enable_dfu_mode()` in `main.c` calls `NVIC_SystemReset()` **immediately** (no existing deferred delay). For BLE Admin `0xF0:0x64`, emit `ACK_OK` first and defer reset by 1 tick of the existing 4 Hz timer (`~250 ms`, `+1 B` RAM) so the notification flushes cleanly; keep ANT+ DFU immediate. PWA also expects disconnect immediately after `0xF0:0x64` and proceeds to DFU scan.
 - **Unpersisted `0xF3` Calibration Lab Override:** Ensure `writeFecPowerAdjust({ ..., persist: false })` works cleanly on `0xF3` byte 7 (`Persist = 0`) over BLE just like ANT+, and restores saved `powerMeterId` on workout complete/abort/unmount!
 - **Negative `servo_offset` Version Gate:** Reuse existing `supportsNegativeServoOffset(swRevision)` (`>= 2.1.5`) using DIS `0x2A26` firmware revision.
 - **Zero Regression to ANT+:** Keep `ant_fec_rx_handle()` and all existing ANT+ CuTest + Vitest suites green.
