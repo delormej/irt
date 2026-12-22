@@ -2,7 +2,7 @@
 
 **Status:** 📝 Planned — Decisions Locked (#1–#4); Split into **13A → 13B → 13C** to break the chicken-and-egg sweep dependency  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** `v2.1.6` *(13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
+**Target Firmware Version:** TBD *(post-`v2.2.1`; 13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
 **In Scope:**
 - `cli/src/irt_cli/model/` (provisional 2014-corpus LUT fit in 13A; final 17×10 mm bench-sweep refit in 13B)
 - `firmware/emotion/` & `firmware/emotion_test/` (`mag_spec_t` dual LUT + 1-byte `magnet_type` in `mag_calibration_factors_t` + `resistance_pct_set()` `0..1` fix)

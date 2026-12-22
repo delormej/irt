@@ -2,7 +2,7 @@
 
 **Status:** 📝 Planned (Future)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Version:** TBD *(post-`v2.1.6` patch)*  
+**Target Version:** TBD *(post-`v2.2.1` patch)*  
 **Target Components:** `firmware/emotion/` (`main.c`, `libraries/battery.c/.h`, `services/ant_fec.c`), `firmware/emotion_test/` (CuTest)
 
 ---
