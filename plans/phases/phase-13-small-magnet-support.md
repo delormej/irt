@@ -2,16 +2,20 @@
 
 **Status:** 📝 Planned — Decisions Locked (#1–#4); Split into **13A → 13B → 13C** to break the chicken-and-egg sweep dependency  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** TBD *(post-`v2.2.1`; 13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
+**Target Firmware Version:** TBD *(post-`v2.3.0`; 13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
 **In Scope:**
 - `cli/src/irt_cli/model/` (provisional 2014-corpus LUT fit in 13A; final 17×10 mm bench-sweep refit in 13B)
-- `firmware/emotion/` & `firmware/emotion_test/` (`mag_spec_t` dual LUT + 1-byte `magnet_type` in `mag_calibration_factors_t` + `resistance_pct_set()` `0..1` fix)
-- `pwa/` (`magnetServoModel.ts`, `ServoModelExplorerView.tsx`, Bench UI, `irtProtocol.ts`, `settingsBackup.ts`, `SettingsReferenceCard.tsx`, Vitest suite)
+- `firmware/emotion/` & `firmware/emotion_test/` (`mag_spec_t` dual LUT + 1-byte `magnet_type` in `mag_calibration_factors_t` + `ble_irt_admin_codec`/`ble_irt_admin` subpage `0x21` allowlist)
+- `pwa/` (`magnetServoModel.ts`, `ServoModelExplorerView.tsx`, Bench UI in `App.tsx`, `irtProtocol.ts`, `useAntDevice.ts`, `useBleFtmsDevice.ts`, `useTrainerDevice.ts`, `settingsBackup.ts`, `SettingsReferenceCard.tsx`, Vitest suite)
 - `cli/` (`irt_cli` `mag-cal` command, `irt_cli.model`, pytest suite)
 
 **Already Shipped Dependencies (No Longer Blocking):**
 - Phase 8 — Page `0xF5` magnet calibration readback (`v2.1.4`)
 - Phase 9 / 11 — Negative `servo_offset` & `699 µs` PWM clamp (`v2.1.5`)
+- Phase 10A — BLE FTMS (`0x1826`) & `resistance_pct_set()` `0..1` threshold clamping fix (`v2.2.0`)
+- Phase 10B — PWA dual-transport mode (`useTrainerDevice` facade over ANT+ WebUSB & BLE FTMS)
+- Phase 10C — BLE FTMS Mag-OFF spin-down calibration (`v2.3.0`)
+- Phase 10D — BLE IRT Admin Service (`e8990001/0002/0003`, `v2.3.0`) tunneling 8 B `0xF0–0xF5` pages
 
 **Strictly Out of Scope:**
 - Maintaining separate firmware binaries (`-DSMALL_MAG` compile-time builds) — single firmware binary only
@@ -106,7 +110,7 @@ For reference (in case historical 2014 "Small Magnet" units used a 3/4" / 19.05 
 
 ## 13.3 2D Flywheel Sweep Geometry — Why Modeling Is NOT Linear in Servo Position
 
-In the Eddy v2 model ([magnetServoModel.ts](file:///home/delormej/dev/inside-ride/irt_pwa/src/model/magnetServoModel.ts), [magnet.c](file:///home/delormej/dev/inside-ride/irt/firmware/emotion/libraries/magnet.c)):
+In the Eddy v2 model ([magnetServoModel.ts](file:///home/delormej/dev/inside-ride/irt/pwa/src/model/magnetServoModel.ts), [magnet.c](file:///home/delormej/dev/inside-ride/irt/firmware/emotion/libraries/magnet.c)):
 
 $$P_{\text{mag}}(x, v, T) = k_{\text{gap}} \cdot A(x) \cdot \frac{v^2}{v_{\text{pk}}(T)^2 + v^2}$$
 
@@ -219,7 +223,7 @@ Fitting the current v2 firmware's `MAG_LUT_A10` (`v_pk0 = 7.195 m/s`) against `V
 ### 13.4.5 Why Abusing `k_gap` Alone Fails Current Guardrails Too
 
 Even as a rough workaround on current `v2.1.x` firmware:
-1. `irt_pwa/src/ant/settingsValidation.ts:65-71` currently caps manual `gap_offset` at **`[-200, +200]`** (`k_gap ∈ [0.80, 1.20]`) — far above the `~0.40–0.60` a small magnet needs against the big LUT.
+1. `pwa/src/ant/settingsValidation.ts:76-86` currently caps manual `gap_offset` at **`[-500, +1000]`** (`k_gap ∈ [0.50, 2.00]`, matching firmware `CALIBRATION_KGAP_MIN`/`MAX`) — still rejecting small-magnet units whose ratio to the big LUT falls below `0.50`.
 2. On-device Mag-ON spin-down (`irt/firmware/emotion/libraries/calibration.h:26-27`) enforces **`CALIBRATION_KGAP_MIN = 0.50f`**, rejecting small-magnet units whose ratio to the big LUT falls below `0.50` (and failing band-consistency checks if `v_pk0` differs substantially).
 3. Fitting `dx_servo` to compensate for arm zero-point differences requires **negative `servo_offset`** support ([Phase 11](phase-11-negative-servo-offset.md)).
 
@@ -233,7 +237,7 @@ Phase 13 is therefore split into **three sequential sub-phases**:
 
 1. **Phase 13A — Provisional Small-Magnet Support (Ship First, Zero Hardware Wait):**
    - Generate a **provisional** strictly decreasing `MAG_LUT_SMALL_A10` (`x_peak..1600`, step `25`, provisional `x_peak = 900u` from §13.4.2–§13.4.3), provisional cold `MAG_SMALL_V_PK0_MPS` (from §13.4.1 / §13.4.4 2014 small-magnet fits, ~`8.5–9.2 m/s` — `~6.8 W` RMSE vs. `22.8 W` on the 30 mm LUT), and provisional `target_time_mag_on_ms = 2750u` using the 2014 corpus already in the repo (`cli/src/irt_cli/model/`).
-   - Ship the **full** `mag_spec_t` firmware architecture, `magnet_type` flash field, Page `0xF5` Byte 7 readback, `0xF0 / 0x67 / 0x21` write command, Option A peak stop, `resistance_pct_set()` `0..1` fix, PWA UI/preset/Model Explorer/backup, CLI `mag-cal --magnet-type`, and all CuTest/Vitest/pytest suites.
+   - Ship the **full** `mag_spec_t` firmware architecture, `magnet_type` flash field, Page `0xF5` Byte 7 readback, `0xF0 / 0x67 / 0x21` write command (ANT+ and BLE IRT Admin Service allowlist), Option A peak stop, PWA dual-transport UI/preset/Model Explorer/backup, CLI `mag-cal --magnet-type`, and all CuTest/Vitest/pytest suites. *(Note: the `resistance_pct_set()` `0..1` threshold fix already shipped in `v2.2.0`.)*
    - Exit gate: Clean release build + tests pass; small-magnet roller can be toggled to `SMALL_17MM`, ridden safely, and calibrated with Mag-ON spin-down centered near `k_gap ≈ 1.0`.
 2. **Phase 13B — On-Roller 17×10 mm Calibration Sweep & Final LUT Refit:**
    - Flash **Phase 13A** onto a physical **17×10 mm** roller, switch `magnet_type = SMALL_17MM`, and run one **~10-minute Calibration Lab session** with a reference power meter:
@@ -321,10 +325,11 @@ uint16_t magnet_target_time_mag_on_ms(void)
   - Because `MAG_LUT_SMALL_A10` carries the small magnet's true nominal amplitude and shape, **`k_gap` stays near `1.00`** on both large- and small-magnet units.
   - **Phase 6 Mag-ON Spin-Down (`calibration.c`) works automatically** on small-magnet units: `accumulate_step()` calls `eddy_a_of_x(CALIBRATION_SERVO_MAG_ON)` and `eddy_speed_factor()`, which automatically use the active magnet's LUT and `v_pk0`, and fits `k_gap ∈ [0.50, 2.00]` cleanly—compensating for the 17 mm magnet's tighter air-gap sensitivity.
 
-### ANT+ Wire Contract (Locked — Extends Shipped Page `0xF5`)
+### ANT+ & BLE IRT Admin Wire Contract (Locked — Extends Shipped Page `0xF5`)
 
-- **Readback (Page `0xF5`, `ANT_IRT_PAGE_MAG_CAL`):** Use Byte 7 (currently `0xFF` reserved in `magnet_encode_page_f5()`) to report `magnet_type` (`0x00` = Large 30 mm, `0x01` = Small 17 mm, `0xFF` = legacy FW / unknown). Zero new ANT+ page IDs needed.
+- **Readback (Page `0xF5`, `ANT_IRT_PAGE_MAG_CAL`):** Use Byte 7 (currently `0xFF` reserved in `magnet_encode_page_f5()`) to report `magnet_type` (`0x00` = Large 30 mm, `0x01` = Small 17 mm, `0xFF` = legacy FW / unknown). Zero new ANT+ page IDs needed. `0xF5` is already in `ble_irt_admin_page46_is_allowed()` (`services/ble_irt_admin_codec.c:17`), so readback works automatically over both ANT+ and the Phase 10D BLE IRT Admin Service.
 - **Write:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u` (`0x21`, next free ID immediately after `IRT_MSG_SUBPAGE_GAP_OFFSET = 32u` in `irt_common.h:92`) handled by `on_set_parameter()` over `0xF0 / 0x67 / 0x21` (payload byte 3 = `magnet_type`). Keeps Page `0xF5` cleanly read-only and matches the existing `SET_PARAMETER_COMMAND` pattern. Handler validates `<= MAG_TYPE_SMALL_17MM`, updates `ca_mag_factors.magnet_type`, resets `ca_mag_factors.v_pk0` to `active_spec()->v_pk0`, sets `ca_mag_factors.version = MAG_CAL_VERSION`, calls `magnet_init()`, and persists via `user_profile_store()`.
+- **BLE IRT Admin Service Allowlist (`v2.3.0`):** Because `services/ble_irt_admin_codec.c` explicitly allowlists `0xF0:0x67` subpages, `0x21` must also be added to `ble_irt_admin_codec.h`/`.c` and `ble_irt_admin.c` (rejecting with `BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL` when `cal_active`, matching `GAP_OFFSET`). No new GATT characteristic or UUID is needed; `on_set_parameter()` is already shared by ANT+ and BLE (`ble_ant.c:400-402`).
 
 ### Locked Design Decisions (All Resolved)
 
@@ -349,24 +354,30 @@ uint16_t magnet_target_time_mag_on_ms(void)
 ### Phase 13A — Firmware (`firmware/emotion/` & `emotion_test/`)
 1. **`libraries/magnet.h` & `magnet.c`:** Add `mag_type_e`, `magnet_type` field at offset 8 of `mag_calibration_factors_t` (preserving `sizeof == 40u` static assert), `mag_spec_t` (`MAG_SPEC_LARGE` / `MAG_SPEC_SMALL`), provisional `MAG_SMALL_V_PK0_MPS` and `MAG_LUT_SMALL_A10` (`900..1600`, step `25`, derived from the 2014 corpus in `cli/src/irt_cli/model/`), `active_spec()`, `magnet_max_resistance_pos()`, `magnet_target_time_mag_on_ms()`, and `magnet_type_get()`. Update `eddy_a_of_x()`, `eddy_speed_factor()`, `magnet_position_thermal()`, and `magnet_position_adjust()` to read from `active_spec()`. Update `magnet_encode_page_f5()` to encode `magnet_type` in Byte 7.
 2. **`libraries/resistance.c`:**
-   - Replace `MAGNET_POSITION_MAX_RESISTANCE` with `magnet_max_resistance_pos()` in `resistance_position_set()` (line 229), `resistance_pct_get()` (lines 334–348), and `resistance_pct_set()` (lines 350–382) so all modes respect the active magnet's peak stop and `0..100%` Basic Resistance maps cleanly over `1600..max_res_pos`.
-   - Leave `resistance_positions_validate()` (line 293) validating against `MAGNET_POSITION_MAX_RESISTANCE` (`800u`) so switching `magnet_type` does not invalidate saved `servo_positions_t` presets.
-   - **Bug fix bundled in 13A — `resistance_pct_set()` threshold scale (lines 365–378):** Both callers pass normalized `0.0..1.0` (`wahoo_resistance_pct_decode()` and `ant_fec.c:502` `buffer[7] / 200.0f`), but the current code checks `percent == 0.0f` and `else if (percent > 99.9f)`. Fix to `percent <= 0.0f` → `MAGNET_POSITION_OFF` and `else if (percent >= 0.999f)` → `magnet_max_resistance_pos()`, eliminating out-of-range values for invalid FE-C bytes (`201..255` → `1.005..1.275`) or negative Wahoo values.
-3. **`libraries/irt_common.h` & `main.c`:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u` (`0x21`) and `on_set_parameter()` handler validating `<= MAG_TYPE_SMALL_17MM`, updating `magnet_type` + default `v_pk0` + `version = MAG_CAL_VERSION`, calling `magnet_init()`, and persisting.
-4. **`libraries/calibration.c`:** Swap `CALIBRATION_TARGET_TIME_MAG_ON_MS` at line 728 to `magnet_target_time_mag_on_ms()`, and confirm Mag-ON spin-down automatically uses `active_spec()` and `eddy_speed_factor()`.
-5. **Host tests (`emotion_test/`):**
+   - Replace `MAGNET_POSITION_MAX_RESISTANCE` with `magnet_max_resistance_pos()` in `resistance_position_set()` (line 229), `resistance_pct_get()` (lines 338–348), and `resistance_pct_set()` (lines 354–385) so all modes respect the active magnet's peak stop and `0..100%` Basic Resistance maps cleanly over `1600..max_res_pos` (callers in `ble_ant.c:359, 809` and `main.c:386` pick this up automatically).
+   - Leave `resistance_positions_validate()` (line 297) validating against `MAGNET_POSITION_MAX_RESISTANCE` (`800u`) so switching `magnet_type` does not invalidate saved `servo_positions_t` presets.
+   - *(Already shipped in `v2.2.0`: `resistance_pct_set()` lines 369–376 already clamp `!(percent > 0.0f)` → `MAGNET_POSITION_OFF` and `percent >= 1.0f` → max resistance, verified by `test_resistance_pct_set_clamping()` in `test_resistance.c:1153`.)*
+3. **`libraries/irt_common.h` & `main.c`:** Add `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u` (`0x21`) and `on_set_parameter()` handler validating `<= MAG_TYPE_SMALL_17MM`, updating `magnet_type` + default `v_pk0` + `version = MAG_CAL_VERSION`, calling `magnet_init()`, and persisting. (Shared by both ANT+ and BLE IRT Admin.)
+4. **`services/ble_irt_admin_codec.h`, `ble_irt_admin_codec.c` & `ble_irt_admin.c`:** Add `BLE_IRT_ADMIN_SUBPAGE_MAGNET_TYPE = 0x21u` and `BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE`, allowlist `0x21u` under `BLE_IRT_ADMIN_CMD_SET_PARAMETER` (returning `BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL` when `cal_active`), add `STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_MAGNET_TYPE == IRT_MSG_SUBPAGE_MAGNET_TYPE)`, and route it to `p_ops->on_set_parameter(page_copy)` alongside `CHARGER` and `GAP_OFFSET`.
+5. **`libraries/calibration.c`:** Swap `CALIBRATION_TARGET_TIME_MAG_ON_MS` at line 728 to `magnet_target_time_mag_on_ms()`, and confirm Mag-ON spin-down automatically uses `active_spec()` and `eddy_speed_factor()`.
+6. **Host tests (`emotion_test/`):**
    - `libraries/test_magnet.c`: verify `0x00` and `0xFF` both select `MAG_SPEC_LARGE` (`max_res_pos = 800`, `1830 ms`); verify `MAG_TYPE_SMALL_17MM` selects `MAG_SPEC_SMALL` (`max_res_pos = 900` provisional, `MAG_SMALL_V_PK0_MPS`, `2750 ms`); verify `eddy_a_of_x()` saturates flat at `lut[0]` across `800..x_peak`; verify forward/inverse round-trip across `x_peak..1600`, `k_gap` scaling, thermal shift, `TARGET_SPEED_TOO_LOW` clamping in both `magnet_position_thermal()` and `magnet_position_adjust()`, and `0xF5` Byte 7 encoding.
-   - `libraries/test_resistance.c` (or matching resistance suite): verify `resistance_position_set()`, `resistance_pct_get()`, and `resistance_pct_set()` use `magnet_max_resistance_pos()` (including `<= 0.0f`, `0.5f`, `>= 0.999f`, and `> 1.0f` out-of-range inputs for `resistance_pct_set()`), and verify `resistance_positions_validate()` still accepts `800u` when `MAG_TYPE_SMALL_17MM` is active.
+   - `libraries/test_resistance.c`: extend existing tests (including `test_resistance_pct_set_clamping()`) to verify `resistance_position_set()`, `resistance_pct_get()`, and `resistance_pct_set()` use `magnet_max_resistance_pos()`, and verify `resistance_positions_validate()` still accepts `800u` when `MAG_TYPE_SMALL_17MM` is active.
+   - `services/test_ble_irt_admin.c`: verify `0xF0:0x67:0x21` decodes to `BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE` when idle and returns `BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL` when `cal_active`.
    - `libraries/test_calibration.c`: add Mag-ON spin-down test with `magnet_type = MAG_TYPE_SMALL_17MM` verifying `k_gap ≈ 1.00` recovery on simulated small-magnet coastdowns and `magnet_target_time_mag_on_ms()` Page `0x02` output.
 
 ### Phase 13A — PWA (`pwa/`)
 1. **Model (`src/model/magnetServoModel.ts`):** Add `MagnetType = 'large' | 'small'`, magnet spec table mirroring firmware (`{ lut, maxResistancePos, vPk0, targetTimeMagOnMs }`), `MAG_LUT_SMALL_A10`, and `MAG_SMALL_V_PK0_MPS`. Thread `magnetType` through `ModelSettings`, `eddyAOfX()`, `thermalVPkMps()`, `magnetResistanceWatts()`, `solveServoForMagWatts()`, `userPosFromBasicPercent()`, and `evaluateOperatingPoint()`.
-2. **Protocol (`src/ant/irtProtocol.ts`):** Decode `magnetType` from Page `0xF5` Byte 7 in `decodeFecMagCal()` and add `encodeFecWriteMagnetType(type)` (`0xF0 / 0x67 / 0x21`).
-3. **UI & Backup:**
-   - **Bench tab (`src/App.tsx`):** Add Large (30 mm) / Small (17 mm) selector with automatic `0xF5` readback verification after write, plus explicit one-click **"Apply Small-Magnet Level Preset"** (`1400..x_peak`).
-   - **Model Explorer (`src/components/ServoModelExplorerView.tsx`):** Add Magnet Size toggle (auto-loaded from connected roller's `0xF5`), visually resizing the magnet disc in `MagnetDrumSchematic` (`17 mm` vs `30 mm`) and updating power envelope, LUT curve, and ERG ceiling live!
-   - **Settings Backup (`src/ant/settingsBackup.ts`) & Reference (`SettingsReferenceCard.tsx`):** Include `magnetType` in `fec.magCal` backup/restore and document it in Settings Reference.
-4. **Vitest suite:** Update `magnetServoModel.test.ts`, `protocol.test.ts`, and backup tests.
+2. **Protocol (`src/ant/irtProtocol.ts`):** Add `IrtSetParameterSubpage.MAGNET_TYPE = 33`, add optional `magnetType?: 'large' | 'small'` to `FecMagCal` (omitted when Byte 7 is `0xFF` / legacy FW), decode Byte 7 in `decodeFecMagCal()`, and add `encodeFecWriteMagnetType(type)` (`0xF0 / 0x67 / 0x21`). *(No change needed in `src/ble/bleIrtAdminProtocol.ts`: it already tunnels exact 8 B frames and recognizes `0xF0`/`0xF5`.)*
+3. **Dual-Transport Hooks (`src/hooks/`):**
+   - `useAntDevice.ts`: add `writeFecMagnetType(type)` (mirroring `writeFecGapOffset()` with 400 ms settle + `0xF5` readback verification), and update the shared `planSettingsBackupRestore()` to pre-validate and emit `encodeFecWriteMagnetType()` when `backup.fec.magCal?.magnetType` is present (skipping with a status note when `persist === false`, matching `gapOffset`).
+   - `useBleFtmsDevice.ts`: add `writeFecMagnetType(type)` via `client.sendAdminPage(payload)` + `client.requestAdminPage(AntPage.IRT_MAG_CAL)` verification; `restoreSettingsBackup()` already reuses `planSettingsBackupRestore()` and sends steps via `client.sendAdminPage()`.
+   - `useTrainerDevice.ts`: expose `writeFecMagnetType` on the unified facade alongside `writeFecGapOffset` (automatically gated by `capabilities.canReadWriteSettings` — enabled on ANT+ and on BLE when `bleAdminSupported` is true).
+4. **UI & Backup:**
+   - **Bench tab (`src/App.tsx`, near line 4361):** Add Large (30 mm) / Small (17 mm) selector calling `trainer.writeFecMagnetType(...)` (works over both ANT+ and BLE IRT Admin; gated by existing settings capability), display decoded `magnetType` in the `0xF5` readout, and add an explicit one-click **"Apply Small-Magnet Level Preset"** (`1400..x_peak`).
+   - **Model Explorer (`src/components/ServoModelExplorerView.tsx`):** Add Magnet Size toggle (auto-loaded from connected roller's `fecMagCal.magnetType` alongside `gapOffset` at line 1712), visually resizing the magnet disc in `MagnetDrumSchematic` (`17 mm` vs `30 mm`) and updating power envelope, LUT curve, and ERG ceiling live!
+   - **Settings Backup (`src/ant/settingsBackup.ts`) & Reference (`src/components/SettingsReferenceCard.tsx`):** Include `magnetType` in `fec.magCal` backup/restore summary and document it in Settings Reference.
+5. **Vitest suite:** Update `src/model/magnetServoModel.test.ts`, `src/ant/protocol.test.ts`, `src/hooks/useAntDevice.test.ts` (backup/restore `magnetType` cases), `src/hooks/useTrainerDevice.test.ts` (`writeFecMagnetType` forwarding), and `src/ble/webBluetoothFtms.test.ts` (BLE Admin `0xF0:0x67:0x21` + `0xF5` Byte 7 round-trip).
 
 ### Phase 13A — Python CLI (`cli/`)
 - Mirror the `{ lut, max_res_pos, v_pk0, target_time_mag_on_ms }` spec in `cli/src/irt_cli/model/`.
