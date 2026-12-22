@@ -173,4 +173,46 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(passedHtml).not.toContain('Next: Magnet Strength Test');
     expect(passedHtml).toContain('Done');
   });
+
+  it('renders Average 3 roll-downs and Voice cues options, gating 3-run on read/write capability', () => {
+    const baseProps = {
+      connected: true,
+      busy: false,
+      speedUnit: 'mph' as const,
+      warmupTicks: 0,
+      fecSettings: null,
+      previousRr: null,
+      fecMagCal: null,
+      previousKGap: null,
+      skipWarmup: false,
+      stage: 'idle' as const,
+      activeMode: null,
+      progress: null,
+      response: null,
+      refreshingSettings: false,
+      onSpeedUnitChange: vi.fn(),
+      onStartMagOff: vi.fn(async () => {}),
+      onStartMagOnKGap: vi.fn(async () => {}),
+      onAbort: vi.fn(async () => {}),
+      onClearResult: vi.fn(),
+    };
+
+    const ftmsOnlyHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, { ...baseProps, canReadWriteSettings: false }),
+    );
+    expect(ftmsOnlyHtml).toContain('Average 3 roll-downs');
+    expect(ftmsOnlyHtml).toContain('Voice cues');
+    expect(ftmsOnlyHtml).toContain('Requires ANT+ USB or IRT Admin BLE to read back and save the average.');
+    expect(ftmsOnlyHtml).toMatch(/disabled=""[^>]*\/?><span><span class="md-sd-option-title">Average 3 roll-downs/);
+
+    const rwHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        canReadWriteSettings: true,
+        onWriteRr: vi.fn(async () => {}),
+        onWriteGapOffset: vi.fn(async () => {}),
+      }),
+    );
+    expect(rwHtml).toContain('Auto-starts runs 2 &amp; 3 when you pedal');
+  });
 });

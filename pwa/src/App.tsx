@@ -2617,6 +2617,7 @@ export function App() {
                 }
                 canSpinDownMagOn={caps.canSpinDownMagOn}
                 canSkipWarmup={caps.canSkipWarmup}
+                canReadWriteSettings={caps.canReadWriteSettings}
                 hasDetailedTelemetry={caps.hasExtraInfo}
                 targetSpeedRangeKmh={trainer.spinDownTargetSpeedRangeKmh}
                 speedUnit={speedUnit}
@@ -2638,6 +2639,8 @@ export function App() {
                 onStartMagOnKGap={trainer.startMagOnKGapSpinDown}
                 onAbort={trainer.abortSpinDown}
                 onClearResult={trainer.clearSpinDownResult}
+                onWriteRr={(rr) => trainer.writeFecSettings({ rr, persist: true })}
+                onWriteGapOffset={(offset) => trainer.writeFecGapOffset(offset)}
               />
 
               {isBleMode && !caps.canMoveServo && !caps.canSkipWarmup ? (

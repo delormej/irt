@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FecCalibrationProgress,
   FecCalibrationResponse,
@@ -18,6 +18,18 @@ import {
   SpinDownMode,
 } from '../hooks/useAntDevice';
 import {
+  MULTI_RUN_COUNT,
+  MULTI_RUN_PEDAL_MIN_SPEED_MPS,
+  MultiRunPhase,
+  MultiRunSample,
+  PedalStartTracker,
+  computeMultiRunStats,
+  createPedalStartTracker,
+  kGapToGapOffset,
+  speakCalibrationCue,
+  updatePedalStartTracker,
+} from '../calibration/multiRunSpinDown';
+import {
   ArrowForwardIcon,
   BoltIcon,
   CheckIcon,
@@ -36,6 +48,7 @@ export interface SpinDownCalibrationCardProps {
   unsupportedReason?: string;
   canSpinDownMagOn?: boolean;
   canSkipWarmup?: boolean;
+  canReadWriteSettings?: boolean;
   hasDetailedTelemetry?: boolean;
   targetSpeedRangeKmh?: { low: number; high: number } | null;
   speedUnit: SpeedUnit;
@@ -57,6 +70,8 @@ export interface SpinDownCalibrationCardProps {
   onStartMagOnKGap: (opts?: { skipWarmup?: boolean }) => Promise<void>;
   onAbort: () => Promise<void>;
   onClearResult: () => void;
+  onWriteRr?: (rr: number) => Promise<void>;
+  onWriteGapOffset?: (gapOffset: number) => Promise<void>;
 }
 
 const DEFAULT_TARGET_SPEED_MPS = 11.18;
@@ -185,12 +200,21 @@ function getStepStatuses(stage: SpinDownUiStage): [StepStatus, StepStatus, StepS
   }
 }
 
+function formatCalValue(value: number, mode: SpinDownMode): string {
+  return mode === 'mag_on' ? value.toFixed(3) : `${value.toFixed(2)} N`;
+}
+
+function formatSpokenCalValue(value: number, mode: SpinDownMode): string {
+  return mode === 'mag_on' ? value.toFixed(3) : `${value.toFixed(2)} newtons`;
+}
+
 export function SpinDownCalibrationCard({
   connected,
   busy,
   unsupportedReason,
   canSpinDownMagOn = true,
   canSkipWarmup = true,
+  canReadWriteSettings = false,
   hasDetailedTelemetry = true,
   targetSpeedRangeKmh = null,
   speedUnit,
@@ -212,9 +236,32 @@ export function SpinDownCalibrationCard({
   onStartMagOnKGap,
   onAbort,
   onClearResult,
+  onWriteRr,
+  onWriteGapOffset,
 }: SpinDownCalibrationCardProps) {
   const [selectedMode, setSelectedMode] = useState<SpinDownMode>('mag_off');
   const [coastElapsedS, setCoastElapsedS] = useState(0);
+  const [averageThree, setAverageThree] = useState(false);
+  const [voiceCuesEnabled, setVoiceCuesEnabled] = useState(true);
+
+  // Hands-free 3-run sequence state
+  const [multiRunPhase, setMultiRunPhase] = useState<MultiRunPhase>('idle');
+  const [multiRunMode, setMultiRunMode] = useState<SpinDownMode>('mag_off');
+  const [multiRunSamples, setMultiRunSamples] = useState<MultiRunSample[]>([]);
+  const [multiRunBaseline, setMultiRunBaseline] = useState<number | null>(null);
+  const [multiRunLastFailed, setMultiRunLastFailed] = useState(false);
+  const [multiRunNotice, setMultiRunNotice] = useState<string | null>(null);
+  const [pedalHolding, setPedalHolding] = useState(false);
+  const [pedalCooldownMs, setPedalCooldownMs] = useState(0);
+
+  const prevStageRef = useRef<SpinDownUiStage>(stage);
+  const liveSpeedRef = useRef<number | undefined>(liveSpeedMps);
+  const pedalTrackerRef = useRef<PedalStartTracker | null>(null);
+  const handledResponseRef = useRef<FecCalibrationResponse | null>(null);
+  const handledFailedRef = useRef(false);
+  const autoStartInFlightRef = useRef(false);
+
+  liveSpeedRef.current = liveSpeedMps;
 
   // If Mag-ON becomes unavailable (e.g. switching to plain FTMS), fall back to Mag-OFF
   useEffect(() => {
@@ -222,6 +269,13 @@ export function SpinDownCalibrationCard({
       setSelectedMode('mag_off');
     }
   }, [canSpinDownMagOn, selectedMode]);
+
+  // If read/write becomes unavailable (e.g. plain FTMS), turn off 3-run averaging
+  useEffect(() => {
+    if (!canReadWriteSettings && averageThree) {
+      setAverageThree(false);
+    }
+  }, [canReadWriteSettings, averageThree]);
 
   // Track real elapsed coasting seconds while in the coast stage
   useEffect(() => {
@@ -237,16 +291,32 @@ export function SpinDownCalibrationCard({
     return () => window.clearInterval(id);
   }, [stage]);
 
+  // Speak "Stop pedaling and coast" on entry to the coast stage (both single-run and 3-run modes)
+  useEffect(() => {
+    if (prevStageRef.current !== 'coast' && stage === 'coast') {
+      speakCalibrationCue('Stop pedaling and coast', voiceCuesEnabled);
+    }
+    prevStageRef.current = stage;
+  }, [stage, voiceCuesEnabled]);
+
   const isActive =
     stage === 'starting' || stage === 'warmup' || stage === 'accel' || stage === 'coast';
   const isResult = stage === 'passed' || stage === 'failed';
   const isUnsupported = Boolean(unsupportedReason);
+  const isMultiRunActive = multiRunPhase !== 'idle';
   const rawSelectedMode: SpinDownMode =
     !canSpinDownMagOn && selectedMode === 'mag_on' ? 'mag_off' : selectedMode;
-  const effectiveMode: SpinDownMode =
-    isActive || isResult ? (activeMode ?? rawSelectedMode) : rawSelectedMode;
+  const effectiveMode: SpinDownMode = isMultiRunActive
+    ? multiRunMode
+    : isActive || isResult
+      ? (activeMode ?? rawSelectedMode)
+      : rawSelectedMode;
   const isMagOn = effectiveMode === 'mag_on';
   const effectiveSkipWarmup = canSkipWarmup && skipWarmup;
+  const canAverageThree =
+    canReadWriteSettings &&
+    (rawSelectedMode === 'mag_on' ? Boolean(onWriteGapOffset) : Boolean(onWriteRr));
+  const effectiveAverageThree = averageThree && canAverageThree;
 
   const targetSpeedMps =
     progress?.targetSpeedMps ??
@@ -273,6 +343,175 @@ export function SpinDownCalibrationCard({
     : null;
   const warmupSpeedLabel = formatSpinDownSpeed(DEFAULT_WARMUP_SPEED_MPS, speedUnit);
   const stopSpeedLabel = formatSpinDownSpeed(COAST_STOP_SPEED_MPS, speedUnit);
+  const pedalTriggerLabel = formatSpinDownSpeed(MULTI_RUN_PEDAL_MIN_SPEED_MPS, speedUnit);
+  const currentRunNumber = Math.min(MULTI_RUN_COUNT, multiRunSamples.length + 1);
+
+  const writeCalValue = async (mode: SpinDownMode, value: number) => {
+    if (mode === 'mag_on') {
+      if (!onWriteGapOffset) {
+        throw new Error('Magnet gap offset write is unavailable on this connection.');
+      }
+      await onWriteGapOffset(kGapToGapOffset(value));
+    } else {
+      if (!onWriteRr) {
+        throw new Error('Rolling resistance write is unavailable on this connection.');
+      }
+      await onWriteRr(value);
+    }
+  };
+
+  // Coordinate pass/fail outcomes during a 3-run sequence
+  useEffect(() => {
+    if (multiRunPhase !== 'running') return;
+
+    if (stage === 'starting' || stage === 'warmup' || stage === 'accel' || stage === 'coast') {
+      handledFailedRef.current = false;
+      autoStartInFlightRef.current = false;
+      return;
+    }
+
+    if (stage === 'failed' && !handledFailedRef.current) {
+      handledFailedRef.current = true;
+      autoStartInFlightRef.current = false;
+      const attemptNum = Math.min(MULTI_RUN_COUNT, multiRunSamples.length + 1);
+      setMultiRunLastFailed(true);
+      pedalTrackerRef.current = createPedalStartTracker(Date.now());
+      setPedalHolding(false);
+      setMultiRunPhase('waiting_for_pedal');
+      onClearResult();
+      speakCalibrationCue(
+        `Run ${attemptNum} didn't finish. Pedal when ready to retry run ${attemptNum} of ${MULTI_RUN_COUNT}.`,
+        voiceCuesEnabled,
+      );
+      return;
+    }
+
+    if (stage === 'passed' && response && !refreshingSettings) {
+      if (handledResponseRef.current === response) return;
+      handledResponseRef.current = response;
+      autoStartInFlightRef.current = false;
+
+      const measured = multiRunMode === 'mag_on' ? fecMagCal?.kGap : fecSettings?.rr;
+      if (measured === undefined || !Number.isFinite(measured)) {
+        setMultiRunNotice(
+          multiRunMode === 'mag_on'
+            ? 'Could not read back k_gap after run — stopped 3-run average.'
+            : 'Could not read back rolling resistance after run — stopped 3-run average.',
+        );
+        setMultiRunPhase('idle');
+        setMultiRunSamples([]);
+        return;
+      }
+
+      const nextSample: MultiRunSample = {
+        runIndex: multiRunSamples.length + 1,
+        value: measured,
+        spinDownTimeMs: response.spinDownTimeMs,
+        temperatureC: response.temperatureC,
+      };
+      const nextSamples = [...multiRunSamples, nextSample];
+      setMultiRunSamples(nextSamples);
+      setMultiRunLastFailed(false);
+
+      if (nextSamples.length < MULTI_RUN_COUNT) {
+        const nextRunNum = nextSamples.length + 1;
+        pedalTrackerRef.current = createPedalStartTracker(Date.now());
+        setPedalHolding(false);
+        setMultiRunPhase('waiting_for_pedal');
+        onClearResult();
+        speakCalibrationCue(
+          `Run ${nextSample.runIndex} complete, ${formatSpokenCalValue(measured, multiRunMode)}. Pedal when ready for run ${nextRunNum} of ${MULTI_RUN_COUNT}.`,
+          voiceCuesEnabled,
+        );
+      } else {
+        const stats = computeMultiRunStats(nextSamples.map((s) => s.value));
+        if (!stats) {
+          setMultiRunNotice('Failed to compute 3-run average.');
+          setMultiRunPhase('idle');
+          return;
+        }
+        setMultiRunPhase('saving');
+        void writeCalValue(multiRunMode, stats.mean)
+          .then(() => {
+            setMultiRunPhase('complete');
+            onClearResult();
+            const spreadNote = stats.highSpread ? ' Note: spread is high.' : '';
+            speakCalibrationCue(
+              `All ${MULTI_RUN_COUNT} runs complete. Saved average ${formatSpokenCalValue(stats.mean, multiRunMode)}.${spreadNote}`,
+              voiceCuesEnabled,
+            );
+          })
+          .catch((err) => {
+            setMultiRunNotice(
+              err instanceof Error ? err.message : 'Failed to save averaged calibration.',
+            );
+            setMultiRunPhase('idle');
+          });
+      }
+    }
+  }, [
+    fecMagCal?.kGap,
+    fecSettings?.rr,
+    multiRunMode,
+    multiRunPhase,
+    multiRunSamples,
+    onClearResult,
+    refreshingSettings,
+    response,
+    stage,
+    voiceCuesEnabled,
+  ]);
+
+  // Hands-free pedal-start detector for runs 2 & 3 (and retries)
+  useEffect(() => {
+    if (multiRunPhase !== 'waiting_for_pedal' || !connected) {
+      setPedalHolding(false);
+      setPedalCooldownMs(0);
+      return;
+    }
+    if (!pedalTrackerRef.current) {
+      pedalTrackerRef.current = createPedalStartTracker(Date.now());
+    }
+    const id = window.setInterval(() => {
+      if (!pedalTrackerRef.current || autoStartInFlightRef.current) return;
+      const res = updatePedalStartTracker(pedalTrackerRef.current, liveSpeedRef.current, Date.now());
+      pedalTrackerRef.current = res.tracker;
+      setPedalHolding(res.holding);
+      setPedalCooldownMs(res.remainingCooldownMs);
+
+      if (res.triggered) {
+        autoStartInFlightRef.current = true;
+        const nextRunNum = Math.min(MULTI_RUN_COUNT, multiRunSamples.length + 1);
+        setMultiRunLastFailed(false);
+        setMultiRunPhase('running');
+        handledFailedRef.current = false;
+        speakCalibrationCue(
+          `Starting run ${nextRunNum} of ${MULTI_RUN_COUNT}. Build up to ${targetSpeedLabel}.`,
+          voiceCuesEnabled,
+        );
+        const starter =
+          multiRunMode === 'mag_on' && canSpinDownMagOn ? onStartMagOnKGap : onStartMagOff;
+        void starter({ skipWarmup: canSkipWarmup }).catch(() => {
+          autoStartInFlightRef.current = false;
+          setMultiRunLastFailed(true);
+          pedalTrackerRef.current = createPedalStartTracker(Date.now());
+          setMultiRunPhase('waiting_for_pedal');
+        });
+      }
+    }, 150);
+    return () => window.clearInterval(id);
+  }, [
+    canSkipWarmup,
+    canSpinDownMagOn,
+    connected,
+    multiRunMode,
+    multiRunPhase,
+    multiRunSamples.length,
+    onStartMagOff,
+    onStartMagOnKGap,
+    targetSpeedLabel,
+    voiceCuesEnabled,
+  ]);
 
   const stepStatuses = getStepStatuses(stage);
   const steps = [
@@ -283,6 +522,19 @@ export function SpinDownCalibrationCard({
   ] as const;
 
   const statusChip = (() => {
+    if (multiRunPhase === 'waiting_for_pedal') {
+      return <span className="md-chip warn">Run {currentRunNumber} of {MULTI_RUN_COUNT} · Ready</span>;
+    }
+    if (multiRunPhase === 'saving') {
+      return <span className="md-chip primary">Saving average…</span>;
+    }
+    if (multiRunPhase === 'complete') {
+      return (
+        <span className="md-chip ok">
+          <CheckIcon size={14} /> 3-run saved
+        </span>
+      );
+    }
     switch (stage) {
       case 'starting':
         return <span className="md-chip warn">Starting…</span>;
@@ -316,6 +568,26 @@ export function SpinDownCalibrationCard({
   })();
 
   const handleStart = () => {
+    setMultiRunNotice(null);
+    if (effectiveAverageThree) {
+      const mode = rawSelectedMode;
+      const baseline =
+        mode === 'mag_on' ? (fecMagCal?.kGap ?? null) : (fecSettings?.rr ?? null);
+      setMultiRunMode(mode);
+      setMultiRunBaseline(baseline);
+      setMultiRunSamples([]);
+      setMultiRunLastFailed(false);
+      handledResponseRef.current = null;
+      handledFailedRef.current = false;
+      autoStartInFlightRef.current = false;
+      setMultiRunPhase('running');
+      const starter = mode === 'mag_on' && canSpinDownMagOn ? onStartMagOnKGap : onStartMagOff;
+      void starter({ skipWarmup: effectiveSkipWarmup }).catch(() => {
+        setMultiRunPhase('idle');
+      });
+      return;
+    }
+
     if (rawSelectedMode === 'mag_on' && canSpinDownMagOn) {
       void onStartMagOnKGap({ skipWarmup: effectiveSkipWarmup }).catch(() => {});
     } else {
@@ -323,7 +595,52 @@ export function SpinDownCalibrationCard({
     }
   };
 
+  const handleCancelMultiRun = async () => {
+    const hadSamples = multiRunSamples.length > 0;
+    const modeToRestore = multiRunMode;
+    const baselineToRestore = multiRunBaseline;
+    pedalTrackerRef.current = null;
+    autoStartInFlightRef.current = false;
+    setPedalHolding(false);
+    setMultiRunPhase('idle');
+    setMultiRunSamples([]);
+    setMultiRunLastFailed(false);
+
+    if (isActive) {
+      await onAbort().catch(() => {});
+    }
+    onClearResult();
+
+    if (hadSamples && baselineToRestore !== null) {
+      try {
+        await writeCalValue(modeToRestore, baselineToRestore);
+        setMultiRunNotice(
+          `Sequence cancelled — restored previous value (${formatCalValue(baselineToRestore, modeToRestore)}).`,
+        );
+        speakCalibrationCue('Calibration cancelled. Previous value restored.', voiceCuesEnabled);
+      } catch {
+        setMultiRunNotice('Sequence cancelled, but could not restore previous value.');
+      }
+    } else {
+      setMultiRunNotice('3-run sequence cancelled.');
+    }
+  };
+
+  const handleDoneMultiRun = () => {
+    setMultiRunPhase('idle');
+    setMultiRunSamples([]);
+    setMultiRunBaseline(null);
+    setMultiRunLastFailed(false);
+    setMultiRunNotice(null);
+    onClearResult();
+  };
+
   const handleNextMagStrength = () => {
+    setMultiRunPhase('idle');
+    setMultiRunSamples([]);
+    setMultiRunBaseline(null);
+    setMultiRunLastFailed(false);
+    setMultiRunNotice(null);
     setSelectedMode('mag_on');
     onClearResult();
   };
@@ -343,16 +660,38 @@ export function SpinDownCalibrationCard({
     </div>
   );
 
+  const renderMultiRunBar = () => {
+    if (!isMultiRunActive) return null;
+    return (
+      <div className="md-sd-multirun-bar" aria-label="Multi-run progress">
+        <span className="md-chip primary sm tabular">
+          Run {currentRunNumber} of {MULTI_RUN_COUNT}
+        </span>
+        {multiRunSamples.map((s) => (
+          <span key={s.runIndex} className="md-chip sm tabular">
+            #{s.runIndex}: {formatCalValue(s.value, multiRunMode)}
+          </span>
+        ))}
+      </div>
+    );
+  };
+
   const renderCancelButton = () => (
     <div className="md-sd-actions">
       <button
         type="button"
         className="md-btn md-sd-cancel-btn"
         disabled={!connected || busy}
-        onClick={() => void onAbort().catch(() => {})}
+        onClick={() => {
+          if (isMultiRunActive) {
+            void handleCancelMultiRun();
+          } else {
+            void onAbort().catch(() => {});
+          }
+        }}
       >
         <StopIcon size={16} />
-        Cancel test
+        {isMultiRunActive ? 'Cancel sequence' : 'Cancel test'}
       </button>
     </div>
   );
@@ -370,6 +709,15 @@ export function SpinDownCalibrationCard({
   const gauge =
     response?.spinDownTimeMs !== undefined && targetSpinDownMs > 0
       ? computeCoastGaugeMetrics(response.spinDownTimeMs, targetSpinDownMs)
+      : null;
+
+  const multiRunStats =
+    multiRunPhase === 'complete'
+      ? computeMultiRunStats(multiRunSamples.map((s) => s.value))
+      : null;
+  const multiRunDelta =
+    multiRunStats !== null && multiRunBaseline !== null
+      ? computeValueDelta(multiRunBaseline, multiRunStats.mean)
       : null;
 
   return (
@@ -403,7 +751,16 @@ export function SpinDownCalibrationCard({
         </div>
       )}
 
-      {stage === 'idle' && (
+      {multiRunNotice && (
+        <div className="md-banner info" role="status">
+          <span className="md-banner-icon">
+            <InfoIcon size={18} />
+          </span>
+          <span>{multiRunNotice}</span>
+        </div>
+      )}
+
+      {!isMultiRunActive && stage === 'idle' && (
         <div className="md-stack" style={{ gap: 18 }}>
           <div className="md-sd-mode-grid" role="radiogroup" aria-label="Choose calibration test">
             <button
@@ -533,6 +890,38 @@ export function SpinDownCalibrationCard({
               </div>
             </div>
 
+            <div className="md-sd-options">
+              <label className={`md-sd-option ${!canAverageThree ? 'disabled' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={effectiveAverageThree}
+                  disabled={!canAverageThree || isUnsupported}
+                  onChange={(e) => setAverageThree(e.target.checked)}
+                />
+                <span>
+                  <span className="md-sd-option-title">Average {MULTI_RUN_COUNT} roll-downs</span>
+                  <span className="md-sd-option-desc">
+                    {canAverageThree
+                      ? 'Auto-starts runs 2 & 3 when you pedal — no need to reach for your device.'
+                      : 'Requires ANT+ USB or IRT Admin BLE to read back and save the average.'}
+                  </span>
+                </span>
+              </label>
+              <label className="md-sd-option">
+                <input
+                  type="checkbox"
+                  checked={voiceCuesEnabled}
+                  onChange={(e) => setVoiceCuesEnabled(e.target.checked)}
+                />
+                <span>
+                  <span className="md-sd-option-title">Voice cues</span>
+                  <span className="md-sd-option-desc">
+                    Speaks &ldquo;Stop pedaling&rdquo; and run progress.
+                  </span>
+                </span>
+              </label>
+            </div>
+
             <div className="md-sd-actions">
               <button
                 type="button"
@@ -541,9 +930,13 @@ export function SpinDownCalibrationCard({
                 onClick={handleStart}
               >
                 <PlayIcon size={18} />
-                {selectedMode === 'mag_on'
-                  ? 'Start Magnet Strength Test'
-                  : 'Start Rolling Resistance Test'}
+                {effectiveAverageThree
+                  ? selectedMode === 'mag_on'
+                    ? `Start ${MULTI_RUN_COUNT}-Run Magnet Strength Average`
+                    : `Start ${MULTI_RUN_COUNT}-Run Rolling Resistance Average`
+                  : selectedMode === 'mag_on'
+                    ? 'Start Magnet Strength Test'
+                    : 'Start Rolling Resistance Test'}
               </button>
               <span className="md-muted" style={{ fontSize: '0.78rem' }}>
                 {isUnsupported
@@ -557,8 +950,212 @@ export function SpinDownCalibrationCard({
         </div>
       )}
 
+      {multiRunPhase === 'waiting_for_pedal' && (
+        <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
+          <div className="md-sd-hero waiting">
+            <div className="md-sd-hero-top">
+              <span className="md-sd-hero-pill">
+                <span className="md-pulse-dot" aria-hidden="true" />
+                Run {currentRunNumber} of {MULTI_RUN_COUNT} · Hands-free
+              </span>
+              <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
+                Auto-start at {pedalTriggerLabel}
+              </span>
+            </div>
+            <div className="md-stack" style={{ gap: 6 }}>
+              <h3 className="md-sd-hero-heading">
+                {multiRunLastFailed ? `Pedal to retry run ${currentRunNumber}` : 'Pedal when ready'}
+              </h3>
+              <p className="md-sd-hero-desc">
+                {multiRunLastFailed
+                  ? `That attempt didn't finish — your previous ${multiRunSamples.length === 1 ? 'run is' : 'runs are'} still saved. Spin past ${pedalTriggerLabel} to automatically retry run ${currentRunNumber} of ${MULTI_RUN_COUNT}.`
+                  : `No need to tap anything. Pause briefly, then spin past ${pedalTriggerLabel} to automatically start run ${currentRunNumber} of ${MULTI_RUN_COUNT} (warmup skipped).`}
+              </p>
+            </div>
+            <div className="md-sd-tiles cols-3">
+              <div className="md-sd-tile">
+                <div className="md-sd-tile-label">Current speed</div>
+                <div className="md-sd-tile-value">
+                  {liveSpeedMps !== undefined ? formatSpinDownSpeed(liveSpeedMps, speedUnit) : '—'}
+                </div>
+              </div>
+              <div className="md-sd-tile">
+                <div className="md-sd-tile-label">Auto-start trigger</div>
+                <div className="md-sd-tile-value">{pedalTriggerLabel}</div>
+              </div>
+              <div className="md-sd-tile span-mobile-2">
+                <div className="md-sd-tile-label">Detector</div>
+                <div className="md-sd-tile-value" style={{ fontSize: '1.05rem' }}>
+                  {!connected
+                    ? 'Disconnected'
+                    : pedalCooldownMs > 0
+                      ? 'Settling…'
+                      : pedalHolding
+                        ? 'Starting…'
+                        : 'Waiting to pedal'}
+                </div>
+              </div>
+            </div>
+            {renderCancelButton()}
+          </div>
+        </div>
+      )}
+
+      {multiRunPhase === 'saving' && (
+        <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
+          <div className="md-sd-hero starting">
+            <div className="md-sd-hero-top">
+              <span className="md-sd-hero-pill">Saving…</span>
+            </div>
+            <div className="md-stack" style={{ gap: 6 }}>
+              <h3 className="md-sd-hero-heading">Saving {MULTI_RUN_COUNT}-run average…</h3>
+              <p className="md-sd-hero-desc">
+                Writing the averaged calibration value to your roller flash.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {multiRunPhase === 'complete' && multiRunStats && (
+        <div className="md-stack" style={{ gap: 16 }}>
+          <div className="md-sd-result-banner passed">
+            <span className="md-sd-result-badge">
+              <CheckIcon size={22} />
+            </span>
+            <div>
+              <h3>
+                {multiRunMode === 'mag_on'
+                  ? `${MULTI_RUN_COUNT}-run magnet strength average saved`
+                  : `${MULTI_RUN_COUNT}-run rolling resistance average saved`}
+              </h3>
+              <p>Your roller is updated with the mean of {MULTI_RUN_COUNT} roll-downs.</p>
+            </div>
+          </div>
+
+          <div className="md-sd-results-grid">
+            <div className="md-sd-result-card">
+              <div className="md-sd-result-top">
+                <div>
+                  <div className="md-sd-result-eyebrow">
+                    {multiRunMode === 'mag_on'
+                      ? 'Averaged magnet scale (k_gap)'
+                      : 'Averaged rolling resistance (rr)'}
+                  </div>
+                  <div className="md-sd-delta-row">
+                    {multiRunDelta !== null && multiRunBaseline !== null ? (
+                      <>
+                        <span className="md-sd-value-prev">
+                          {formatCalValue(multiRunBaseline, multiRunMode)}
+                        </span>
+                        <span className="md-muted">→</span>
+                        <span className="md-sd-value-now">
+                          {formatCalValue(multiRunStats.mean, multiRunMode)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="md-sd-value-now">
+                        {formatCalValue(multiRunStats.mean, multiRunMode)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className={`md-chip ${multiRunStats.highSpread ? 'warn' : 'ok'} tabular`}>
+                  Spread {multiRunStats.spreadPct !== null ? `${multiRunStats.spreadPct.toFixed(1)}%` : '—'}
+                </span>
+              </div>
+              {multiRunStats.highSpread && (
+                <div className="md-sd-info-box">
+                  <WarningIcon size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>
+                    Spread is above 5% — consider re-running once tires are fully warm or if one
+                    release felt uneven.
+                  </span>
+                </div>
+              )}
+              {!multiRunStats.highSpread && (
+                <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+                  Tight consistency across all {MULTI_RUN_COUNT} runs · Saved automatically to flash
+                </span>
+              )}
+            </div>
+
+            <div className="md-sd-result-card">
+              <div className="md-sd-result-eyebrow">Individual runs</div>
+              <div className="md-sd-runs-list tabular">
+                {multiRunSamples.map((s) => (
+                  <div key={s.runIndex} className="md-sd-run-row">
+                    <span className="md-muted">Run {s.runIndex}</span>
+                    <strong>{formatCalValue(s.value, multiRunMode)}</strong>
+                    <span className="md-muted">
+                      {s.spinDownTimeMs !== undefined
+                        ? `${(s.spinDownTimeMs / 1000).toFixed(2)} s`
+                        : '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="md-sd-actions">
+            {multiRunMode === 'mag_off' && canSpinDownMagOn ? (
+              <button
+                type="button"
+                className="md-btn md-btn-filled md-btn-primary-full"
+                disabled={busy}
+                onClick={handleNextMagStrength}
+              >
+                Next: Magnet Strength Test
+                <ArrowForwardIcon size={18} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="md-btn md-btn-filled md-btn-primary-full"
+                disabled={busy}
+                onClick={handleDoneMultiRun}
+              >
+                <CheckIcon size={18} />
+                Done
+              </button>
+            )}
+            <button
+              type="button"
+              className="md-btn md-btn-outlined"
+              disabled={busy}
+              onClick={handleDoneMultiRun}
+            >
+              <ReplayIcon size={16} />
+              Run again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {multiRunPhase === 'running' && stage === 'idle' && (
+        <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
+          <div className="md-sd-hero starting">
+            <div className="md-sd-hero-top">
+              <span className="md-sd-hero-pill">Starting run {currentRunNumber}…</span>
+            </div>
+            <div className="md-stack" style={{ gap: 6 }}>
+              <h3 className="md-sd-hero-heading">Preparing roller…</h3>
+              <p className="md-sd-hero-desc">
+                Waiting for the roller to enter calibration mode.
+              </p>
+            </div>
+            {renderCancelButton()}
+          </div>
+        </div>
+      )}
+
       {stage === 'starting' && (
         <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
           {renderStepper()}
           <div className="md-sd-hero starting">
             <div className="md-sd-hero-top">
@@ -577,6 +1174,7 @@ export function SpinDownCalibrationCard({
 
       {stage === 'warmup' && (
         <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
           {renderStepper()}
           <div className="md-sd-hero warmup">
             <div className="md-sd-hero-top">
@@ -678,6 +1276,7 @@ export function SpinDownCalibrationCard({
 
       {stage === 'accel' && (
         <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
           {renderStepper()}
           <div className="md-sd-hero accel">
             <div className="md-sd-hero-top">
@@ -727,6 +1326,7 @@ export function SpinDownCalibrationCard({
 
       {stage === 'coast' && (
         <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
           {renderStepper()}
           <div className="md-sd-hero coast">
             <div className="md-sd-hero-top">
@@ -771,7 +1371,24 @@ export function SpinDownCalibrationCard({
         </div>
       )}
 
-      {stage === 'passed' && response && (
+      {multiRunPhase === 'running' && stage === 'passed' && (
+        <div className="md-stack" style={{ gap: 16 }}>
+          {renderMultiRunBar()}
+          <div className="md-sd-hero starting">
+            <div className="md-sd-hero-top">
+              <span className="md-sd-hero-pill">Reading result…</span>
+            </div>
+            <div className="md-stack" style={{ gap: 6 }}>
+              <h3 className="md-sd-hero-heading">Run {currentRunNumber} complete</h3>
+              <p className="md-sd-hero-desc">
+                Reading back the measured value from your roller…
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isMultiRunActive && stage === 'passed' && response && (
         <div className="md-stack" style={{ gap: 16 }}>
           {renderStepper()}
 
@@ -981,7 +1598,7 @@ export function SpinDownCalibrationCard({
         </div>
       )}
 
-      {stage === 'failed' && (
+      {!isMultiRunActive && stage === 'failed' && (
         <div className="md-stack" style={{ gap: 16 }}>
           {renderStepper()}
 
