@@ -8,7 +8,7 @@ and optionally buttonless Admin BLE DFU reboot (0xF0:0x64).
 Run with:
     ./cli/.venv/bin/python \\
       .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \\
-      --device-id 5680 --expect-fw 2.3.0
+      --expect-fw 2.3.0
 """
 
 from __future__ import annotations

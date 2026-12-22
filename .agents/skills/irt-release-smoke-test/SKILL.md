@@ -30,19 +30,24 @@ Verifies an Inside Ride e-Motion firmware build on real nRF51422 hardware using 
 Run from the repo root:
 
 ```bash
-# Non-destructive smoke test against an already-flashed roller
+# Non-destructive smoke test against an already-flashed roller (first roller found)
 ./cli/.venv/bin/python \
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
-  --device-id 5680 \
   --expect-fw 2.3.0
 
 # Flash a release .zip first, run the full suite, AND verify buttonless Admin BLE DFU
 ./cli/.venv/bin/python \
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
-  --device-id 5680 \
   --flash firmware/emotion/_build/IRT_V2_REV_A1_C_2_3_0.zip \
   --expect-fw 2.3.0 \
   --test-dfu-trigger
+
+# Target a specific roller by ANT+ ID or BLE MAC when multiple are nearby
+./cli/.venv/bin/python \
+  .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
+  --device-id <ID> \
+  --address <MAC> \
+  --expect-fw 2.3.0
 
 # BLE-only mode (no ANT+ USB stick required)
 ./cli/.venv/bin/python \
