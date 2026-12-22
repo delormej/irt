@@ -31,6 +31,7 @@ bool fec_req_page_is_supported(uint8_t page_number)
         case 50u:
         case 51u:
         case 71u:
+        case 82u:
         case 0xF2u:
         case 0xF3u:
         case 0xF4u:

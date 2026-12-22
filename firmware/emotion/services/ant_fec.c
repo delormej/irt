@@ -940,7 +940,7 @@ static void HandleSetServo(ant_evt_t * p_ant_evt) {
 /**@brief   Checks if there are requested pages queued to send.
  *          If so, sends the requested page.
  */
-static bool dequeue_request(void)
+static bool dequeue_request(const irt_context_t * p_power_meas)
 {
     uint8_t page_number = 0;
     uint32_t err_code;
@@ -959,6 +959,12 @@ static bool dequeue_request(void)
 
         case ANT_COMMON_PAGE_81:
             err_code = ant_common_page_transmit(ANT_FEC_TX_CHANNEL, ant_product_page);
+            break;
+
+        case ANT_PAGE_BATTERY_STATUS:
+            err_code = (p_power_meas == NULL)
+                ? NRF_ERROR_NULL
+                : BatteryStatusSend(p_power_meas->battery_status);
             break;
 
         case FE_CAPABILITIES_PAGE:
@@ -1136,7 +1142,7 @@ void ant_fec_tx_send(irt_context_t * p_power_meas)
     
     // Check to see if we have any pending data page requests.
     // If so that message is sent, so return for this cycle.
-    if (dequeue_request())
+    if (dequeue_request(p_power_meas))
         return;
     
     // xor , then flip ~, and with a bunch of 00s

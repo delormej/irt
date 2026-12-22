@@ -24,8 +24,8 @@ static void test_struct_size_52_bytes(CuTest *tc)
 
 static void test_supported_pages_and_rejection(CuTest *tc)
 {
-    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u, 0xF4u, 0xF5u };
-    static const uint8_t unsupported[] = { 0u, 16u, 25u, 48u, 49u, 70u, 82u, 0xF0u, 0xFFu };
+    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 82u, 0xF2u, 0xF3u, 0xF4u, 0xF5u };
+    static const uint8_t unsupported[] = { 0u, 16u, 25u, 48u, 49u, 70u, 83u, 0xF0u, 0xFFu };
     fec_req_queue_t q;
     uint8_t payload[8];
 
@@ -35,14 +35,14 @@ static void test_supported_pages_and_rejection(CuTest *tc)
         CuAssertTrue(tc, fec_req_page_is_supported(supported[i]));
         CuAssertTrue(tc, fec_req_queue_enqueue(&q, supported[i], 1u));
     }
-    CuAssertIntEquals(tc, 11, q.count);
+    CuAssertIntEquals(tc, 12, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
 
     for (size_t i = 0; i < sizeof(unsupported); i++) {
         CuAssertTrue(tc, !fec_req_page_is_supported(unsupported[i]));
         CuAssertTrue(tc, !fec_req_queue_enqueue(&q, unsupported[i], 1u));
     }
-    CuAssertIntEquals(tc, 11, q.count);
+    CuAssertIntEquals(tc, 12, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
 
     /* Confirm Page 0x46 (Page 70) request for 0xF4 enqueues cleanly. */
@@ -60,6 +60,41 @@ static void test_supported_pages_and_rejection(CuTest *tc)
     CuAssertIntEquals(tc, 1, q.count);
     CuAssertIntEquals(tc, 0xF5, q.entries[q.head].page_number);
     CuAssertIntEquals(tc, 1, q.entries[q.head].tx_remaining);
+
+    /* Confirm Page 0x46 (Page 70) request decoding for 0x52 (Battery Status). */
+    static const struct {
+        uint8_t tx_resp;
+        uint8_t expected_tx;
+    } page52_cases[] = {
+        { 0x80u, 1u }, /* Exact PWA on-connect frame */
+        { 0x00u, 1u },
+        { 0x81u, 1u },
+        { 0x82u, 2u },
+        { 0x03u, 3u },
+        { 0x83u, 3u },
+        { 0xFFu, 3u }
+    };
+    for (size_t i = 0; i < sizeof(page52_cases) / sizeof(page52_cases[0]); i++) {
+        fec_req_queue_init(&q);
+        make_page70(payload, page52_cases[i].tx_resp, 0x52u, FEC_REQ_CMD_DATA_PAGE);
+        CuAssertTrue(tc, fec_req_queue_enqueue_page70(&q, payload));
+        CuAssertIntEquals(tc, 1, q.count);
+        CuAssertIntEquals(tc, 0, q.dropped);
+        CuAssertIntEquals(tc, 0x52, q.entries[q.head].page_number);
+        CuAssertIntEquals(tc, page52_cases[i].expected_tx, q.entries[q.head].tx_remaining);
+    }
+
+    /* NULL payload and invalid command_type for 0x52 rejected without incrementing dropped. */
+    fec_req_queue_init(&q);
+    CuAssertTrue(tc, !fec_req_queue_enqueue_page70(&q, NULL));
+    make_page70(payload, 0x80u, 0x52u, 0x00u);
+    CuAssertTrue(tc, !fec_req_queue_enqueue_page70(&q, payload));
+    make_page70(payload, 0x80u, 0x52u, 0x02u);
+    CuAssertTrue(tc, !fec_req_queue_enqueue_page70(&q, payload));
+    make_page70(payload, 0x80u, 0x52u, 0xFFu);
+    CuAssertTrue(tc, !fec_req_queue_enqueue_page70(&q, payload));
+    CuAssertIntEquals(tc, 0, q.count);
+    CuAssertIntEquals(tc, 0, q.dropped);
 }
 
 static void test_page70_command_type_and_tx_decode(CuTest *tc)
@@ -144,18 +179,18 @@ static void test_dedup_max_preserves_tx_errors(CuTest *tc)
 
 static void test_burst_overflow_no_crash(CuTest *tc)
 {
-    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 0xF2u, 0xF3u, 0xF4u, 0xF5u };
+    static const uint8_t supported[] = { 80u, 81u, 54u, 55u, 50u, 51u, 71u, 82u, 0xF2u, 0xF3u, 0xF4u, 0xF5u };
     fec_req_queue_t q;
     uint8_t payload[8];
 
     fec_req_queue_init(&q);
 
-    /* Burst of 44 Page 70 requests (>16) across all 11 supported pages coalesces cleanly */
-    for (uint8_t i = 0u; i < 44u; i++) {
-        make_page70(payload, 0x82u, supported[i % 11u], FEC_REQ_CMD_DATA_PAGE);
+    /* Burst of 48 Page 70 requests (>16) across all 12 supported pages coalesces cleanly */
+    for (uint8_t i = 0u; i < 48u; i++) {
+        make_page70(payload, 0x82u, supported[i % 12u], FEC_REQ_CMD_DATA_PAGE);
         CuAssertTrue(tc, fec_req_queue_enqueue_page70(&q, payload));
     }
-    CuAssertIntEquals(tc, 11, q.count);
+    CuAssertIntEquals(tc, 12, q.count);
     CuAssertIntEquals(tc, 0, q.dropped);
 
     /* Seed full queue (count == 16) with non-matching entries to test defensive overflow */
@@ -175,6 +210,10 @@ static void test_burst_overflow_no_crash(CuTest *tc)
     CuAssertTrue(tc, !fec_req_queue_enqueue(&q, 81u, 2u));
     CuAssertIntEquals(tc, FEC_REQ_QUEUE_SIZE, q.count);
     CuAssertIntEquals(tc, 2, q.dropped);
+
+    CuAssertTrue(tc, !fec_req_queue_enqueue(&q, 82u, 1u));
+    CuAssertIntEquals(tc, FEC_REQ_QUEUE_SIZE, q.count);
+    CuAssertIntEquals(tc, 3, q.dropped);
 }
 
 static void test_multi_tx_tail_rotation(CuTest *tc)
@@ -369,6 +408,65 @@ static void test_calibration_coalesce_and_drain(CuTest *tc)
     CuAssertIntEquals(tc, 80, drained[4]);
 }
 
+static void test_page52_dedup_rotation_and_yield(CuTest *tc)
+{
+    fec_req_queue_t q;
+    uint8_t page = 0u;
+
+    /* Sub-check 1: duplicate 0x52 coalesces via MAX while preserving tx_errors. */
+    fec_req_queue_init(&q);
+    CuAssertTrue(tc, fec_req_queue_enqueue(&q, 0x52u, 1u));
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 0x52, page);
+    fec_req_queue_complete(&q, false);
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    fec_req_queue_complete(&q, false);
+    CuAssertIntEquals(tc, 2, q.entries[q.head].tx_errors);
+
+    CuAssertTrue(tc, fec_req_queue_enqueue(&q, 0x52u, 3u));
+    CuAssertIntEquals(tc, 1, q.count);
+    CuAssertIntEquals(tc, 3, q.entries[q.head].tx_remaining);
+    CuAssertIntEquals(tc, 2, q.entries[q.head].tx_errors);
+
+    CuAssertTrue(tc, fec_req_queue_enqueue(&q, 0x52u, 1u));
+    CuAssertIntEquals(tc, 1, q.count);
+    CuAssertIntEquals(tc, 3, q.entries[q.head].tx_remaining);
+    CuAssertIntEquals(tc, 2, q.entries[q.head].tx_errors);
+
+    /* Sub-check 2: reset queue so rotation/yield does not inherit consecutive == 2. */
+    fec_req_queue_init(&q);
+    CuAssertTrue(tc, fec_req_queue_enqueue(&q, 0x52u, 2u));
+    CuAssertTrue(tc, fec_req_queue_enqueue(&q, 80u, 1u));
+    CuAssertIntEquals(tc, 2, q.count);
+
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 0x52, page);
+    fec_req_queue_complete(&q, false);
+    CuAssertIntEquals(tc, 1, q.entries[q.head].tx_errors);
+
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 0x52, page);
+    fec_req_queue_complete(&q, true);
+    CuAssertIntEquals(tc, 2, q.count);
+
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 80, page);
+    fec_req_queue_complete(&q, true);
+    CuAssertIntEquals(tc, 1, q.count);
+
+    /* 3 consecutive completions (err, ok, ok) yield 1 tick and reset consecutive. */
+    CuAssertTrue(tc, !fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 0, q.consecutive);
+
+    /* Resumes rotated 0x52 with tx_remaining == 1 and tx_errors == 0. */
+    CuAssertTrue(tc, fec_req_queue_peek(&q, &page));
+    CuAssertIntEquals(tc, 0x52, page);
+    CuAssertIntEquals(tc, 1, q.entries[q.head].tx_remaining);
+    CuAssertIntEquals(tc, 0, q.entries[q.head].tx_errors);
+    fec_req_queue_complete(&q, true);
+    CuAssertIntEquals(tc, 0, q.count);
+}
+
 CuSuite *cu_getsuite_fec_req_queue(void)
 {
     CuSuite *suite = CuSuiteNew();
@@ -382,5 +480,6 @@ CuSuite *cu_getsuite_fec_req_queue(void)
     SUITE_ADD_TEST(suite, test_fairness_yield_after_three_responses);
     SUITE_ADD_TEST(suite, test_empty_queue_resets_consecutive);
     SUITE_ADD_TEST(suite, test_calibration_coalesce_and_drain);
+    SUITE_ADD_TEST(suite, test_page52_dedup_rotation_and_yield);
     return suite;
 }

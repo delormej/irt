@@ -15,6 +15,7 @@
 #include "magnet.h"
 #include "irt_settings_codec.h"
 #include "irt_ant_channels.h"
+#include "battery.h"
 #include "ant_fec.h"
 
 // ---------------------------------------------------------------------------
@@ -36,6 +37,9 @@ static bool s_coex_std_was_null = false;
 static bool s_coex_adv_was_null = false;
 static uint8_t s_coex_adv[8];
 static uint32_t s_coex_ret = NRF_SUCCESS;
+static uint32_t s_tx_ret = NRF_SUCCESS;
+static uint32_t s_common_tx_calls = 0u;
+static const uint8_t *s_last_common_page = NULL;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
@@ -115,12 +119,14 @@ uint32_t sd_ant_broadcast_message_tx(uint8_t ucChannel, uint8_t ucSize, uint8_t 
             s_f5_tx_calls++;
         }
     }
-    return NRF_SUCCESS;
+    return s_tx_ret;
 }
 
 uint32_t ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page)
 {
-    (void)ant_channel; (void)common_page;
+    (void)ant_channel;
+    s_common_tx_calls++;
+    s_last_common_page = common_page;
     return NRF_SUCCESS;
 }
 
@@ -230,6 +236,10 @@ static void setup_fixture(void)
     s_store_calls = 0u;
     s_tx_calls = 0u;
     s_f5_tx_calls = 0u;
+    s_app_error_calls = 0u;
+    s_tx_ret = NRF_SUCCESS;
+    s_common_tx_calls = 0u;
+    s_last_common_page = NULL;
     s_rc_evt_calls = 0u;
     s_bp_evt_calls = 0u;
     s_last_bp_state = 0;
@@ -284,6 +294,20 @@ static void assert_tx_bytes(CuTest* tc, const uint8_t expected[8])
     {
         CuAssertIntEquals(tc, (int)expected[i], (int)s_last_tx[i]);
     }
+}
+
+static void sync_off_passive_slot(CuTest* tc, irt_context_t* p_ctx)
+{
+    for (int i = 0; i < 16; i++)
+    {
+        s_last_tx[0] = 0u;
+        ant_fec_tx_send(p_ctx);
+        if (s_last_tx[0] == SPECIFIC_TRAINER_PAGE)
+        {
+            return;
+        }
+    }
+    CuFail(tc, "Failed to sync to SPECIFIC_TRAINER_PAGE (off-passive slot)");
 }
 
 // ---------------------------------------------------------------------------
@@ -1106,6 +1130,312 @@ static void test_ant_aux_ch_fsm(CuTest* tc)
     ant_aux_ch_on_close_result(NULL, true, false, false);
 }
 
+static void test_page_46_requests_page_52_live_and_parity(CuTest* tc)
+{
+    static const uint8_t pwa_req_52[8] = {
+        ANT_PAGE_REQUEST_DATA, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+        0x80u, ANT_PAGE_BATTERY_STATUS, 0x01u
+    };
+    static const uint8_t exp_ac01[8] = {
+        0x52u, 0xFFu, 0x11u, 0x03u, 0x02u, 0x01u, 0x80u, 0xA8u
+    };
+    irt_context_t ctx;
+    uint8_t encoded[8];
+    uint32_t prev_calls;
+
+    setup_fixture();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.battery_status.operating_time = 0x010203u;
+    ctx.battery_status.fractional_volt = 0x80u;
+    ctx.battery_status.coarse_volt = 0x08u;
+    ctx.battery_status.status = 0x02u;
+    ctx.battery_status.resolution = 1u;
+
+    drain_boot_diag(&ctx);
+
+    /* AC-01 & AC-03: immediate off-passive response matches BLE Admin encoder and no duplicate. */
+    sync_off_passive_slot(tc, &ctx);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    prev_calls = s_tx_calls;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+    assert_tx_bytes(tc, exp_ac01);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* AC-02: live mutation from BAT_LOW -> BAT_OK reflected on subsequent request. */
+    sync_off_passive_slot(tc, &ctx);
+    ctx.battery_status.operating_time = 0x040506u;
+    ctx.battery_status.fractional_volt = 0x40u;
+    ctx.battery_status.coarse_volt = 0x07u;
+    ctx.battery_status.status = BAT_LOW;
+    ctx.battery_status.resolution = 1u;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    sync_off_passive_slot(tc, &ctx);
+    ctx.battery_status.operating_time = 0x040507u;
+    ctx.battery_status.fractional_volt = 0x99u;
+    ctx.battery_status.coarse_volt = 0x07u;
+    ctx.battery_status.status = BAT_OK;
+    ctx.battery_status.resolution = 1u;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* EC-08: zero-init state -> byte 7 == 0x00. */
+    memset(&ctx, 0, sizeof(ctx));
+    sync_off_passive_slot(tc, &ctx);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 0x00, (int)s_last_tx[7]);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* EC-08: BAT_INVALID with coarse=0, res=0 -> byte 7 == 0x70. */
+    ctx.battery_status.status = BAT_INVALID;
+    ctx.battery_status.coarse_volt = 0u;
+    ctx.battery_status.resolution = 0u;
+    sync_off_passive_slot(tc, &ctx);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 0x70, (int)s_last_tx[7]);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* EC-08: BAT_INVALID with coarse=8, res=1 -> byte 7 == 0xF8. */
+    ctx.battery_status.status = BAT_INVALID;
+    ctx.battery_status.coarse_volt = 8u;
+    ctx.battery_status.resolution = 1u;
+    sync_off_passive_slot(tc, &ctx);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+    send_rx_page(pwa_req_52);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 0xF8, (int)s_last_tx[7]);
+    assert_tx_bytes(tc, encoded);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+}
+
+static void test_page_46_battery_status_passive_and_neighbors(CuTest* tc)
+{
+    irt_context_t ctx;
+    uint8_t encoded[8];
+    int hits[4];
+    int hit_count = 0;
+    int gaps[3];
+    int k_gap8 = -1;
+    uint32_t prev_calls;
+
+    setup_fixture();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.battery_status.operating_time = 0x112233u;
+    ctx.battery_status.fractional_volt = 0x55u;
+    ctx.battery_status.coarse_volt = 0x07u;
+    ctx.battery_status.status = BAT_OK;
+    ctx.battery_status.resolution = 1u;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, &ctx, encoded));
+
+    drain_boot_diag(&ctx);
+
+    /* AC-05: exactly 3 passive 0x52 hits across 130 ticks with cyclic gaps {61, 61, 8}. */
+    for (int i = 0; i < 130; i++)
+    {
+        s_last_tx[0] = 0u;
+        ant_fec_tx_send(&ctx);
+        if (s_last_tx[0] == ANT_PAGE_BATTERY_STATUS)
+        {
+            if (hit_count < 4)
+            {
+                hits[hit_count] = i;
+            }
+            hit_count++;
+        }
+    }
+    CuAssertIntEquals(tc, 3, hit_count);
+    for (int i = 0; i < 3; i++)
+    {
+        gaps[i] = (hits[(i + 1) % 3] - hits[i] + 130) % 130;
+        if (gaps[i] == 8)
+        {
+            k_gap8 = i;
+        }
+    }
+    CuAssertTrue(tc, k_gap8 >= 0);
+    CuAssertIntEquals(tc, 61, gaps[(k_gap8 + 1) % 3]);
+    CuAssertIntEquals(tc, 61, gaps[(k_gap8 + 2) % 3]);
+
+    /* EC-06: advance hits[(k+1)%3] + 61 ticks to land cleanly on count == 61. */
+    int advance = hits[(k_gap8 + 1) % 3] + 61;
+    for (int i = 0; i < advance; i++)
+    {
+        ant_fec_tx_send(&ctx);
+    }
+    request_data_page(ANT_PAGE_BATTERY_STATUS);
+
+    /* Tick 1: on-demand 0x52 pauses count at 61. */
+    s_last_tx[0] = 0u;
+    prev_calls = s_tx_calls;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+    assert_tx_bytes(tc, encoded);
+
+    /* Tick 2: passive 0x52 executes at count == 61. */
+    s_last_tx[0] = 0u;
+    prev_calls = s_tx_calls;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+    assert_tx_bytes(tc, encoded);
+
+    /* Tick 3: normal telemetry, no duplicate 0x52. */
+    s_last_tx[0] = 0u;
+    prev_calls = s_tx_calls;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* AC-05: neighboring requested pages (0x37, 0x50, 0x51, 0xF3, 0xF4) dispatch cleanly. */
+    request_data_page(USER_CONFIGURATION_PAGE);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, USER_CONFIGURATION_PAGE, (int)s_last_tx[0]);
+
+    s_common_tx_calls = 0u;
+    s_last_common_page = NULL;
+    request_data_page(ANT_COMMON_PAGE_80);
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 1, (int)s_common_tx_calls);
+    CuAssertPtrEquals(tc, ant_manufacturer_page, (void*)s_last_common_page);
+
+    s_common_tx_calls = 0u;
+    s_last_common_page = NULL;
+    request_data_page(ANT_COMMON_PAGE_81);
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 1, (int)s_common_tx_calls);
+    CuAssertPtrEquals(tc, ant_product_page, (void*)s_last_common_page);
+
+    /* Yield tick after 3 consecutive request responses. */
+    ant_fec_tx_send(&ctx);
+
+    request_data_page(ANT_IRT_PAGE_POWER_ADJUST);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, ANT_IRT_PAGE_POWER_ADJUST, (int)s_last_tx[0]);
+
+    request_data_page(ANT_IRT_PAGE_DIAGNOSTICS);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, ANT_IRT_PAGE_DIAGNOSTICS, (int)s_last_tx[0]);
+}
+
+static void test_page_52_tx_error_retry_eviction_and_null_ctx(CuTest* tc)
+{
+    irt_context_t ctx;
+    uint32_t prev_calls;
+
+    setup_fixture();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.battery_status.operating_time = 0x010203u;
+    ctx.battery_status.fractional_volt = 0x80u;
+    ctx.battery_status.coarse_volt = 0x08u;
+    ctx.battery_status.status = BAT_GOOD;
+    ctx.battery_status.resolution = 1u;
+    drain_boot_diag(&ctx);
+
+    /* (a) Transient error retries and succeeds on 3rd attempt (no APP_ERROR_CHECK, no fallthrough). */
+    sync_off_passive_slot(tc, &ctx);
+    request_data_page(ANT_PAGE_BATTERY_STATUS);
+    s_tx_ret = NRF_ANT_ERROR_TRANSFER_BUSY;
+    for (int i = 0; i < 2; i++)
+    {
+        s_last_tx[0] = 0u;
+        prev_calls = s_tx_calls;
+        ant_fec_tx_send(&ctx);
+        CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+        CuAssertIntEquals(tc, ANT_PAGE_BATTERY_STATUS, (int)s_last_tx[0]);
+        CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+    }
+    s_tx_ret = NRF_SUCCESS;
+    s_last_tx[0] = 0u;
+    prev_calls = s_tx_calls;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+    CuAssertIntEquals(tc, ANT_PAGE_BATTERY_STATUS, (int)s_last_tx[0]);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+    /* Ticks 4 & 5 (past yield tick): popped, normal telemetry. */
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* (b) 3 consecutive transient failures evict cleanly. */
+    sync_off_passive_slot(tc, &ctx);
+    request_data_page(ANT_PAGE_BATTERY_STATUS);
+    s_tx_ret = NRF_ANT_ERROR_TRANSFER_BUSY;
+    for (int i = 0; i < 3; i++)
+    {
+        s_last_tx[0] = 0u;
+        prev_calls = s_tx_calls;
+        ant_fec_tx_send(&ctx);
+        CuAssertIntEquals(tc, (int)(prev_calls + 1u), (int)s_tx_calls);
+        CuAssertIntEquals(tc, ANT_PAGE_BATTERY_STATUS, (int)s_last_tx[0]);
+        CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+    }
+    s_tx_ret = NRF_SUCCESS;
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    /* (c) NULL context passed 3x never dereferences or falls through, and evicts on 3rd attempt. */
+    sync_off_passive_slot(tc, &ctx);
+    request_data_page(ANT_PAGE_BATTERY_STATUS);
+    s_tx_calls = 0u;
+    ant_fec_tx_send(NULL);
+    ant_fec_tx_send(NULL);
+    ant_fec_tx_send(NULL);
+    CuAssertIntEquals(tc, 0, (int)s_tx_calls);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+    /* Never call a 4th NULL (tick 4 yields to passive telemetry). */
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertTrue(tc, s_last_tx[0] != ANT_PAGE_BATTERY_STATUS);
+
+    s_tx_ret = NRF_SUCCESS;
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -1127,6 +1457,9 @@ int main(void)
     SUITE_ADD_TEST(suite, test_page_71_sequence_skips_0xff_on_wrap);
     SUITE_ADD_TEST(suite, test_ant_channels_mask_and_settings);
     SUITE_ADD_TEST(suite, test_ant_aux_ch_fsm);
+    SUITE_ADD_TEST(suite, test_page_46_requests_page_52_live_and_parity);
+    SUITE_ADD_TEST(suite, test_page_46_battery_status_passive_and_neighbors);
+    SUITE_ADD_TEST(suite, test_page_52_tx_error_retry_eviction_and_null_ctx);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);
