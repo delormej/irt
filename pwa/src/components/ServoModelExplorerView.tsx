@@ -158,31 +158,35 @@ function MagnetDrumSchematic({
   );
   const isParked = userServoPos >= MODEL_CONSTANTS.SERVO_MIN_RESISTANCE;
 
-  // Proportions matched to physical hardware photos & active magnet LUT:
-  // Large machined flywheel on left (thick outer mass band 0.62R–1.00R, hollowed center recess,
-  // 0.24R bearing hub); short teardrop armature pivoted just below flywheel midline (dy ≈ +0.24R);
-  // round magnet (30 mm => 16 px radius; 17 mm => ~9.1 px radius) sweeps linearly at 8.5°/100 ticks
-  // from parked clear under the servo (2000) across the outer aluminum band to peak stop.
+  // Proportions anchored to docs/hardware-reference.md & docs/mag-calibration-cad/magnet_cal_jig.scad:
+  //   Flywheel OD = 127.3 mm (R = 63.66 mm => fwR = 82 px, scale = 1.288 px/mm)
+  //   Outer mass ring ID = 77.3 mm (25 mm thick => fwRecessR = 50 px); hub boss = 30 mm (fwHubR = 19 px)
+  //   Small magnet (17x10 mm): 55 mm teardrop arm (33 mm cup, 22 mm pivot boss, 28.5 mm c-to-c),
+  //     measured 7.85°/100 ticks slope from small-magnet-800/1150/1300.jpg.
+  //   Large magnet (1.00x0.50 in = 25.4x12.7 mm): measured 33.5 mm cup, 25 mm pivot boss;
+  //     armLen kept at 40 px pending direct c-to-c caliper check of the 46.5 mm tip-to-tip arm.
+  const isSmall = magnetType === 'small';
+  const pxPerMm = 82 / 63.662;
   const fwCx = 132;
   const fwCy = 116;
   const fwR = 82;
-  const fwRecessR = 51; // 0.62R — inner wall of thick outer flywheel rim
-  const fwHubR = 20; // 0.24R — center bearing boss
-  const pivotX = 237;
-  const pivotY = 136;
-  const armLen = 40;
-  const magR = magnetType === 'small' ? 9.1 : 16;
-  const cupR = magnetType === 'small' ? 12.5 : 20;
-  const bossR = 11;
+  const fwRecessR = Math.round(38.662 * pxPerMm); // 50 px (77.3 mm ID, 25 mm outer band)
+  const fwHubR = Math.round(15.0 * pxPerMm); // 19 px (30 mm center bearing boss)
+  const pivotX = isSmall ? 233 : 237;
+  const pivotY = isSmall ? 138 : 136;
+  const armLen = isSmall ? 28.5 * pxPerMm : 40; // 36.7 px small (28.5 mm c-to-c)
+  const magR = (isSmall ? 8.5 : 12.7) * pxPerMm; // 11.0 px (17 mm) vs 16.4 px (25.4 mm)
+  const cupR = (isSmall ? 16.5 : 16.75) * pxPerMm; // 21.3 px (33 mm) vs 21.6 px (33.5 mm)
+  const bossR = (isSmall ? 11.0 : 12.5) * pxPerMm; // 14.2 px (22 mm) vs 16.1 px (25 mm)
+  const degPer100 = isSmall ? 7.85 : 8.5;
+  const angleAt800 = isSmall ? 185 : 180;
+  const servoAngleDeg = (pos: number) => angleAt800 - ((pos - 800) / 100) * degPer100;
 
   // Linear servo sweep (deg, SVG coords where +y is down & angles increase clockwise):
-  //   2000 =>  78° (parked straight down / slightly away under servo housing)
-  //   1600 => 112° (just clear of outer flywheel rim, 0% overlap)
-  //   1100 => 154.5° (~60% overlap on rim)
-  //    900 => 171.5° (small 17 mm magnet peak stop)
-  //    800 => 180° (large 30 mm magnet full overlap across thick outer aluminum band)
+  //   Small (7.85°/100): 900 => 177.2° (100% on 25 mm band), 1600 => 122.2° (clear), 2000 => 90.8°
+  //   Large (8.50°/100): 800 => 180.0° (full overlap),        1600 => 112.0° (clear), 2000 => 78.0°
   const clampedServoPos = clamp(userServoPos, spec.maxResistancePos, 2000);
-  const armAngleDeg = 180 - ((clampedServoPos - 800) / 100) * 8.5;
+  const armAngleDeg = servoAngleDeg(clampedServoPos);
   const armAngleRad = (armAngleDeg * Math.PI) / 180;
   const magCx = pivotX + armLen * Math.cos(armAngleRad);
   const magCy = pivotY + armLen * Math.sin(armAngleRad);
@@ -196,12 +200,22 @@ function MagnetDrumSchematic({
   const cTy = cupR * cosAlpha;
   const armPath = `M ${bTx.toFixed(2)} ${(-bTy).toFixed(2)} L ${cTx.toFixed(2)} ${(-cTy).toFixed(
     2,
-  )} A ${cupR} ${cupR} 0 1 1 ${cTx.toFixed(2)} ${cTy.toFixed(2)} L ${bTx.toFixed(
+  )} A ${cupR.toFixed(1)} ${cupR.toFixed(1)} 0 1 1 ${cTx.toFixed(2)} ${cTy.toFixed(2)} L ${bTx.toFixed(
     2,
-  )} ${bTy.toFixed(2)} A ${bossR} ${bossR} 0 0 1 ${bTx.toFixed(2)} ${(-bTy).toFixed(2)} Z`;
+  )} ${bTy.toFixed(2)} A ${bossR.toFixed(1)} ${bossR.toFixed(1)} 0 0 1 ${bTx.toFixed(2)} ${(-bTy).toFixed(2)} Z`;
 
-  const arcStartRad = (78 * Math.PI) / 180;
-  const arcEndRad = (180 * Math.PI) / 180;
+  const arcStartRad = (servoAngleDeg(2000) * Math.PI) / 180;
+  const arcEndRad = (servoAngleDeg(spec.maxResistancePos) * Math.PI) / 180;
+  const markerPos = (pos: number, extraR = 0) => {
+    const rad = (servoAngleDeg(pos) * Math.PI) / 180;
+    return {
+      x: pivotX + (armLen + extraR) * Math.cos(rad),
+      y: pivotY + (armLen + extraR) * Math.sin(rad),
+    };
+  };
+  const maxMarker = markerPos(spec.maxResistancePos, magR + 9);
+  const off1600Marker = markerPos(1600, magR + 14);
+  const park2000Marker = markerPos(2000, magR + 14);
 
   const eddyIntensity = clamp(magnetWatts / 450, 0, 1);
   const spinDurSec = speedMps > 0.5 ? clamp(3.2 / speedMps, 0.25, 4) : 0;
@@ -214,11 +228,15 @@ function MagnetDrumSchematic({
         <div>
           <h3 className="md-explorer-subhead">Inside the Resistance Unit</h3>
           <p className="md-muted" style={{ margin: '2px 0 0', fontSize: '0.82rem' }}>
-            Looking face-on at the machined aluminum flywheel: a short pivoting arm sweeps the{' '}
-            <strong>{spec.diameterMm} mm</strong> round magnet from parked off the rim (
-            <code>2000 → 1600</code>) across the thick outer aluminum band to its peak stop at{' '}
-            <code>{spec.maxResistancePos}</code>. The face-to-face air gap stays fixed (tuned by{' '}
-            <code>gap_offset</code>).
+            Looking face-on at the machined aluminum flywheel (<code>127.3 mm</code> OD,{' '}
+            <code>25 mm</code> rim): a teardrop arm sweeps the{' '}
+            <strong>{isSmall ? '17 mm' : '25.4 mm (1")'}</strong> round magnet from parked off the
+            rim (<code>2000 → 1600</code>) across the outer aluminum band to its peak stop at{' '}
+            <code>{spec.maxResistancePos}</code>.{' '}
+            {isSmall
+              ? 'Scaled to the 55 mm small-magnet carrier (33 / 22 mm, 28.5 mm c-to-c, 7.85° / 100 ticks). '
+              : ''}
+            The face-to-face air gap stays fixed (tuned by <code>gap_offset</code>).
           </p>
         </div>
         <span className={`md-chip ${isParked ? '' : 'primary'}`}>
@@ -377,10 +395,11 @@ function MagnetDrumSchematic({
           <circle cx="0" cy="0" r="4.5" fill="var(--md-sys-color-primary)" />
         </g>
 
-        {/* Sweep position markers (rendered above flywheel so peak stop stays visible on the outer band) */}
+        {/* Sweep position markers (rendered dynamically above flywheel for active magnet stop) */}
         <text
-          x="188"
-          y="109"
+          x={maxMarker.x.toFixed(1)}
+          y={(maxMarker.y + 3).toFixed(1)}
+          textAnchor="end"
           fontSize="9.5"
           fontFamily="var(--md-ref-typeface-mono)"
           fill="var(--md-sys-color-on-surface-variant)"
@@ -388,8 +407,9 @@ function MagnetDrumSchematic({
           {spec.maxResistancePos}
         </text>
         <text
-          x="202"
-          y="207"
+          x={off1600Marker.x.toFixed(1)}
+          y={off1600Marker.y.toFixed(1)}
+          textAnchor="middle"
           fontSize="9.5"
           fontFamily="var(--md-ref-typeface-mono)"
           fill="var(--md-sys-color-on-surface-variant)"
@@ -397,8 +417,9 @@ function MagnetDrumSchematic({
           1600
         </text>
         <text
-          x="246"
-          y="209"
+          x={park2000Marker.x.toFixed(1)}
+          y={park2000Marker.y.toFixed(1)}
+          textAnchor="middle"
           fontSize="9.5"
           fontFamily="var(--md-ref-typeface-mono)"
           fill="var(--md-sys-color-on-surface-variant)"
