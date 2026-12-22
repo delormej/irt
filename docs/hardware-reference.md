@@ -91,21 +91,21 @@ Today, **only the Big Magnet is supported** by the Eddy v2 firmware LUT and PWA 
 | :--- | :--- | :--- |
 | Firmware support | **Yes** — 33-pt Eddy v2 LUT (`MAG_LUT_A10`) | **No** — stubbed `FEATURE_BIG_MAG` flag only |
 | Carrier shape | Teardrop arm (4-bolt servo horn) | Tapered teardrop arm (hand sketch below) |
-| Overall length | `~73.5 mm` (`14.5 + 36.2 + 22.8`, derived) | `55 mm` (hand sketch, Dec 2026) |
-| Pivot-to-magnet center distance | `36.2 mm` (photo estimate) | TBD (not yet measured) |
-| Magnet-end outer width | `45.6 mm` (`r = 22.8 mm`, photo est.) | `33 mm` (`r ≈ 16.5 mm`, hand sketch) |
-| Mid-section width | Tapered tangent between `Ø29` and `Ø45.6` | `22 mm` (hand sketch) |
-| Pivot-end outer width | `29.0 mm` (`r = 14.5 mm`, photo est.) | `10 mm`* *(sketch looks like `10cm`; verify w/ calipers)* |
-| Sweeping tip radius | `59.0 mm` (`36.2 + 22.8`) | TBD |
+| Overall length | `46.5 mm` *(measured tip-to-tip, Dec 2026)* | `55 mm` (hand sketch, Dec 2026) |
+| Pivot-to-magnet center distance | `~17.25 mm` *(derived: `46.5 − 12.5 − 16.75`; larger if pivot back is shorter than `12.5 mm` — verify c-to-c)* | TBD (modeled `28.5 mm` in jig `.scad`) |
+| Magnet-end outer width | `33.5 mm` (`r = 16.75 mm`, measured across magnet center) | `33 mm` (`r ≈ 16.5 mm`, hand sketch) |
+| Mid-section width | Tapered tangent between `Ø25` and `Ø33.5` | `22 mm` (hand sketch) |
+| Pivot-end outer width | `25.0 mm` (`r = 12.5 mm`, measured across pivot screw) | `10 mm`* *(sketch looks like `10cm`; verify w/ calipers)* |
+| Sweeping tip radius | `~34.0 mm` *(derived: `46.5 − 12.5`; verify pivot back edge)* | TBD |
 | Arm Z-range above backing plate | `13.5 – 24.5 mm` (`11.0 mm` thick) | TBD |
-| Magnet disc diameter | `25.4 mm` (`1.00 in`) neodymium disc | TBD |
-| Magnet disc thickness & grade | TBD (placeholder `1.6 mm` in `.scad`) | TBD |
+| Magnet disc diameter | `25.4 mm` (`1.00 in`) neodymium disc *(confirmed ~25 mm ruler/caliper check)* | TBD |
+| Magnet disc thickness & grade | `12.7 mm` (`0.50 in`); grade TBD *(confirmed ~12.5 mm check; placeholder `1.6 mm` in `.scad`)* | TBD |
 | Peak LUT amplitude `A(800)` | `599.7 W` (`MAG_LUT_A10[0] = 5997`) | TBD (requires sweep calibration) |
 | Cold peak-force speed `v_pk0` | `7.195 m/s` (`~16.09 mph`) | TBD |
 | Air gap (magnet face to flywheel) | Fixed, tuned via `gap_offset` (`k_gap` 0.25–2.50) | TBD |
 
 > **Caliper checklist (to finish documenting both magnets):**
-> 1. **Big magnet:** confirm actual neodymium disc diameter, thickness, grade (e.g., N42/N52), and arm thickness / pivot-to-center distance.
+> 1. **Big magnet:** disc size recorded as `1.00 in × 0.50 in` (`25.4 × 12.7 mm`); still confirm grade (e.g., N42/N52) and arm thickness / pivot-to-center distance.
 > 2. **Small magnet:** re-verify the narrow pivot-end measurement (`10 mm` vs. handwritten `"10cm"`), plus disc diameter, disc thickness, and pivot-to-magnet center distance.
 > 3. **Flywheel & belt:** record standalone flywheel mass and ribbed belt specification (rib count / pitch / length).
 
