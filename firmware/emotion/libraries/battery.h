@@ -8,8 +8,18 @@ All rights reserved.
 #ifndef BATTERY_H
 #define BATTERY_H
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "boards.h"	// Included for status pins.
 #include "irt_common.h"
+
+#define BATTERY_NEW_MV          7900u
+#define BATTERY_GOOD_MV         7600u
+#define BATTERY_OK_MV           7300u
+#define BATTERY_OK_RECOVERY_MV  7350u
+#define BATTERY_CRITICAL_MV     6800u
+#define BATTERY_DEFER_MAX_TICKS 40u
 
 #define ADC_REF_VOLTAGE_IN_MILLIVOLTS        1200                           /**< Reference voltage (in milli volts) used by ADC while doing conversion. */
 #define ADC_PRE_SCALING_COMPENSATION         3                              /**< The ADC is configured to use VDD with 1/3 prescaling as input. And hence the result of conversion is to be multiplied by 3 to get the actual value of the battery voltage.*/
@@ -63,12 +73,53 @@ typedef enum
 	BAT_INVALID = 0x07
 } irt_battery_level_t;
 
+typedef enum
+{
+	BATTERY_LED_NONE = 0,
+	BATTERY_LED_POWER_ON,
+	BATTERY_LED_LOW,
+	BATTERY_LED_CRITICAL_SHUTDOWN,
+	BATTERY_LED_WARN_LOW_POWER
+} battery_led_action_t;
+
+typedef struct
+{
+	bool pending;
+	uint8_t ticks;
+} battery_defer_state_t;
+
 // Begins a read of the battery voltage.
 void battery_read_start(void);
 
-/**@brief	Converts millivolt reading into status structure.
+/**@brief	Converts millivolt reading into status structure with optional recovery hysteresis.
  */
-irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time);
+irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time, bool prior_warning);
+
+/**@brief	Updates the battery warning latch and returns the front-LED action to apply.
+ */
+battery_led_action_t battery_warning_led_step(uint8_t status,
+                                              uint8_t coarse_volt,
+                                              uint8_t shutdown_volts,
+                                              bool plugged_in,
+                                              volatile bool *p_warning_active);
+
+/**@brief	Clears battery warning front-LED ownership when another state takes over.
+ */
+static inline void battery_warning_clear(volatile bool *p_warning_active)
+{
+	if (p_warning_active != NULL)
+	{
+		*p_warning_active = false;
+	}
+}
+
+/**@brief	Handles a periodic sensor read tick; returns true to start ADC read immediately.
+ */
+bool battery_defer_on_sensor_tick(battery_defer_state_t *p_state, bool servo_moving);
+
+/**@brief	Handles a 4 Hz tick for deferred battery reads; returns true to flush pending read.
+ */
+bool battery_defer_on_4hz_tick(battery_defer_state_t *p_state, bool servo_moving);
 
 // Reads the charger status.
 // TODO: Connect this with PPI to one of the LEDs.

@@ -118,6 +118,8 @@ static const irt_resistance_state_t* 	mp_resistance_state;
 static uint16_t							m_ant_ctrl_remote_ser_no; 					// Serial number of remote if connected.
 
 static uint32_t 						m_battery_start_ticks __attribute__ ((section (".NoInit")));			// Time (in ticks) when we started running on battery.
+static volatile bool					m_battery_warning_active = false;
+static battery_defer_state_t			m_battery_defer = { false, 0u };
 static bool m_forced_pause = false;
 static bool m_ble_forced_pause = false;
 static void on_enable_dfu_mode();
@@ -565,7 +567,13 @@ static void ant_4hz_timeout_handler(void * p_context)
         // Transmit FE-C messages.
         ant_fec_tx_send(&m_current_state);
     }
-    
+
+	// Flush deferred battery reads outside the calibration branch so calibration cannot starve them.
+	if (battery_defer_on_4hz_tick(&m_battery_defer, pwm_is_moving()))
+	{
+		battery_read_start();
+	}
+
 	if (ant_sp_is_enabled())
 	{
 		// Send speed data.
@@ -588,8 +596,11 @@ static void sensor_read_timeout_handler(void * p_context)
 	// Increment battery ticks.  Each "tick" represents 16 seconds.
 	m_battery_start_ticks += (uint32_t)(SENSOR_READ_INTERVAL / 32768 / 16);
 
-	// Initiate async battery read.
-	battery_read_start();
+	// Initiate async battery read, or defer until the servo stops moving.
+	if (battery_defer_on_sensor_tick(&m_battery_defer, pwm_is_moving()))
+	{
+		battery_read_start();
+	}
 
 	// Read temperature sensor.
 	m_current_state.temp = temperature_read();
@@ -668,6 +679,15 @@ static void scheduler_init(void)
     APP_SCHED_INIT(SCHED_MAX_EVENT_DATA_SIZE, SCHED_QUEUE_SIZE);
 }
 
+/**@brief	Clears battery warning ownership before another repeating state takes the front LED.
+ */
+static void set_front_led_override(led_state_e state)
+{
+	battery_warning_clear(&m_battery_warning_active);
+	__asm__ volatile("" ::: "memory");
+	led_set(state);
+}
+
 /**@brief	Initialize external bike power sensor listener and sets state accordingly.
  *			For instance, if an invalid power_meter_id (0xFFFF), set state to not paired.
  */
@@ -694,7 +714,7 @@ static void bike_power_init(uint16_t power_meter_id)
 		{
 			// Set state to searching and indicate visually.
 			m_current_state.power_meter_paired = false;
-			led_set(LED_POWER_METER_SEARCH);			
+			set_front_led_override(LED_POWER_METER_SEARCH);
 			
 			// Start searching.
 			ant_bp_rx_start();
@@ -713,7 +733,7 @@ static void bike_power_init(uint16_t power_meter_id)
 		{
 			m_current_state.power_meter_paired = false;
 			// Indicate we've disconnected.
-			led_set(LED_POWER_METER_SEARCH_TIMEOUT);
+			set_front_led_override(LED_POWER_METER_SEARCH_TIMEOUT);
 		}
 
 		// Attempt to close regardless.
@@ -735,6 +755,8 @@ static void on_power_down(bool accelerometer_wake_disable)
 	//sd_softdevice_disable();							// Disable the radios, so no new commands come in.
 	application_timers_stop();							// Stop running timers.
 	//irt_power_meas_fifo_free();							// Free heap allocation.
+	battery_warning_clear(&m_battery_warning_active);
+	__asm__ volatile("" ::: "memory");
 	peripheral_powerdown(accelerometer_wake_disable);	// Shutdown peripherals.
 	CRITICAL_REGION_EXIT()
 
@@ -850,7 +872,7 @@ static void on_button_pbsw(press_delay_e press_delay)
 				LOG("[MAIN] Updated power_meter_ant_id:%i \r\n", mp_user_profile->power_meter_ant_id);			
 				// Schedule update to the user profile.
 				user_profile_store();
-				led_set(LED_POWER_METER_FOUND);
+				set_front_led_override(LED_POWER_METER_FOUND);
 			}
 			else
 			{
@@ -1281,12 +1303,12 @@ static void on_bp_power_data(ant_bp_message_type_e state, uint16_t data)
 			}
 			
 			m_current_state.power_meter_paired = true;
-			led_set(LED_POWER_METER_FOUND);
+			set_front_led_override(LED_POWER_METER_FOUND);
 			break;
 
 		case BP_MSG_DEVICE_SEARCH_TIME_OUT:
 			m_current_state.power_meter_paired = false;
-			led_set(LED_POWER_METER_SEARCH_TIMEOUT);
+			set_front_led_override(LED_POWER_METER_SEARCH_TIMEOUT);
 			LOG("[MAIN] Power meter search timed out.\r\n");				
 			break;
 
@@ -1483,15 +1505,15 @@ static void on_charge_status(irt_charger_status_t status)
 	switch  (status)
 	{
 		case BATTERY_CHARGING:
-			led_set(LED_CHARGING);
+			set_front_led_override(LED_CHARGING);
 			break;
 
 		case BATTERY_CHARGE_COMPLETE:
-			led_set(LED_CHARGED);
+			set_front_led_override(LED_CHARGED);
 			break;
 
 		default:
-			led_set(LED_NOT_CHARGING);
+			set_front_led_override(LED_NOT_CHARGING);
 			break;
 	}
 }
@@ -1504,53 +1526,66 @@ static void on_battery_result(uint16_t battery_level)
 	LOG("[MAIN] on_battery_result %i, ticks: %i \r\n",
 			battery_level, m_battery_start_ticks);
 
-	m_current_state.battery_status = battery_status(battery_level, m_battery_start_ticks);
+	bool prior_warning = m_battery_warning_active;
+	__asm__ volatile("" ::: "memory");
 
-	// If we're not plugged in and we have a LOW or CRITICAL status, display warnings.
-	if (!peripheral_plugged_in())
+	m_current_state.battery_status = battery_status(battery_level,
+	                                                m_battery_start_ticks,
+	                                                prior_warning);
+	__asm__ volatile("" ::: "memory");
+
+	// Re-reads m_battery_warning_active inside battery_warning_led_step() in case
+	// on_charge_status() preempted battery_status().
+	battery_led_action_t action = battery_warning_led_step(
+		m_current_state.battery_status.status,
+		m_current_state.battery_status.coarse_volt,
+		SHUTDOWN_VOLTS,
+		peripheral_plugged_in(),
+		&m_battery_warning_active);
+
+	switch (action)
 	{
-		switch (m_current_state.battery_status.status)
-		{
-			case BAT_LOW:
-				// Blink a warning.
-				led_set(LED_BATT_LOW);
+		case BATTERY_LED_LOW:
+			// Blink a warning.
+			led_set(LED_BATT_LOW);
+			break;
 
-				break;
+		case BATTERY_LED_CRITICAL_SHUTDOWN:
+			// Set the servo to HOME position.
+			on_resistance_off();
 
-			case BAT_CRITICAL:
+			// Indicate and then shut down.
+			led_set(LED_BATT_CRITICAL);
 
-				// Set the servo to HOME position.
-				on_resistance_off();
+			// Critical battery level.
+			LOG("[MAIN] on_battery_result critical low battery coarse volts: %i, powering down.\r\n",
+					m_current_state.battery_status.coarse_volt);
+			nrf_delay_ms(3000);
+			on_power_down(false);
+			break;
 
-				// If we're below 6 volts, shut it all the way down.
-				if (m_current_state.battery_status.coarse_volt < SHUTDOWN_VOLTS)
-				{
-					// Indicate and then shut down.
-					led_set(LED_BATT_CRITICAL);
+		case BATTERY_LED_WARN_LOW_POWER:
+			// Set the servo to HOME position.
+			on_resistance_off();
 
-					// Critical battery level.
-					LOG("[MAIN] on_battery_result critical low battery coarse volts: %i, powering down.\r\n",
-							m_current_state.battery_status.coarse_volt);
-					nrf_delay_ms(3000);
-					on_power_down(false);
-				}
-				else
-				{
-					// Blink a warning.
-					led_set(LED_BATT_WARN);
+			// Blink a warning.
+			led_set(LED_BATT_WARN);
 
-					// Critical battery level.
-					LOG("[MAIN] on_battery_result critical low battery coarse volts: %i, displaying warning.\r\n",
-							m_current_state.battery_status.coarse_volt);
+			// Critical battery level.
+			LOG("[MAIN] on_battery_result critical low battery coarse volts: %i, displaying warning.\r\n",
+					m_current_state.battery_status.coarse_volt);
 
-					// Turn all extra power off.
-					peripheral_low_power_set();
-				}
-				break;
+			// Turn all extra power off.
+			peripheral_low_power_set();
+			break;
 
-			default:
-				break;
-		}
+		case BATTERY_LED_POWER_ON:
+			led_set(LED_POWER_ON);
+			break;
+
+		case BATTERY_LED_NONE:
+		default:
+			break;
 	}
 }
 
@@ -1850,6 +1885,9 @@ int main(void)
 	// Initialize the magnet module.
 	magnet_init(&mp_user_profile->ca_mag_factors);
 
+	// Initiate first battery read before resistance_init() pulses the servo.
+	battery_read_start();
+
 	// Initialize resistance module and initial values.
 	mp_resistance_state = resistance_init(PIN_SERVO_SIGNAL, mp_user_profile, 
 		&m_current_state);
@@ -1876,9 +1914,6 @@ int main(void)
 
 	// Initialize and listen for bike power, if possible.
 	bike_power_init(mp_user_profile->power_meter_ant_id);
-
-	// Initiate first battery read.
-	battery_read_start();
 
 	LOG("[MAIN]:Initialization done.\r\n");
 

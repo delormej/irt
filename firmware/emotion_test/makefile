@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51
+CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51 -DUNIT_TEST
 TARGET = test.exe
 POWER_SPEED_TARGET = test_power_speed.exe
 ANT_BP_TARGET = test_ant_bp.exe
@@ -42,6 +42,7 @@ SOURCES += ../emotion/libraries/fec_req_queue.c
 SOURCES += ../emotion/libraries/power.c
 SOURCES += ../emotion/libraries/resistance.c
 SOURCES += ../emotion/libraries/boot_diag.c
+SOURCES += ../emotion/libraries/battery.c
 SOURCES += ../emotion/libraries/temperature.c
 SOURCES += ../emotion/services/ble_ftms_codec.c
 SOURCES += ../emotion/services/ble_irt_admin_codec.c

@@ -1,0 +1,54 @@
+# Backlog: Phase 15 — Battery Low-LED Latch Fix, Servo-Aware Sampling & Page `0x52` Sync
+
+## Goal & Guardrails
+
+* **Goal:** Eliminate the permanent one-way `LED_BATT_LOW` / `LED_BATT_WARN` red-blink latch observed on device `#5680` (`7.37V (OK)` in app with blinking red front LED) by clearing battery warning LED state upon healthy recovery (and when charging/front-LED overrides take ownership), avoiding servo-induced voltage sag on both the boot-time and periodic battery ADC samples, and optionally closing the ANT+ FE-C on-demand Page `0x52` request gap — all rebased onto the live **`v2.5.0`** codebase (Phase 17).
+* **Baseline Verified Against Live Code (`v2.5.0`):**
+  * Source plan [phase-15-battery-led-and-page52-sync.md](../../phases/phase-15-battery-led-and-page52-sync.md) was drafted at `v2.2.1`; `HEAD` is now `v2.5.0` (line numbers shifted in `main.c`, `ant_fec.c`, `useAntDevice.ts`, and `irtProtocol.ts`, and two new subsystems now exist: `fec_req_queue` and BLE IRT Admin).
+  * **BLE IRT Admin Page `0x52` gap check:** **Already supported on demand.** `ble_irt_admin_page46_is_allowed(0x52u)` returns `true` (`firmware/emotion/services/ble_irt_admin_codec.c:12`), and `admin_encode_page()` (`firmware/emotion/ble_ant.c:362-365`) calls `ant_fec_encode_page(ANT_PAGE_BATTERY_STATUS, mp_ctx, out)` (`firmware/emotion/services/ant_fec.c:532-538`).
+  * **ANT+ FE-C Page `0x52` gap check (2-part on `v2.5.0`):** Unlike `v2.2.1`, ANT+ Page `0x46` requests now route through `fec_req_queue_enqueue_page70()` (`firmware/emotion/services/ant_fec.c:1242`). Both:
+    1. `fec_req_page_is_supported()` (`firmware/emotion/libraries/fec_req_queue.c:24-40`) **omits `82u` (`0x52u`)** — and `firmware/emotion_test/libraries/test_fec_req_queue.c:28` explicitly asserts `82u` is unsupported — so requests are dropped before queueing.
+    2. `dequeue_request()` (`firmware/emotion/services/ant_fec.c:949-1022`) has **no `case ANT_PAGE_BATTERY_STATUS:` branch** and currently takes no `irt_context_t *` parameter (called by `ant_fec_tx_send(irt_context_t * p_power_meas)` at line 1143).
+  * **PWA / CLI impact:** **Strictly zero changes required.** PWA already requests `AntPage.BATTERY_STATUS` on connect/readout over both ANT+ (`pwa/src/hooks/useAntDevice.ts:2151`) and BLE Admin (`pwa/src/hooks/useBleFtmsDevice.ts:1346,1662`), and decodes Page `0x52` via `decodeBatteryStatus()` (`pwa/src/ant/irtProtocol.ts:426-439`). CLI defines `PAGE_BATTERY_STATUS = 0x52` (`cli/src/irt_cli/protocol.py:34`) with no on-demand query or LED dependency.
+  * **Current `v2.5.0` baseline metrics (`firmware/CHANGELOG.txt`):** Release `.bin` `50,356 B` (`71,500 B` below the `121,856 B` DFU ceiling), free RAM `760 B`, `0` `__aeabi_d*` symbols, `155/155` host CuTest passing.
+  * **Relevant `v2.5.0` live line map:**
+    * `firmware/emotion/main.c`: `SENSOR_READ_INTERVAL` (75), `SHUTDOWN_VOLTS` (91), `ant_4hz_timeout_handler()` (471), `sensor_read_timeout_handler()` (586-598), `on_charge_status()` (1478-1496), `on_battery_result()` (1502-1555), boot sequence `peripheral_init()` (1817) -> `s310_init()` (1838) -> `resistance_init()` (1854) -> `nrf_delay_ms(60)` (1867) -> `bike_power_init()` (1877) -> `battery_read_start()` (1881, moved before `resistance_init()` in `slice-01`).
+    * `firmware/emotion/libraries/battery.c`: `battery_status()` (122-158, uses `float`, `* 255` at line 129); `firmware/emotion/libraries/battery.h`: `ADC_RESULT_IN_MILLI_VOLTS` (27-28).
+    * `firmware/emotion/libraries/nrf_pwm.c`: `pwm_is_moving()` (296-299); `m_period_count`, `m_is_running`, `m_step_us` are already `volatile` (56-62).
+    * `firmware/emotion/libraries/irt_led.c`: `LED_BATT_LOW` (197-200), `LED_BATT_WARN` (202-205), `LED_BATT_CRITICAL` (207-212), `LED_POWER_ON` / `LED_NOT_CHARGING` (192-195).
+    * `firmware/emotion/services/ant_fec.c`: `encode_battery_status_page()` (497-508), `BatteryStatusSend()` (513-518), `ant_fec_encode_page()` (520-561), `dequeue_request()` (943-1022), passive `count % 61 == 0` TX (1166-1170), `ant_fec_rx_handle()` (1237-1248; `fec_req_queue_enqueue_page70()` at 1241).
+    * `firmware/emotion/libraries/fec_req_queue.c`: `fec_req_page_is_supported()` (24-40).
+    * `firmware/emotion/boards/board_irt_v2a1.h`: `PIN_ENBATT` and `USE_BATTERY_READ_PIN` undefined (11-12).
+    * `firmware/emotion/libraries/resistance.c`: `resistance_init()` starts `resistance_level_set(0)` (132-135).
+* **Target Tech Stack:** Embedded C on Nordic `nRF51422_xxAA` (ARM Cortex-M0, 256 KB Flash, 16 KB RAM), S310 v2.0.1 SoftDevice, nRF51 SDK 7.2; host-side unit tests via CuTest (`firmware/emotion_test/`); reproducible builds/tests via `firmware/docker-build.sh`.
+* **Forbidden / Do-Not-Touch Paths:**
+  * Do **not** modify any files under `firmware/nrf51sdk_7.2/`.
+  * Do **not** touch pre-existing dirty/untracked files: `data/README.md`, `docs/case-cad/irt-case-v2-behind-plate.scad`, `cli/scripts/analyze_small_mag_ride.py`, `plans/research/phase-13b-small-mag-ride-analysis.md`.
+  * Do **not** modify `pwa/` or `cli/` (no changes needed for Phase 15 scope).
+* **Overarching Constraints (carried into every Slice `spec.md` as `C-01`..`C-07`):**
+  * **C-01 (RAM & Flash Budgets):** Application RAM is `0x20002400..0x20003F7F` (`7,040 B`, 512 B heap, 2,048 B stack). Verify free RAM (`__StackLimit - __HeapLimit`) in `firmware/emotion/_build/*.Map` (baseline `760 B`) and release `.bin` size well under the `121,856 B` DFU ceiling (baseline `50,356 B`).
+  * **C-02 (No Double-Precision Soft-Float):** Release `firmware/emotion/_build/*.Map` must contain zero `__aeabi_d*` symbols.
+  * **C-03 (LTO / Volatility & Barriers):** `Makefile.common` compiles with `-Os -flto`; any flags shared between ISR and main/scheduler context must be `volatile` with explicit compiler barriers (`__asm__ volatile("" ::: "memory")`) where ordering matters.
+  * **C-04 (Error Handling):** Never call `APP_ERROR_CHECK()` on transient ANT/BLE TX errors or full client-facing request queues.
+  * **C-05 (Non-Blocking Servo Deferral & WDT):** No blocking loops, `nrf_delay_ms()`, or extra timers for runtime servo-aware battery deferral (piggyback on the existing 4 Hz timer with bounded starvation cap so `BAT_CRITICAL` shutdown and WDT behavior are preserved).
+  * **C-06 (Versioning & Release Gate):** Keep `firmware/emotion/Makefile` at `2.5.0` (`SW_REVISION_MAJ`/`MIN`/`BLD`) during `slice-01` and `slice-02`; bump to `2.5.1` only in the final release step after both slices pass (`answers.md` Q5).
+  * **C-07 (Verification Commands):** Run all firmware tests and builds through `firmware/docker-build.sh`: `./docker-build.sh test`, clean release build (`./docker-build.sh clean && ./docker-build.sh`), and `./docker-build.sh debug` (restoring release build afterward). Also do not touch `firmware/nrf51sdk_7.2/` or pre-existing dirty/untracked files.
+
+---
+
+## Ordered Vertical-Slice Checklist
+
+*(Settled in [answers.md](answers.md): Q1 small hysteresis `>= 7350 mV`, Q2 inside `battery_status()`, Q3 include ANT+ on-demand Page `0x52` sync / leave `* 255` unchanged, Q4 keep single-sample `< 6 V` shutdown, Q5 full `2.5.1` release after both slices pass.)*
+
+- [x] **slice-01-battery-led-and-servo-sampling:** Clear latched `LED_BATT_LOW` / `LED_BATT_WARN` on healthy recovery (gating `LED_POWER_ON` so unrelated front-LED states such as `LED_POWER_METER_SEARCH` are not clobbered, clearing warning ownership on `on_charge_status()` and any front-LED override, and noting `peripheral_low_power_set()` is not reversed if `BAT_CRITICAL` fired while unplugged), move initial boot `battery_read_start()` before `resistance_init()`, add non-blocking `pwm_is_moving()` deferral on the existing 4 Hz tick with ~10 s starvation cap, and verify via host-side CuTest (`./docker-build.sh test`) plus Docker release/debug build & `.Map` checks (`plans/phases/phase-15-battery-led-and-page52-sync.md`, `firmware/emotion/main.c`, `firmware/emotion/libraries/battery.c/.h`, `firmware/emotion/libraries/nrf_pwm.c`, `firmware/emotion/libraries/irt_led.c`, `firmware/emotion_test/`). *(Audited `PASS`: `162/162` CuTest, `50,560 B` `.bin` `+204 B`, `760 B` free RAM `+0 B`, `0` `__aeabi_d*`.)*
+- [ ] **slice-02-ant-page52-sync:** Enable immediate ANT+ FE-C on-demand Page `0x52` responses (matching BLE IRT Admin parity, which already works; `battery.c` `* 255` stays unchanged per `answers.md` Q3) by allowing `0x52u` (`82u`) in `fec_req_queue.c` (`fec_req_page_is_supported()`), handling `ANT_PAGE_BATTERY_STATUS` in `ant_fec.c` (`dequeue_request()` given `battery_status` from `ant_fec_tx_send()`), and updating host CuTest suites (`test_fec_req_queue.c`, `test_ant_fec.c`). (`plans/phases/phase-15-battery-led-and-page52-sync.md`, `firmware/emotion/libraries/fec_req_queue.c`, `firmware/emotion/services/ant_fec.c`, `firmware/emotion_test/libraries/test_fec_req_queue.c`, `firmware/emotion_test/ant_fec/test_ant_fec.c`).
+
+---
+
+## Notable Edge Cases & Audit Notes for Slice Specs
+
+* **Front-LED ownership vs `bike_power_init()` / `on_bp_power_data()` / `on_button_pbsw()` / `on_blink_led()` / `cal_led_cb()`:** Only `on_charge_status()` (`main.c:1478-1496`) and healthy recovery were mentioned in the draft for clearing the warning flag; `slice-01/spec.md` should confirm behavior when `LED_POWER_METER_SEARCH` (`main.c:697,1877`), `LED_POWER_METER_FOUND` (`main.c:853,1284`), or `LED_POWER_METER_SEARCH_TIMEOUT` (`main.c:716,1289`) takes over the front LED after `LED_BATT_LOW` so a later healthy battery read does not clobber it.
+* **`BAT_CRITICAL` rail shutdown (`coarse_volt >= 6`):** When `on_battery_result()` hits `BAT_CRITICAL` while unplugged (`main.c:1520-1548`), it calls `on_resistance_off()` and `peripheral_low_power_set()`, powering down `PIN_EN_SERVO_PWR`, `PIN_SLEEP_N`, `temperature_shutdown()`, and `PIN_3VPWR_DIS`. Clearing the LED back to green on a subsequent healthy read does not re-enable those hardware rails (realistic recovery requires plugging in AC power or resetting). Document this boundary explicitly in `slice-01/spec.md`.
+* **Boot-time non-blocking ADC race:** `battery_read_start()` is asynchronous (`ADC_IRQHandler()` -> `app_sched_event_put()`). Placing it before `resistance_init()` puts the ~20 µs 8-bit ADC conversion ahead of servo pulsing, with Architect deciding whether PWM peripheral init provides sufficient margin or a bounded conversion-complete check is warranted.
+* **No hardware changes or `nrf51sdk_7.2/` edits:** `USE_BATTERY_READ_PIN` is undefined on `BOARD_IRT_V2_REV_A1` (`board_irt_v2a1.h:11-12`), so no 5 ms capacitor charge wait runs.
+* **On-bike hardware verification (post-implementation, optional):** Confirm on `#5680` at ~`7.35–7.40 V` (solid green LED on boot, `BAT_LOW` recovery back to green, charger plug/unplug transition, and — if `slice-02` ships — immediate ANT+ `Req 0x52` response).

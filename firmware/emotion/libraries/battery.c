@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include "battery.h"
+#ifndef UNIT_TEST
 #include "irt_peripheral.h"
 #include "nordic_common.h"
 #include "nrf.h"
@@ -116,10 +117,11 @@ void battery_read_start()
 
     BY_LOG("[BY] Battery Charger status: %i \r\n", battery_charge_status());
 }
+#endif // UNIT_TEST
 
-/**@brief	Converts millivolt reading into status structure.
+/**@brief	Converts millivolt reading into status structure with recovery hysteresis.
  */
-irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time)
+irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time, bool prior_warning)
 {
 	irt_battery_status_t status;
 
@@ -133,20 +135,23 @@ irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time
 	// TODO: implement actual rating of battery level more scientifically for
 	// lithium ion battery.
 	// TODO: also implement operating time of battery.
+	bool is_ok = prior_warning
+		? (millivolts >= BATTERY_OK_RECOVERY_MV)
+		: (millivolts > BATTERY_OK_MV);
 
-	if (millivolts > 7900)
+	if (millivolts > BATTERY_NEW_MV)
 	{
 		status.status = BAT_NEW;		// <20% discharge
 	}
-	else if (millivolts > 7600)
+	else if (millivolts > BATTERY_GOOD_MV)
 	{
 		status.status = BAT_GOOD;		// <40% discharge
 	}
-	else if (millivolts > 7300)
+	else if (is_ok)
 	{
 		status.status = BAT_OK;			// <80% discharge
 	}
-	else if (millivolts > 6800)
+	else if (millivolts > BATTERY_CRITICAL_MV)
 	{
 		status.status = BAT_LOW;
 	}
@@ -158,6 +163,88 @@ irt_battery_status_t battery_status(uint16_t millivolts, uint32_t operating_time
 	return status;
 }
 
+/**@brief	Updates the battery warning latch and returns the front-LED action to apply.
+ */
+battery_led_action_t battery_warning_led_step(uint8_t status,
+                                              uint8_t coarse_volt,
+                                              uint8_t shutdown_volts,
+                                              bool plugged_in,
+                                              volatile bool *p_warning_active)
+{
+	if (plugged_in || (p_warning_active == NULL))
+	{
+		return BATTERY_LED_NONE;
+	}
+
+	switch (status)
+	{
+		case BAT_LOW:
+			*p_warning_active = true;
+			return BATTERY_LED_LOW;
+
+		case BAT_CRITICAL:
+			*p_warning_active = true;
+			return (coarse_volt < shutdown_volts)
+				? BATTERY_LED_CRITICAL_SHUTDOWN
+				: BATTERY_LED_WARN_LOW_POWER;
+
+		case BAT_NEW:
+		case BAT_GOOD:
+		case BAT_OK:
+			if (*p_warning_active)
+			{
+				*p_warning_active = false;
+				return BATTERY_LED_POWER_ON;
+			}
+			return BATTERY_LED_NONE;
+
+		default:
+			return BATTERY_LED_NONE;
+	}
+}
+
+/**@brief	Handles a periodic sensor read tick; defers while the servo is moving.
+ */
+bool battery_defer_on_sensor_tick(battery_defer_state_t *p_state, bool servo_moving)
+{
+	if (p_state == NULL)
+	{
+		return false;
+	}
+
+	if (servo_moving)
+	{
+		p_state->pending = true;
+		p_state->ticks = 0u;
+		return false;
+	}
+
+	p_state->pending = false;
+	p_state->ticks = 0u;
+	return true;
+}
+
+/**@brief	Flushes a deferred battery read once idle or at the starvation tick cap.
+ */
+bool battery_defer_on_4hz_tick(battery_defer_state_t *p_state, bool servo_moving)
+{
+	if ((p_state == NULL) || !p_state->pending)
+	{
+		return false;
+	}
+
+	if (!servo_moving || (p_state->ticks >= BATTERY_DEFER_MAX_TICKS))
+	{
+		p_state->pending = false;
+		p_state->ticks = 0u;
+		return true;
+	}
+
+	p_state->ticks++;
+	return false;
+}
+
+#ifndef UNIT_TEST
 /**@brief	Reads the current battery charge status.
  * @returns	BATTERY_CHARGE_COMPLETE
  * 			BATTERY_CHARGING
@@ -221,4 +308,5 @@ void battery_init(uint8_t pin_battery_enable, uint8_t pin_charge_stop, on_batter
 						  (AIN_BATT_VOLT							  		<< ADC_CONFIG_PSEL_Pos) |
                           (ADC_CONFIG_EXTREFSEL_None                  		<< ADC_CONFIG_EXTREFSEL_Pos);
 }
+#endif // UNIT_TEST
 
