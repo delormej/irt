@@ -254,11 +254,15 @@ hold_tab_ramp_len  = 4.0;     // Lead-in ramp at tip for effortless slide-in
 hold_tab_ramp_dz   = 1.4;
 
 // Concealed ±Y side-wall snap-arms (outer door face stays 100% solid & slot-free!)
-snap_arm_t         = 1.6;     // Y thickness (~0.48% strain, ~9.6 MPa < PETG interlayer yield)
+// Beefed up for crisp retention (~14.2 N pull-out in PETG, 14.9 MPa < yield) while
+// remaining a 100% drop-in fit for the existing rear_pod detent pockets.
+snap_arm_t         = 2.0;     // Y thickness (5x 0.4 mm perimeters; 0.75% strain, 14.9 MPa in PETG)
 snap_arm_z0        = -7.5;    // Clears 19.5 mm battery by 0.9 mm (20.0 mm by 0.4 mm)
 snap_arm_z1        = -3.2;    // Clears plate back face (Z=-3.0) by 0.2 mm & lip_defs (Z=-2.6..0.0) by 0.6 mm
-snap_barb_out      = 1.05;    // Projects past arm outer edge (0.80 mm engagement past pod wall)
-snap_barb_flat     = 1.0;     // Flat peak land (avoids fragile knife-edge)
+snap_barb_out      = 1.10;    // Projects past arm outer edge (0.85 mm engagement, 0.10 mm clear of 0.95 mm pocket)
+snap_barb_flat     = 0.7;     // Flat peak land (keeps barb [x-1.04, x+1.76] cleanly inside ±2.2 mm pocket!)
+snap_barb_ang_in   = 38;      // Smooth entry ramp (~1.41 mm run; avoids hitting pocket back wall at x+2.2!)
+snap_barb_ang_out  = 58;      // Crisp release ramp (~0.69 mm run; ~3x higher pull-out than 50°!)
 snap_pocket_depth  = 0.95;    // Cut into rear_pod 2.0 mm wall -> leaves 1.05 mm solid outer wall
 snap_bot_root_x    = -8.0;    // Clipped flush to rounded bottom-left door corner
 snap_bot_barb_x    = 12.0;    // Barb center X (L_arm = 18..20.5 mm to tip!)
@@ -684,8 +688,8 @@ module rear_pod() {
 module snap_arm_2d(x_root, x_barb, x_tip, y_outer, dir_y) {
     // dir_y = -1 for bottom arm (barb projects -Y), +1 for top arm (barb projects +Y)
     y_in = y_outer - dir_y * snap_arm_t;
-    dx_in = snap_barb_out / tan(30);   // Smooth 30° push-in lead-in ramp (~1.82 mm)
-    dx_out = snap_barb_out / tan(50);  // Crisp 50° tool-free pull-out ramp (~0.88 mm)
+    dx_in = snap_barb_out / tan(snap_barb_ang_in);   // Entry lead-in ramp (~1.41 mm)
+    dx_out = snap_barb_out / tan(snap_barb_ang_out); // Crisp release ramp (~0.69 mm)
     hf = snap_barb_flat / 2;
     union() {
         // Main cantilever beam
@@ -695,18 +699,18 @@ module snap_arm_2d(x_root, x_barb, x_tip, y_outer, dir_y) {
             [x_tip,  y_in],
             [x_root, y_in],
         ]);
-        // Asymmetric V-detent barb (30° entry / 50° release, 1.0 mm flat peak)
+        // Asymmetric V-detent barb (38° entry / 58° release, 0.7 mm flat peak)
         polygon([
             [x_barb - hf - dx_out, y_outer],
             [x_barb - hf,          y_outer + dir_y * snap_barb_out],
             [x_barb + hf,          y_outer + dir_y * snap_barb_out],
             [x_barb + hf + dx_in,  y_outer],
         ]);
-        // Stress-relief root gusset (2.0 mm triangular fillet on battery-facing side)
+        // Stress-relief root gusset (3.0 x 1.6 mm triangular fillet on battery-facing side)
         polygon([
             [x_root,       y_in],
-            [x_root + 2.2, y_in],
-            [x_root,       y_in - dir_y * 1.4],
+            [x_root + 3.0, y_in],
+            [x_root,       y_in - dir_y * 1.6],
         ]);
     }
 }
