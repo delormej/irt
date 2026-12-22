@@ -37,6 +37,11 @@
       "category": "calibration"
     },
     {
+      "id": "small_mag_sweep",
+      "path": "./workouts/small_mag_sweep.json",
+      "category": "calibration"
+    },
+    {
       "id": "sprints",
       "path": "./workouts/sprints.json",
       "category": "calibration"

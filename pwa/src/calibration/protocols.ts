@@ -15,6 +15,7 @@ export type ShippedProtocolId =
   | 'thermal_soak'
   | 'coastdown'
   | 'speed_sweep'
+  | 'small_mag_sweep'
   | 'sprints';
 
 export type WorkoutSourceFormat = 'shipped' | 'json' | 'zwo' | 'mrc' | 'erg';

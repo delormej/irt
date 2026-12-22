@@ -71,7 +71,7 @@ function makeTelemetry(overrides: Partial<TelemetrySnapshot> = {}): TelemetrySna
 }
 
 describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
-  it('loads all 8 shipped protocols in manifest order with non-empty steps', () => {
+  it('loads all 9 shipped protocols in manifest order with non-empty steps', () => {
     const all = loadAllShippedProtocols();
     expect(all.map((p) => p.id)).toEqual([
       'full_suite',
@@ -81,6 +81,7 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
       'thermal_soak',
       'coastdown',
       'speed_sweep',
+      'small_mag_sweep',
       'sprints',
     ]);
     for (const proto of all) {

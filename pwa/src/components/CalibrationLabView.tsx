@@ -106,6 +106,7 @@ const RESERVED_SHIPPED_IDS = new Set<string>([
   'thermal_soak',
   'coastdown',
   'speed_sweep',
+  'small_mag_sweep',
   'sprints',
 ]);
 

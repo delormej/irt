@@ -70,7 +70,7 @@ function createMemoryStorage(opts?: { throwOnSet?: boolean }): StorageLike & { d
 }
 
 describe('Shipped public/workouts/*.json & manifest.json', () => {
-  it('validates manifest.json and all 8 shipped workout files in exact order', async () => {
+  it('validates manifest.json and all 9 shipped workout files in exact order', async () => {
     const manifestText = await readRepoFile('public/workouts/manifest.json');
     const manifest = JSON.parse(manifestText) as WorkoutManifest;
 
@@ -83,6 +83,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
       'thermal_soak',
       'coastdown',
       'speed_sweep',
+      'small_mag_sweep',
       'sprints',
     ]);
 
@@ -792,7 +793,7 @@ describe('workoutLoader.ts', () => {
     expect(zwoProto.steps[0].targetPowerW).toBe(200);
   });
 
-  it('loads all 8 shipped workouts via loadShippedWorkouts with mocked fetchImpl', async () => {
+  it('loads all 9 shipped workouts via loadShippedWorkouts with mocked fetchImpl', async () => {
     const fileMap = new Map<string, string>();
     const manifestText = await readRepoFile('public/workouts/manifest.json');
     fileMap.set(WORKOUT_MANIFEST_URL, manifestText);
@@ -811,10 +812,10 @@ describe('workoutLoader.ts', () => {
     });
 
     const protocols = await loadShippedWorkouts({ fetchImpl: fetchMock as unknown as typeof fetch });
-    expect(protocols).toHaveLength(8);
+    expect(protocols).toHaveLength(9);
     expect(protocols.map((p) => p.id)).toEqual(manifest.workouts.map((w) => w.id));
     expect(protocols.every((p) => p.sourceFormat === 'shipped')).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(9);
+    expect(fetchMock).toHaveBeenCalledTimes(10);
 
     // HTTP failure surfaces cleanly
     await expect(
