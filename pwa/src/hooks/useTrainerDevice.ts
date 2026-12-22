@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AntChannelConfig,
   DeviceType,
   TrainerMode,
   resistanceModeToTrainerMode,
@@ -122,6 +123,24 @@ export function selectWriteFecMagnetType(opts: {
         opts.mode === 'ble'
           ? 'Writing magnet type requires IRT Admin BLE or ANT+ USB.'
           : 'Writing magnet type is unavailable for the current connection.',
+      );
+    };
+  }
+  return opts.mode === 'ble' ? opts.bleWrite : opts.antWrite;
+}
+
+export function selectWriteFecAntChannels(opts: {
+  mode: TransportMode;
+  canReadWriteSettings: boolean;
+  antWrite: (config: AntChannelConfig) => Promise<void>;
+  bleWrite: (config: AntChannelConfig) => Promise<void>;
+}): (config: AntChannelConfig) => Promise<void> {
+  if (!opts.canReadWriteSettings) {
+    return async () => {
+      throw new Error(
+        opts.mode === 'ble'
+          ? 'Writing ANT+ channel settings requires IRT Admin BLE or ANT+ USB.'
+          : 'Writing ANT+ channel settings is unavailable for the current connection.',
       );
     };
   }
@@ -392,6 +411,22 @@ export function useTrainerDevice() {
     ],
   );
 
+  const writeFecAntChannels = useMemo(
+    () =>
+      selectWriteFecAntChannels({
+        mode: transportMode,
+        canReadWriteSettings: capabilities.canReadWriteSettings,
+        antWrite: ant.writeFecAntChannels,
+        bleWrite: ble.writeFecAntChannels,
+      }),
+    [
+      transportMode,
+      capabilities.canReadWriteSettings,
+      ant.writeFecAntChannels,
+      ble.writeFecAntChannels,
+    ],
+  );
+
   return {
     transportMode,
     switchTransportMode,
@@ -476,6 +511,7 @@ export function useTrainerDevice() {
     writeFecSettings: isBle ? ble.writeFecSettings : ant.writeFecSettings,
     writeFecGapOffset: isBle ? ble.writeFecGapOffset : ant.writeFecGapOffset,
     writeFecMagnetType,
+    writeFecAntChannels,
     writeFecPowerAdjust: isBle ? ble.writeFecPowerAdjust : ant.writeFecPowerAdjust,
     writeFecUserConfig: isBle ? ble.writeFecUserConfig : ant.writeFecUserConfig,
     restoreSettingsBackup: isBle ? ble.restoreSettingsBackup : ant.restoreSettingsBackup,

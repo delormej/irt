@@ -7,8 +7,11 @@ import {
   FecMagCal,
   FecPowerAdjustSettings,
   FecUserConfig,
+  MIN_ANT_CHANNELS_FW,
   ManufacturerInfo,
   ProductInfo,
+  decodeAntChannelsFromSettings,
+  isFirmwareAtLeast,
 } from './irtProtocol';
 
 export interface IrtSettingsBackup {
@@ -100,6 +103,12 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
   const s = backup.fec.irtSettings;
   if (s) {
     lines.push(`IRT Settings (0xF2): Servo Offset=${s.servoOffset}, Drag=${s.drag}, RR=${s.rr}`);
+    if (isFirmwareAtLeast(backup.firmware, MIN_ANT_CHANNELS_FW)) {
+      const ch = decodeAntChannelsFromSettings(s.settingsFlags);
+      lines.push(
+        `ANT+ Channels: Speed=${ch.bikeSpeedEnabled ? 'On' : 'Off'}, Remote=${ch.remoteCtrlEnabled ? 'On' : 'Off'}`,
+      );
+    }
   }
   const u = backup.fec.userConfig;
   if (u) {

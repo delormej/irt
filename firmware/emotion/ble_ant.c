@@ -30,6 +30,8 @@
 #include "ant_bike_speed.h"
 #include "ant_bg_scanner.h"
 #include "ant_fec.h"
+#include "user_profile.h"
+#include "irt_ant_channels.h"
 #include "wahoo.h"
 #include "ble_dis.h"
 #include "ble_cps.h"
@@ -559,6 +561,10 @@ static void on_ant_evt(ant_evt_t * p_ant_evt) {
 		case ANT_CTRL_CHANNEL:
 			ant_ctrl_rx_handle(p_ant_evt);
 			break;
+
+		case ANT_SP_TX_CHANNEL:
+			ant_sp_rx_handle(p_ant_evt);
+			break;
 	
 		default:
 			break;
@@ -1078,9 +1084,8 @@ void ble_ant_start() {
 	// Open the ANT channel for transmitting FE-C.
 	ant_fec_tx_start();
 
-	// Open the ANT channel for transimitting speed.
-	ant_sp_tx_start();
-
-	// Open the ANT channel to start broadcasting availability for remote control.
-	ant_ctrl_tx_start();
+	// Reconcile optional auxiliary ANT+ channels from persisted user_profile_t.settings.
+	uint16_t settings = user_profile_get()->settings;
+	ant_sp_set_enabled(irt_ant_sp_setting_enabled(settings));
+	ant_ctrl_set_enabled(irt_ant_ctrl_setting_enabled(settings));
 }

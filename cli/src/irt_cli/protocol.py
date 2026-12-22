@@ -8,6 +8,7 @@ where byte 0 is the data page number (without ANT_DLL's leading channel byte).
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -50,6 +51,17 @@ IRT_SUBPAGE_CHARGER = 21
 IRT_SUBPAGE_SLEEP = 27
 IRT_SUBPAGE_GAP_OFFSET = 32
 IRT_SUBPAGE_MAGNET_TYPE = 33
+IRT_SUBPAGE_ANT_CHANNELS = 34
+
+SETTING_ANT_CTRL_BIT = 0x04  # user_profile_t.settings bit 2
+SETTING_ANT_BIKE_SPEED_BIT = 0x40  # user_profile_t.settings bit 6
+
+ANT_CHANNEL_BIKE_SPEED_MASK = 0x01  # 0xF0:0x67:0x22 byte 3 bit 0
+ANT_CHANNEL_REMOTE_CTRL_MASK = 0x02  # 0xF0:0x67:0x22 byte 3 bit 1
+
+MIN_ANT_CHANNELS_FW = (2, 5, 0)
+
+_SEMVER_RE = re.compile(r"\d+\.\d+(?:\.\d+)?")
 
 MAGNET_TYPE_CODES = {
     0: "large",
@@ -159,6 +171,22 @@ class IrtMagCal:
     v_pk0_mps: float | None
     drum_delta_t_c: float | None
     magnet_type: str | None = None
+
+
+@dataclass(frozen=True)
+class ProductInfo:
+    """Decoded page 0x51 (ANT+ Common Product Information)."""
+
+    sw_revision: str
+    serial_number: int
+
+
+@dataclass(frozen=True)
+class AntChannelConfig:
+    """Decoded ANT+ auxiliary channel enable flags from page 0xF2 byte 7."""
+
+    speed_enabled: bool
+    remote_enabled: bool
 
 
 def _require_payload(data: Sequence[int], expected_page: int | None = None) -> Sequence[int]:
@@ -311,6 +339,80 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
         drum_delta_t_c=drum_delta_t_c,
         magnet_type=magnet_type,
     )
+
+
+def decode_product_info(data: Sequence[int]) -> ProductInfo:
+    """Decode page 0x51 (ANT+ Common Product Information).
+
+    Matches firmware `ble_ant.c` and PWA `decodeProductInfo`: byte 2 holds the
+    supplemental patch byte (0xFF omits patch) and byte 3 packs major/minor nibbles.
+    """
+    _require_payload(data, PAGE_PRODUCT_INFO)
+    supplemental = data[2] & 0xFF
+    main = data[3] & 0xFF
+    major = (main >> 4) & 0x0F
+    minor = main & 0x0F
+    sw_revision = f"{major}.{minor}" if supplemental == 0xFF else f"{major}.{minor}.{supplemental}"
+    serial_number = (
+        (data[4] & 0xFF)
+        | ((data[5] & 0xFF) << 8)
+        | ((data[6] & 0xFF) << 16)
+        | ((data[7] & 0xFF) << 24)
+    )
+    return ProductInfo(sw_revision=sw_revision, serial_number=serial_number)
+
+
+def _parse_semver_parts(version: str | None) -> tuple[int, int, int] | None:
+    if not isinstance(version, str):
+        return None
+    trimmed = version.strip()
+    if not _SEMVER_RE.fullmatch(trimmed):
+        return None
+    parts = [int(p) for p in trimmed.split(".")]
+    return (parts[0], parts[1], parts[2] if len(parts) > 2 else 0)
+
+
+def is_fw_at_least(sw_revision: str | None, min_version: str = "2.5.0") -> bool:
+    """Return True iff `sw_revision >= min_version` using strict semver parsing.
+
+    Fails closed (False) on missing, empty, or malformed version strings.
+    """
+    actual = _parse_semver_parts(sw_revision)
+    minimum = _parse_semver_parts(min_version)
+    if actual is None or minimum is None:
+        return False
+    return actual >= minimum
+
+
+def decode_ant_channels_from_settings(settings_flags: int) -> AntChannelConfig:
+    """Decode Bike Speed (bit 6) and Remote Control (bit 2) from page 0xF2 byte 7."""
+    return AntChannelConfig(
+        speed_enabled=bool(settings_flags & SETTING_ANT_BIKE_SPEED_BIT),
+        remote_enabled=bool(settings_flags & SETTING_ANT_CTRL_BIT),
+    )
+
+
+def encode_set_ant_channels(speed_enabled: bool, remote_enabled: bool) -> list[int]:
+    """Encode ANT+ auxiliary channel toggle command (page 0xF0, cmd 0x67, subpage 34)."""
+    if not isinstance(speed_enabled, bool) or not isinstance(remote_enabled, bool):
+        raise TypeError(
+            "speed_enabled and remote_enabled must be bool, "
+            f"got {speed_enabled!r} and {remote_enabled!r}"
+        )
+    mask = (
+        (ANT_CHANNEL_BIKE_SPEED_MASK if speed_enabled else 0)
+        | (ANT_CHANNEL_REMOTE_CTRL_MASK if remote_enabled else 0)
+    )
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_ANT_CHANNELS,
+        mask,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
 
 
 def encode_irt_specific_command(command: int, value: int | None = None) -> list[int]:

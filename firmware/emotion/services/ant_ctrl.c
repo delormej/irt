@@ -1,11 +1,13 @@
 /* Copyright (c) 2014 Inside Ride Technologies, LLC. All Rights Reserved.
 */
 
+#include <stdbool.h>
 #include <string.h>
 #include "ant_ctrl.h"
 #include "ble_ant.h"
 #include "app_error.h"
 #include "irt_common.h"
+#include "irt_ant_channels.h"
 #include "ant_interface.h"
 #include "ant_parameters.h"
 #include "app_fifo.h"
@@ -111,7 +113,76 @@ const ant_ctrl_data_page2_t			m_data_page2 = { CTRL_DEVICE_AVAIL_PAGE, 0, { 0, 0
 //
 static ctrl_evt_handler_t			m_on_ctrl_command;
 static uint8_t						m_channel_id;
+static volatile uint8_t				m_ch_flags = 0u;
 static ant_ctrl_data_page71_t		m_ctrl_status;	// Keeps track of the last command and status.
+
+static bool ch_is_state_active(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(m_channel_id, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    uint8_t state = status & STATUS_CHANNEL_STATE_MASK;
+    return (state == STATUS_SEARCHING_CHANNEL) || (state == STATUS_TRACKING_CHANNEL);
+}
+
+static bool ch_is_state_closed(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(m_channel_id, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    uint8_t state = status & STATUS_CHANNEL_STATE_MASK;
+    return (state == STATUS_ASSIGNED_CHANNEL) || (state == STATUS_UNASSIGNED_CHANNEL);
+}
+
+static bool ch_is_state_assigned(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(m_channel_id, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    return (status & STATUS_CHANNEL_STATE_MASK) == STATUS_ASSIGNED_CHANNEL;
+}
+
+static void ch_do_open(void)
+{
+    uint32_t err_code = sd_ant_channel_open(m_channel_id);
+    bool err_ok = (err_code == NRF_SUCCESS);
+    bool err_wrong_state = (err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE));
+    bool hw_active = err_wrong_state ? ch_is_state_active() : false;
+
+    if (!err_ok)
+    {
+        AC_LOG("[AC] open err: 0x%08lx\r\n", (unsigned long)err_code);
+    }
+
+    uint8_t flags = m_ch_flags;
+    ant_aux_ch_on_open_result(&flags, err_ok, err_wrong_state, hw_active);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+}
+
+static void ch_do_close(void)
+{
+    uint32_t err_code = sd_ant_channel_close(m_channel_id);
+    bool err_ok = (err_code == NRF_SUCCESS);
+    bool err_wrong_state = (err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE));
+    bool hw_closed = err_wrong_state ? ch_is_state_closed() : false;
+
+    if (!err_ok)
+    {
+        AC_LOG("[AC] close err: 0x%08lx\r\n", (unsigned long)err_code);
+    }
+
+    uint8_t flags = m_ch_flags;
+    ant_aux_ch_on_close_result(&flags, err_ok, err_wrong_state, hw_closed);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+}
 
 
 //
@@ -209,6 +280,8 @@ void ant_ctrl_tx_init(uint8_t channel_id, ctrl_evt_handler_t on_ctrl_command)
 
 	// Set the channel to use.
 	m_channel_id = channel_id;
+	m_ch_flags = 0u;
+	__asm__ volatile("" ::: "memory");
 
 	// Assign callback for when command message is processed.
 	m_on_ctrl_command = on_ctrl_command;
@@ -245,28 +318,58 @@ void ant_ctrl_tx_init(uint8_t channel_id, ctrl_evt_handler_t on_ctrl_command)
 	APP_ERROR_CHECK(err_code);
 }
 
+void ant_ctrl_set_enabled(bool enable)
+{
+    uint8_t flags = m_ch_flags;
+    ant_aux_action_e action = ant_aux_ch_request(&flags, enable);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+
+    if (enable && (action == ANT_AUX_ACT_NONE) && ((flags & ANT_AUX_FLAG_CLOSING) != 0u))
+    {
+        if (ch_is_state_assigned())
+        {
+            flags = (uint8_t)(m_ch_flags & (uint8_t)~ANT_AUX_FLAG_CLOSING);
+            m_ch_flags = flags;
+            __asm__ volatile("" ::: "memory");
+            action = ANT_AUX_ACT_OPEN;
+        }
+    }
+
+    if (action == ANT_AUX_ACT_OPEN)
+    {
+        ch_do_open();
+    }
+    else if (action == ANT_AUX_ACT_CLOSE)
+    {
+        ch_do_close();
+    }
+}
+
+bool ant_ctrl_is_enabled(void)
+{
+    return ant_aux_ch_is_tx_ready(m_ch_flags);
+}
+
 void ant_ctrl_tx_start(void)
 {
-	uint32_t err_code;
-
-	// Open the ANT channel.
-	err_code = sd_ant_channel_open(m_channel_id);
-	APP_ERROR_CHECK(err_code);
+	ant_ctrl_set_enabled(true);
 }
 
 void ant_ctrl_tx_stop(void)
 {
-	uint32_t err_code;
-
-	// Close the ANT channel.
-	err_code = sd_ant_channel_close(m_channel_id);
-	APP_ERROR_CHECK(err_code);
+	ant_ctrl_set_enabled(false);
 }
 
 void ant_ctrl_device_avail_tx(uint8_t notifications)
 {
 	static uint8_t event_count;		// Event count for interleaving common pages.
 	uint32_t err_code;
+
+	if (!ant_ctrl_is_enabled())
+	{
+		return;
+	}
 
     // Check to see if we have any pending data page requests.
     // If so that message is sent, so return for this cycle.
@@ -296,14 +399,48 @@ void ant_ctrl_device_avail_tx(uint8_t notifications)
 		err_code = sd_ant_broadcast_message_tx(m_channel_id,
 			TX_BUFFER_SIZE, 
 			(uint8_t*) &page);
-		APP_ERROR_CHECK(err_code);		
+		if (err_code != NRF_SUCCESS)
+		{
+			if (ANT_ERROR_AS_WARN(err_code) ||
+				err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE) ||
+				err_code == (NRF_ANT_ERROR_CHANNEL_NOT_OPENED))
+			{
+				AC_LOG("[AC] ant_ctrl_device_avail_tx WARN: 0x%08lx\r\n", (unsigned long)err_code);
+			}
+			else
+			{
+				AC_LOG("[AC] ant_ctrl_device_avail_tx ERR: 0x%08lx\r\n", (unsigned long)err_code);
+			}
+		}
 	}
 }
 
 void ant_ctrl_rx_handle(ant_evt_t * p_ant_evt)
 {
-	if (p_ant_evt->event == EVENT_RX) 
+	if (p_ant_evt == NULL)
 	{
+		return;
+	}
+
+	if (p_ant_evt->event == EVENT_CHANNEL_CLOSED)
+	{
+		uint8_t flags = m_ch_flags;
+		ant_aux_action_e action = ant_aux_ch_on_closed_event(&flags);
+		m_ch_flags = flags;
+		__asm__ volatile("" ::: "memory");
+		if (action == ANT_AUX_ACT_OPEN)
+		{
+			ch_do_open();
+		}
+		return;
+	}
+
+	if (p_ant_evt->event == EVENT_RX)
+	{
+		if (!ant_ctrl_is_enabled())
+		{
+			return;
+		}
 		ANT_MESSAGE* p_mesg;
 
 		p_mesg = (ANT_MESSAGE*)p_ant_evt->evt_buffer;

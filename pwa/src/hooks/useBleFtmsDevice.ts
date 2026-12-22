@@ -8,6 +8,7 @@ import {
   triggerJsonlDownload,
 } from '../ant/antRecorder';
 import {
+  AntChannelConfig,
   AntPage,
   BatteryStatus,
   BootDiagnostics,
@@ -38,6 +39,7 @@ import {
   detectMidSessionReboot,
   encodeBlinkLed,
   encodeDeviceSleep,
+  encodeFecWriteAntChannels,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -80,15 +82,29 @@ import {
   SpinDownMode,
   WarmupTrackerState,
   advanceWarmupTracker,
+  assertCanWriteAntChannels,
   assertCanWriteServoOffset,
   buildMagOffSpinDownPayload,
   buildMoveServoPayloads,
   createInitialWarmupTrackerState,
+  formatBackupRestoreStatus,
   getPostSpinDownRefreshPage,
   inferSpinDownModeFromProgress,
   isExpectedSleepDisconnectError,
   planSettingsBackupRestore,
 } from './useAntDevice';
+
+export async function executeBleWriteAntChannels(opts: {
+  config: AntChannelConfig;
+  swRevision?: string;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+  requestAdminPage: (pageId: number) => Promise<unknown>;
+}): Promise<void> {
+  assertCanWriteAntChannels(opts.swRevision);
+  const payload = encodeFecWriteAntChannels(opts.config);
+  await opts.sendAdminPage(payload);
+  await opts.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
+}
 
 const MAX_GATT_LOG_ENTRIES = 200;
 
@@ -1776,6 +1792,28 @@ export function useBleFtmsDevice() {
     [runCommand],
   );
 
+  const writeFecAntChannels = useCallback(
+    async (opts: AntChannelConfig) => {
+      const speedLabel = opts.bikeSpeedEnabled ? 'On' : 'Off';
+      const remoteLabel = opts.remoteCtrlEnabled ? 'On' : 'Off';
+      await runCommand(
+        `Write ANT+ Channels (Speed=${speedLabel}, Remote=${remoteLabel})`,
+        async (client) => {
+          await executeBleWriteAntChannels({
+            config: opts,
+            swRevision: productInfoRef.current?.swRevision,
+            sendAdminPage: (payload) => client.sendAdminPage(payload),
+            requestAdminPage: (pageId) => client.requestAdminPage(pageId),
+          });
+          setStatusMessage(
+            `BLE Admin: Saved ANT+ Channels (Speed=${speedLabel}, Remote=${remoteLabel}, 0xF2).`,
+          );
+        },
+      );
+    },
+    [runCommand],
+  );
+
   const startMagOffSpinDown = useCallback(
     async (opts?: { skipWarmup?: boolean }) => {
       const skipWarmup = Boolean(opts?.skipWarmup);
@@ -2051,21 +2089,16 @@ export function useBleFtmsDevice() {
           await client.sendAdminPage(step.payload);
         }
 
-        const count = plan.steps.length;
-        if (count === 0) {
-          if (plan.skippedMagCalForRamOnly) {
-            setStatusMessage(
-              'Skipped Mag Cal: magnet_type and gap_offset always persist to flash (enable Persist to Flash to restore).',
-            );
+        const status = formatBackupRestoreStatus(plan);
+        if (plan.steps.length === 0) {
+          if (status) {
+            setStatusMessage(status);
             return;
           }
           throw new Error('No applicable settings found in backup file.');
         }
 
-        const skipSuffix = plan.skippedMagCalForRamOnly
-          ? ' (skipped Mag Cal: magnet_type / gap_offset always persist to flash)'
-          : '';
-        setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
+        setStatusMessage(status ?? 'Restored settings.');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(`Restore failed: ${msg}`);
@@ -2178,6 +2211,7 @@ export function useBleFtmsDevice() {
     writeFecPowerAdjust,
     writeFecGapOffset,
     writeFecMagnetType,
+    writeFecAntChannels,
     startMagOffSpinDown,
     startMagOnKGapSpinDown,
     abortSpinDown,

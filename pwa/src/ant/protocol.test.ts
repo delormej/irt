@@ -7,16 +7,20 @@ import {
   parseSettingsBackup,
 } from './settingsBackup';
 import {
+  AntChannelMaskBit,
   AntPage,
   BootResetReasonBit,
   DeviceType,
   IrtCommand,
   IrtSetParameterSubpage,
+  IrtSettingFlagBit,
+  MIN_ANT_CHANNELS_FW,
   MIN_NEG_SERVO_OFFSET_FW,
   MIN_WIND_SPEC_FW,
   RESISTANCE_MODE_LABELS,
   SERVO_LIMITS,
   accumulateRollover8,
+  decodeAntChannelsFromSettings,
   decodeBatteryStatus,
   decodeBootDiagnostics,
   decodeBootResetReasons,
@@ -34,6 +38,7 @@ import {
   encodeBasicResistance,
   encodeBlinkLed,
   encodeDeviceSleep,
+  encodeFecWriteAntChannels,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -46,6 +51,7 @@ import {
   encodeWindResistance,
   isFirmwareAtLeast,
   resistanceModeToTrainerMode,
+  supportsAntChannels,
   supportsNegativeServoOffset,
   supportsStandardWindSpeed,
   getErgOnTargetToleranceW,
@@ -880,5 +886,138 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
     const parsed = parseSettingsBackup(JSON.stringify(backup));
     expect(parsed.fec.irtSettings?.servoOffset).toBe(-150);
     expect(formatBackupSummary(parsed)).toContain('Servo Offset=-150');
+  });
+
+  it('Phase 17: encodes/decodes ANT+ auxiliary channel masks and gates support on FW >= 2.5.0', () => {
+    expect(IrtSetParameterSubpage.ANT_CHANNELS).toBe(34);
+    expect(MIN_ANT_CHANNELS_FW).toBe('2.5.0');
+    expect(IrtSettingFlagBit).toEqual({
+      ANT_CTRL_ENABLED: 0x04,
+      ANT_BIKE_SPEED_ENABLED: 0x40,
+    });
+    expect(AntChannelMaskBit).toEqual({
+      BIKE_SPEED: 0x01,
+      REMOTE_CTRL: 0x02,
+    });
+
+    expect(supportsAntChannels(undefined)).toBe(false);
+    expect(supportsAntChannels('')).toBe(false);
+    expect(supportsAntChannels('2.4.1')).toBe(false);
+    expect(supportsAntChannels('2.4.9')).toBe(false);
+    expect(supportsAntChannels('invalid')).toBe(false);
+    expect(supportsAntChannels('2.5')).toBe(true);
+    expect(supportsAntChannels('2.5.0')).toBe(true);
+    expect(supportsAntChannels('2.5.1')).toBe(true);
+    expect(supportsAntChannels('3.0.0')).toBe(true);
+
+    const cases: Array<[boolean, boolean, number]> = [
+      [false, false, 0x00],
+      [true, false, 0x01],
+      [false, true, 0x02],
+      [true, true, 0x03],
+    ];
+    for (const [bikeSpeedEnabled, remoteCtrlEnabled, expectedMask] of cases) {
+      expect(
+        Array.from(encodeFecWriteAntChannels({ bikeSpeedEnabled, remoteCtrlEnabled })),
+      ).toEqual([0xf0, 0x67, 0x22, expectedMask, 0xff, 0xff, 0xff, 0xff]);
+    }
+
+    expect(() =>
+      encodeFecWriteAntChannels({ bikeSpeedEnabled: 1 as unknown as boolean, remoteCtrlEnabled: true }),
+    ).toThrow(RangeError);
+    expect(() =>
+      encodeFecWriteAntChannels({ bikeSpeedEnabled: true, remoteCtrlEnabled: 0 as unknown as boolean }),
+    ).toThrow(RangeError);
+    expect(() =>
+      encodeFecWriteAntChannels({ bikeSpeedEnabled: 'true' as unknown as boolean, remoteCtrlEnabled: false }),
+    ).toThrow(RangeError);
+    expect(() =>
+      encodeFecWriteAntChannels({ bikeSpeedEnabled: null as unknown as boolean, remoteCtrlEnabled: false }),
+    ).toThrow(RangeError);
+    expect(() =>
+      encodeFecWriteAntChannels({ bikeSpeedEnabled: false, remoteCtrlEnabled: undefined as unknown as boolean }),
+    ).toThrow(RangeError);
+
+    expect(decodeAntChannelsFromSettings(0x00)).toEqual({
+      bikeSpeedEnabled: false,
+      remoteCtrlEnabled: false,
+    });
+    expect(decodeAntChannelsFromSettings(0x04)).toEqual({
+      bikeSpeedEnabled: false,
+      remoteCtrlEnabled: true,
+    });
+    expect(decodeAntChannelsFromSettings(0x40)).toEqual({
+      bikeSpeedEnabled: true,
+      remoteCtrlEnabled: false,
+    });
+    expect(decodeAntChannelsFromSettings(0x44)).toEqual({
+      bikeSpeedEnabled: true,
+      remoteCtrlEnabled: true,
+    });
+    expect(decodeAntChannelsFromSettings(0xff)).toEqual({
+      bikeSpeedEnabled: true,
+      remoteCtrlEnabled: true,
+    });
+    // Unrelated bits must not affect decoded channel flags
+    expect(decodeAntChannelsFromSettings(0xbb)).toEqual({
+      bikeSpeedEnabled: false,
+      remoteCtrlEnabled: false,
+    });
+    expect(decodeAntChannelsFromSettings(0xfb)).toEqual({
+      bikeSpeedEnabled: true,
+      remoteCtrlEnabled: false,
+    });
+  });
+
+  it('Phase 17: gates ANT+ Channels line in formatBackupSummary on irtSettings and FW >= 2.5.0', () => {
+    const baseSettings = { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x40 };
+
+    const unknownFw = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: null,
+      manufacturerInfo: null,
+      fecSettings: baseSettings,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(unknownFw)).not.toContain('ANT+ Channels');
+
+    const oldFw = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.4.1', serialNumber: 123 },
+      manufacturerInfo: null,
+      fecSettings: baseSettings,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(oldFw)).not.toContain('ANT+ Channels');
+
+    const noIrtSettings = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.5.0', serialNumber: 123 },
+      manufacturerInfo: null,
+      fecSettings: null,
+      fecUserConfig: { userWeightKg: 75, bikeWeightKg: 8 },
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(noIrtSettings)).not.toContain('ANT+ Channels');
+
+    const combos: Array<[number, string]> = [
+      [0x00, 'ANT+ Channels: Speed=Off, Remote=Off'],
+      [0x40, 'ANT+ Channels: Speed=On, Remote=Off'],
+      [0x04, 'ANT+ Channels: Speed=Off, Remote=On'],
+      [0x44, 'ANT+ Channels: Speed=On, Remote=On'],
+    ];
+    for (const [settingsFlags, expectedLine] of combos) {
+      const backup = buildSettingsBackup({
+        deviceId: 28476,
+        productInfo: { swRevision: '2.5.0', serialNumber: 123 },
+        manufacturerInfo: null,
+        fecSettings: { ...baseSettings, settingsFlags },
+        fecUserConfig: null,
+        fecPowerAdjust: null,
+      });
+      expect(formatBackupSummary(backup)).toContain(expectedLine);
+    }
   });
 });

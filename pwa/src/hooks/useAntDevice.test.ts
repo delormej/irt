@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CALIBRATION_WARMUP_DECAY_PER_SEC,
   CALIBRATION_WARMUP_TICKS,
   DEVICE_RX_TIMEOUT_MS,
   advanceWarmupTracker,
+  assertCanWriteAntChannels,
   assertCanWriteServoOffset,
   assertCanWriteWindResistance,
   buildMagOffSpinDownPayload,
@@ -11,6 +12,8 @@ import {
   buildRollerPowerMeterPairingOpts,
   createInitialWarmupTrackerState,
   evaluateConnectionState,
+  executeAntWriteAntChannels,
+  formatBackupRestoreStatus,
   getPostSpinDownRefreshPage,
   inferSpinDownModeFromProgress,
   isExpectedSleepDisconnectError,
@@ -612,6 +615,267 @@ describe('planSettingsBackupRestore', () => {
       '2.1.4',
     );
     expect(posPlan.steps).toHaveLength(1);
+  });
+
+  it('Phase 17: emits 0xF0:0x67:0x22 only when settingsFlags exists, target FW >= 2.5.0, and backup FW >= 2.5.0', () => {
+    // 1. All 3 hold + persist=true => emits 0xF0:0x67:0x22 (even 0x00 intentionally disables both!)
+    const allOff = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.0',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x00 },
+        },
+      },
+      true,
+      0x44,
+      '2.5.0',
+    );
+    expect(allOff.steps).toHaveLength(2);
+    expect(allOff.steps[1].note).toBe('Restore ANT+ Channels (0xF0:0x67:0x22)');
+    expect(Array.from(allOff.steps[1].payload)).toEqual([
+      0xf0, 0x67, 0x22, 0x00, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(allOff.skippedAntChannelsForRamOnly).toBe(false);
+
+    // Speed only (0x40 => 0x01)
+    const speedOnly = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.1',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x40 },
+        },
+      },
+      true,
+      0x00,
+      '2.6.0',
+    );
+    expect(Array.from(speedOnly.steps[1].payload)).toEqual([
+      0xf0, 0x67, 0x22, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+
+    // 2. All 3 hold + persist=false => omits 0xF0:0x67:0x22 and sets skippedAntChannelsForRamOnly
+    const ramOnly = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.0',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x04 },
+          magCal: { gapOffset: 50, kGap: 1.05, uninitialized: false },
+        },
+      },
+      false,
+      0x44,
+      '2.5.0',
+    );
+    expect(ramOnly.steps).toHaveLength(1);
+    expect(ramOnly.steps[0].note).toBe('Restore 0xF2 IRT Settings');
+    expect(ramOnly.skippedMagCalForRamOnly).toBe(true);
+    expect(ramOnly.skippedAntChannelsForRamOnly).toBe(true);
+
+    // 3. Legacy 2.4.x backup with settingsFlags=0x00 restored onto 2.5.0 target MUST NEVER emit 0xF0:0x67:0x22
+    const legacyBackup = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.4.1',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x00 },
+        },
+      },
+      true,
+      0x44,
+      '2.5.0',
+    );
+    expect(legacyBackup.steps).toHaveLength(1);
+    expect(legacyBackup.steps[0].note).toBe('Restore 0xF2 IRT Settings');
+    expect(legacyBackup.skippedAntChannelsForRamOnly).toBe(false);
+
+    // 4. Undefined backup.firmware NEVER emits 0xF0:0x67:0x22
+    const unknownBackupFw = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x00 },
+        },
+      },
+      true,
+      0x44,
+      '2.5.0',
+    );
+    expect(unknownBackupFw.steps).toHaveLength(1);
+    expect(unknownBackupFw.skippedAntChannelsForRamOnly).toBe(false);
+
+    // 5. Target FW < 2.5.0 or undefined NEVER emits 0xF0:0x67:0x22
+    const oldTarget = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.0',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x04 },
+        },
+      },
+      true,
+      0x44,
+      '2.4.1',
+    );
+    expect(oldTarget.steps).toHaveLength(1);
+    expect(oldTarget.skippedAntChannelsForRamOnly).toBe(false);
+
+    const unknownTarget = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.0',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x04 },
+        },
+      },
+      true,
+      0x44,
+      undefined,
+    );
+    expect(unknownTarget.steps).toHaveLength(1);
+    expect(unknownTarget.skippedAntChannelsForRamOnly).toBe(false);
+
+    // 6. Missing settingsFlags NEVER emits 0xF0:0x67:0x22
+    const noSettings = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.5.0',
+        fec: {
+          userConfig: { userWeightKg: 75, bikeWeightKg: 8 },
+        },
+      },
+      true,
+      0x44,
+      '2.5.0',
+    );
+    expect(noSettings.steps).toHaveLength(1);
+    expect(noSettings.steps[0].note).toBe('Restore 0x37 User Config');
+    expect(noSettings.skippedAntChannelsForRamOnly).toBe(false);
+  });
+
+  it('Phase 17: formatBackupRestoreStatus reports Mag Cal and ANT+ Channels RAM-only skips', () => {
+    expect(
+      formatBackupRestoreStatus({
+        steps: [],
+        skippedMagCalForRamOnly: false,
+        skippedAntChannelsForRamOnly: false,
+      }),
+    ).toBeNull();
+    expect(
+      formatBackupRestoreStatus({
+        steps: [],
+        skippedMagCalForRamOnly: true,
+        skippedAntChannelsForRamOnly: false,
+      }),
+    ).toMatch(/Mag Cal/i);
+    expect(
+      formatBackupRestoreStatus({
+        steps: [],
+        skippedMagCalForRamOnly: false,
+        skippedAntChannelsForRamOnly: true,
+      }),
+    ).toMatch(/ANT\+ Channels/i);
+    expect(
+      formatBackupRestoreStatus({
+        steps: [],
+        skippedMagCalForRamOnly: true,
+        skippedAntChannelsForRamOnly: true,
+      }),
+    ).toMatch(/Mag Cal.*ANT\+ Channels/i);
+    expect(
+      formatBackupRestoreStatus({
+        steps: [{ payload: new Uint8Array([0xf2]), note: 'x' }],
+        skippedMagCalForRamOnly: false,
+        skippedAntChannelsForRamOnly: true,
+      }),
+    ).toContain('skipped ANT+ Channels');
+    expect(
+      formatBackupRestoreStatus({
+        steps: [{ payload: new Uint8Array([0xf2]), note: 'x' }],
+        skippedMagCalForRamOnly: true,
+        skippedAntChannelsForRamOnly: true,
+      }),
+    ).toContain('skipped Mag Cal & ANT+ Channels');
+  });
+});
+
+describe('Phase 17 ANT+ channel write helpers', () => {
+  it('assertCanWriteAntChannels fails closed below FW 2.5.0 or when unknown', () => {
+    expect(() => assertCanWriteAntChannels(undefined)).toThrow(/2\.5\.0/);
+    expect(() => assertCanWriteAntChannels('')).toThrow(/2\.5\.0/);
+    expect(() => assertCanWriteAntChannels('2.4.1')).toThrow(/2\.5\.0/);
+    expect(() => assertCanWriteAntChannels('2.5.0')).not.toThrow();
+    expect(() => assertCanWriteAntChannels('2.5.2')).not.toThrow();
+  });
+
+  it('executeAntWriteAntChannels fails closed before sending and refreshes Page 0xF2 after 400 ms', async () => {
+    const sendPayload = vi.fn(async (_payload: Uint8Array, _label: string) => {});
+    const requestPage = vi.fn(
+      async (_payload: Uint8Array, _retries: number, _note: string) => {},
+    );
+
+    await expect(
+      executeAntWriteAntChannels({
+        config: { bikeSpeedEnabled: false, remoteCtrlEnabled: true },
+        swRevision: '2.4.1',
+        sendPayload,
+        requestPage,
+      }),
+    ).rejects.toThrow(/2\.5\.0/);
+    expect(sendPayload).not.toHaveBeenCalled();
+    expect(requestPage).not.toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    try {
+      const writePromise = executeAntWriteAntChannels({
+        config: { bikeSpeedEnabled: false, remoteCtrlEnabled: true },
+        swRevision: '2.5.0',
+        sendPayload,
+        requestPage,
+      });
+
+      await vi.waitFor(() => expect(sendPayload).toHaveBeenCalledTimes(1));
+      expect(Array.from(sendPayload.mock.calls[0][0])).toEqual([
+        0xf0, 0x67, 0x22, 0x02, 0xff, 0xff, 0xff, 0xff,
+      ]);
+      expect(requestPage).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(399);
+      expect(requestPage).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await writePromise;
+      expect(requestPage).toHaveBeenCalledTimes(1);
+      expect(Array.from(requestPage.mock.calls[0][0])).toEqual([
+        AntPage.REQUEST_DATA,
+        0xff,
+        0xff,
+        0xff,
+        0xff,
+        0x80,
+        AntPage.IRT_SETTINGS,
+        0x01,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Swallows verify readback errors after a successful write
+    const failingRead = vi.fn(async () => {
+      throw new Error('ACK timeout');
+    });
+    await expect(
+      executeAntWriteAntChannels({
+        config: { bikeSpeedEnabled: true, remoteCtrlEnabled: false },
+        swRevision: '2.5.0',
+        sendPayload,
+        requestPage: failingRead,
+        verifyDelayMs: 0,
+      }),
+    ).resolves.toBeUndefined();
+    expect(failingRead).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -17,6 +17,7 @@
 #define NOTIFICATIONS_NO_LIMIT		0x0
 #define NOTIFICATIONS_LIMITED		0x1
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "ant_stack_handler_types.h"
 
@@ -53,6 +54,12 @@ void ant_ctrl_tx_start(void);
 
 // Stops sending the master broadcast and closes the channel.
 void ant_ctrl_tx_stop(void);
+
+// Enables or disables the ANT+ remote control channel idempotently.
+void ant_ctrl_set_enabled(bool enable);
+
+// Returns true when the remote control channel is desired and open.
+bool ant_ctrl_is_enabled(void);
 
 // Sends device availability message.  This should be called at ~4hz from a timer.
 // Notifications = 0 if no limit specificed or limit not reached.

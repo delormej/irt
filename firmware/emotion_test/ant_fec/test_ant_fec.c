@@ -14,6 +14,7 @@
 #include "boot_diag.h"
 #include "magnet.h"
 #include "irt_settings_codec.h"
+#include "irt_ant_channels.h"
 #include "ant_fec.h"
 
 // ---------------------------------------------------------------------------
@@ -935,6 +936,176 @@ static void test_page_71_sequence_skips_0xff_on_wrap(CuTest* tc)
     CuAssertIntEquals(tc, 0x00, (int)s_last_tx[2]);
 }
 
+static void test_ant_channels_mask_and_settings(CuTest* tc)
+{
+    uint16_t next = 0x1234u;
+
+    /* Wire/setting constants align with user_profile.h and irt_common.h */
+    CuAssertIntEquals(tc, 34, (int)IRT_MSG_SUBPAGE_ANT_CHANNELS);
+    CuAssertIntEquals(tc, 0x0004, (int)SETTING_ANT_CTRL_ENABLED);
+    CuAssertIntEquals(tc, 0x0040, (int)SETTING_ANT_BIKE_SPEED_ENABLED);
+    CuAssertTrue(tc, SETTING_IS_SET(0xFFFFu, SETTING_ANT_CTRL_ENABLED));
+    CuAssertTrue(tc, SETTING_IS_SET(0xFFFFu, SETTING_ANT_BIKE_SPEED_ENABLED));
+    CuAssertTrue(tc, irt_ant_sp_setting_enabled(0xFFFFu));
+    CuAssertTrue(tc, irt_ant_ctrl_setting_enabled(0xFFFFu));
+
+    /* Valid vs reserved-bit masks */
+    CuAssertTrue(tc, irt_ant_channels_mask_is_valid(0x00u));
+    CuAssertTrue(tc, irt_ant_channels_mask_is_valid(0x01u));
+    CuAssertTrue(tc, irt_ant_channels_mask_is_valid(0x02u));
+    CuAssertTrue(tc, irt_ant_channels_mask_is_valid(0x03u));
+    CuAssertTrue(tc, !irt_ant_channels_mask_is_valid(0x04u));
+    CuAssertTrue(tc, !irt_ant_channels_mask_is_valid(0x08u));
+    CuAssertTrue(tc, !irt_ant_channels_mask_is_valid(0x80u));
+    CuAssertTrue(tc, !irt_ant_channels_mask_is_valid(0xFFu));
+
+    /* Preserve all bits outside 0x0044 on 0xFFFF */
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0xFFFFu, 0x00u, &next));
+    CuAssertIntEquals(tc, 0xFFBB, (int)next);
+    CuAssertTrue(tc, !irt_ant_sp_setting_enabled(next));
+    CuAssertTrue(tc, !irt_ant_ctrl_setting_enabled(next));
+
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0xFFBBu, 0x01u, &next));
+    CuAssertIntEquals(tc, 0xFFFB, (int)next);
+    CuAssertTrue(tc, irt_ant_sp_setting_enabled(next));
+    CuAssertTrue(tc, !irt_ant_ctrl_setting_enabled(next));
+
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0xFFBBu, 0x02u, &next));
+    CuAssertIntEquals(tc, 0xFFBF, (int)next);
+    CuAssertTrue(tc, !irt_ant_sp_setting_enabled(next));
+    CuAssertTrue(tc, irt_ant_ctrl_setting_enabled(next));
+
+    /* Idempotent no-store when masked bits are unchanged */
+    next = 0x1234u;
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0xFFFFu, 0x03u, &next));
+    CuAssertIntEquals(tc, 0x1234, (int)next);
+
+    /* Preserve all bits outside 0x0044 on 0x00AA (bits 1,3,5,7 set; bits 2,6 clear) */
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0x00AAu, 0x00u, &next));
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0x00AAu, 0x01u, &next));
+    CuAssertIntEquals(tc, 0x00EA, (int)next);
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0x00AAu, 0x02u, &next));
+    CuAssertIntEquals(tc, 0x00AE, (int)next);
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0x00AAu, 0x03u, &next));
+    CuAssertIntEquals(tc, 0x00EE, (int)next);
+
+    /* Invalid mask rejected without touching output */
+    next = 0x5678u;
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0x00AAu, 0x04u, &next));
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0x00AAu, 0x80u, &next));
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0x00AAu, 0xFFu, &next));
+    CuAssertIntEquals(tc, 0x5678, (int)next);
+
+    /* NULL output pointer is handled safely */
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0xFFFFu, 0x00u, NULL));
+    CuAssertTrue(tc, !irt_ant_channels_apply_mask(0xFFFFu, 0x03u, NULL));
+
+    /* Page 0xF2 Byte 7 emits bits 2 and 6 from user_profile_t.settings */
+    setup_fixture();
+    s_profile.settings = 0x00EEu;
+    uint8_t f2_page[8];
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, NULL, f2_page));
+    CuAssertIntEquals(tc, 0xEE, (int)f2_page[7]);
+
+    s_profile.settings = 0x00AAu;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, NULL, f2_page));
+    CuAssertIntEquals(tc, 0xAA, (int)f2_page[7]);
+
+    /* Global ANT_ERROR_AS_WARN must NOT be broadened for ant_fec.c */
+    CuAssertTrue(tc, ANT_ERROR_AS_WARN(NRF_ANT_ERROR_TRANSFER_BUSY));
+    CuAssertTrue(tc, ANT_ERROR_AS_WARN(NRF_ANT_ERROR_TRANSFER_IN_PROGRESS));
+    CuAssertTrue(tc, !ANT_ERROR_AS_WARN((NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE)));
+    CuAssertTrue(tc, !ANT_ERROR_AS_WARN((NRF_ANT_ERROR_CHANNEL_NOT_OPENED)));
+}
+
+static void test_ant_aux_ch_fsm(CuTest* tc)
+{
+    uint8_t flags = 0u;
+
+    /* Initial state: not ready, disable is a no-op */
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, false));
+    CuAssertIntEquals(tc, 0, (int)flags);
+
+    /* Enable -> OPEN -> open OK -> ready */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_request(&flags, true));
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    ant_aux_ch_on_open_result(&flags, true, false, false);
+    CuAssertTrue(tc, ant_aux_ch_is_tx_ready(flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, true));
+
+    /* Disable -> CLOSE -> close OK -> CLOSING (not ready) -> EVENT_CHANNEL_CLOSED -> idle */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_CLOSE, (int)ant_aux_ch_request(&flags, false));
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    ant_aux_ch_on_close_result(&flags, true, false, false);
+    CuAssertIntEquals(tc, (int)ANT_AUX_FLAG_CLOSING, (int)flags);
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, false));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_on_closed_event(&flags));
+    CuAssertIntEquals(tc, 0, (int)flags);
+
+    /* Rapid OFF -> ON toggle while CLOSING: defer OPEN until EVENT_CHANNEL_CLOSED */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_request(&flags, true));
+    ant_aux_ch_on_open_result(&flags, true, false, false);
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_CLOSE, (int)ant_aux_ch_request(&flags, false));
+    ant_aux_ch_on_close_result(&flags, true, false, false);
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, true));
+    CuAssertIntEquals(tc, (int)(ANT_AUX_FLAG_DESIRED | ANT_AUX_FLAG_CLOSING), (int)flags);
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_on_closed_event(&flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_FLAG_DESIRED, (int)flags);
+    ant_aux_ch_on_open_result(&flags, true, false, false);
+    CuAssertTrue(tc, ant_aux_ch_is_tx_ready(flags));
+
+    /* Rapid OFF -> ON -> OFF while CLOSING: cancel deferred reopen */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_CLOSE, (int)ant_aux_ch_request(&flags, false));
+    ant_aux_ch_on_close_result(&flags, true, false, false);
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, true));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(&flags, false));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_on_closed_event(&flags));
+    CuAssertIntEquals(tc, 0, (int)flags);
+
+    /* ERR_CHANNEL_IN_WRONG_STATE reconciliation on open (hw_active true vs false) */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_request(&flags, true));
+    ant_aux_ch_on_open_result(&flags, false, true, false);
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    /* Retryable on next enable */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_request(&flags, true));
+    ant_aux_ch_on_open_result(&flags, false, true, true);
+    CuAssertTrue(tc, ant_aux_ch_is_tx_ready(flags));
+
+    /* Non-wrong-state open error clears OPEN and remains retryable */
+    flags = ANT_AUX_FLAG_DESIRED;
+    ant_aux_ch_on_open_result(&flags, false, false, true);
+    CuAssertTrue(tc, !ant_aux_ch_is_tx_ready(flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_request(&flags, true));
+
+    /* ERR_CHANNEL_IN_WRONG_STATE reconciliation on close (hw_closed false vs true) */
+    flags = ANT_AUX_FLAG_DESIRED | ANT_AUX_FLAG_OPEN;
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_CLOSE, (int)ant_aux_ch_request(&flags, false));
+    ant_aux_ch_on_close_result(&flags, false, true, false);
+    CuAssertIntEquals(tc, (int)ANT_AUX_FLAG_OPEN, (int)flags);
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_CLOSE, (int)ant_aux_ch_request(&flags, false));
+    ant_aux_ch_on_close_result(&flags, false, true, true);
+    CuAssertIntEquals(tc, 0, (int)flags);
+
+    /* Non-wrong-state close error leaves state unchanged */
+    flags = ANT_AUX_FLAG_OPEN;
+    ant_aux_ch_on_close_result(&flags, false, false, true);
+    CuAssertIntEquals(tc, (int)ANT_AUX_FLAG_OPEN, (int)flags);
+
+    /* Unexpected EVENT_CHANNEL_CLOSED while DESIRED requests immediate reopen */
+    flags = ANT_AUX_FLAG_DESIRED | ANT_AUX_FLAG_OPEN;
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_OPEN, (int)ant_aux_ch_on_closed_event(&flags));
+    CuAssertIntEquals(tc, (int)ANT_AUX_FLAG_DESIRED, (int)flags);
+
+    /* NULL pointer safety */
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_request(NULL, true));
+    CuAssertIntEquals(tc, (int)ANT_AUX_ACT_NONE, (int)ant_aux_ch_on_closed_event(NULL));
+    ant_aux_ch_on_open_result(NULL, true, false, false);
+    ant_aux_ch_on_close_result(NULL, true, false, false);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -954,6 +1125,8 @@ int main(void)
     SUITE_ADD_TEST(suite, test_encode_page_and_apply_set_servo);
     SUITE_ADD_TEST(suite, test_ant_fec_coex_priority_config_and_fault_tolerance);
     SUITE_ADD_TEST(suite, test_page_71_sequence_skips_0xff_on_wrap);
+    SUITE_ADD_TEST(suite, test_ant_channels_mask_and_settings);
+    SUITE_ADD_TEST(suite, test_ant_aux_ch_fsm);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

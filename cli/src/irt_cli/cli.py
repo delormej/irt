@@ -8,28 +8,40 @@ import sys
 import threading
 import time
 
+from bleak.exc import BleakError
+
 from .ant_transport import AntStickError, DiscoveredDevice, IrtFecClient, scan_devices
+from .ble_admin import BleAdminClient
 from .dfu import flash_dfu, load_dfu_package
 from .protocol import (
     FEC_DEVICE_TYPE,
     IRT_CMD_SET_DFU,
+    MIN_ANT_CHANNELS_FW,
     PAGE_COMMAND_STATUS,
     PAGE_GENERAL_FE_DATA,
     PAGE_IRT_EXTRA_INFO,
     PAGE_IRT_MAG_CAL,
+    PAGE_IRT_SETTINGS,
+    PAGE_PRODUCT_INFO,
     PAGE_SPECIFIC_TRAINER_DATA,
     IrtExtraInfo,
     IrtMagCal,
+    IrtSettings,
+    ProductInfo,
+    decode_ant_channels_from_settings,
     decode_command_status,
     decode_general_fe_data,
     decode_irt_extra_info,
     decode_irt_mag_cal,
+    decode_irt_settings,
+    decode_product_info,
     decode_specific_trainer_data,
     encode_basic_resistance,
     encode_blink_led,
     encode_device_sleep,
     encode_irt_specific_command,
     encode_request_data_page,
+    encode_set_ant_channels,
     encode_set_gap_offset,
     encode_set_magnet_type,
     encode_set_servo_position,
@@ -37,7 +49,10 @@ from .protocol import (
     encode_toggle_charger,
     encode_track_resistance,
     encode_wind_resistance,
+    is_fw_at_least,
 )
+
+_MIN_ANT_CHANNELS_FW_STR = ".".join(str(part) for part in MIN_ANT_CHANNELS_FW)
 
 DEVICE_TYPE_NAMES = {
     0x0B: "Bike Power",
@@ -417,6 +432,228 @@ def _cmd_mag_cal(args: argparse.Namespace) -> int:
         return 0
 
 
+def _parse_on_off(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    return value == "on"
+
+
+def _format_ant_channels(settings: IrtSettings, fw_revision: str | None) -> str:
+    cfg = decode_ant_channels_from_settings(settings.settings_flags)
+    speed_str = "on" if cfg.speed_enabled else "off"
+    remote_str = "on" if cfg.remote_enabled else "off"
+    fw_str = fw_revision if fw_revision else "unknown"
+    return (
+        f"[CH  0x{PAGE_IRT_SETTINGS:02X}] speed={speed_str}  remote={remote_str}  "
+        f"fw={fw_str}  settings_flags=0x{settings.settings_flags:02X}"
+    )
+
+
+def _check_ant_channels_fw_gate(fw_revision: str | None) -> int:
+    if is_fw_at_least(fw_revision, _MIN_ANT_CHANNELS_FW_STR):
+        return 0
+    if not fw_revision:
+        print(
+            f"Error: could not read firmware version; writing ANT+ channels "
+            f"requires FW >= {_MIN_ANT_CHANNELS_FW_STR} (aborting fail-closed).",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"Error: firmware {fw_revision} does not support configurable ANT+ channels "
+            f"(requires FW >= {_MIN_ANT_CHANNELS_FW_STR}).",
+            file=sys.stderr,
+        )
+    return 2
+
+
+def _resolve_next_channels(
+    current: IrtSettings,
+    req_speed: bool | None,
+    req_remote: bool | None,
+) -> tuple[bool, bool, list[int]]:
+    cfg = decode_ant_channels_from_settings(current.settings_flags)
+    next_speed = cfg.speed_enabled if req_speed is None else req_speed
+    next_remote = cfg.remote_enabled if req_remote is None else req_remote
+    return next_speed, next_remote, encode_set_ant_channels(next_speed, next_remote)
+
+
+def _check_channel_mismatches(
+    settings: IrtSettings,
+    expected_speed: bool,
+    expected_remote: bool,
+) -> list[str]:
+    cfg = decode_ant_channels_from_settings(settings.settings_flags)
+    mismatches: list[str] = []
+    if cfg.speed_enabled != expected_speed:
+        mismatches.append(
+            f"speed={'on' if cfg.speed_enabled else 'off'} "
+            f"does not match requested {'on' if expected_speed else 'off'}"
+        )
+    if cfg.remote_enabled != expected_remote:
+        mismatches.append(
+            f"remote={'on' if cfg.remote_enabled else 'off'} "
+            f"does not match requested {'on' if expected_remote else 'off'}"
+        )
+    return mismatches
+
+
+def _channels_ant(
+    args: argparse.Namespace,
+    req_speed: bool | None,
+    req_remote: bool | None,
+) -> int:
+    is_write = (req_speed is not None) or (req_remote is not None)
+    tracking = threading.Event()
+    got_product = threading.Event()
+    accept_settings = threading.Event()
+    got_settings = threading.Event()
+    latest_product: list[ProductInfo] = []
+    latest_settings: list[IrtSettings] = []
+
+    def _on_page(data: list[int]) -> None:
+        tracking.set()
+        page = data[0]
+        if page == PAGE_PRODUCT_INFO:
+            latest_product.append(decode_product_info(data))
+            got_product.set()
+        elif page == PAGE_IRT_SETTINGS and accept_settings.is_set():
+            latest_settings.append(decode_irt_settings(data))
+            got_settings.set()
+
+    def _request_settings_page(client: IrtFecClient, retries: int = 5) -> IrtSettings | None:
+        accept_settings.clear()
+        got_settings.clear()
+        latest_settings.clear()
+        accept_settings.set()
+        try:
+            client.send_acknowledged(
+                encode_request_data_page(PAGE_IRT_SETTINGS), retries=retries
+            )
+        except AntStickError:
+            raise
+        except RuntimeError:
+            pass
+        if not got_settings.wait(timeout=args.timeout):
+            return None
+        return latest_settings[-1]
+
+    with IrtFecClient(device_id=args.device_id, on_page=_on_page) as client:
+        if not tracking.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting to lock onto channel.",
+                file=sys.stderr,
+            )
+            return 1
+
+        if not got_product.is_set():
+            try:
+                client.send_acknowledged(encode_request_data_page(PAGE_PRODUCT_INFO))
+            except AntStickError:
+                raise
+            except RuntimeError:
+                pass
+            got_product.wait(timeout=args.timeout)
+
+        fw_revision = latest_product[-1].sw_revision if latest_product else None
+        if is_write:
+            gate_rc = _check_ant_channels_fw_gate(fw_revision)
+            if gate_rc != 0:
+                return gate_rc
+
+        current = _request_settings_page(client)
+        if current is None:
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting for IRT settings (page 0xF2).",
+                file=sys.stderr,
+            )
+            return 1
+
+        if not is_write:
+            print(_format_ant_channels(current, fw_revision))
+            return 0
+
+        next_speed, next_remote, payload = _resolve_next_channels(current, req_speed, req_remote)
+        hex_payload = " ".join(f"{b:02X}" for b in payload)
+        print(
+            f"Sending set_ant_channels(speed={'on' if next_speed else 'off'}, "
+            f"remote={'on' if next_remote else 'off'}) -> [{hex_payload}]"
+        )
+        client.send_acknowledged(payload)
+        print("Acknowledged by device.")
+
+        if args.no_verify:
+            return 0
+
+        time.sleep(0.4)
+        verified = _request_settings_page(client, retries=2)
+        if verified is None:
+            print(
+                f"Warning: timed out after {args.timeout:.1f}s waiting for IRT settings "
+                "readback (page 0xF2).",
+                file=sys.stderr,
+            )
+            return 1
+
+        print(_format_ant_channels(verified, fw_revision))
+        mismatches = _check_channel_mismatches(verified, next_speed, next_remote)
+        if mismatches:
+            print(f"Warning: readback {'; '.join(mismatches)}.", file=sys.stderr)
+            return 1
+        return 0
+
+
+async def _channels_ble(
+    args: argparse.Namespace,
+    req_speed: bool | None,
+    req_remote: bool | None,
+) -> int:
+    is_write = (req_speed is not None) or (req_remote is not None)
+    async with BleAdminClient(address=args.address, timeout=args.timeout) as client:
+        fw_revision = await client.read_fw_version()
+        if is_write:
+            gate_rc = _check_ant_channels_fw_gate(fw_revision)
+            if gate_rc != 0:
+                return gate_rc
+
+        current = decode_irt_settings(await client.request_page(PAGE_IRT_SETTINGS))
+        if not is_write:
+            print(_format_ant_channels(current, fw_revision))
+            return 0
+
+        next_speed, next_remote, payload = _resolve_next_channels(current, req_speed, req_remote)
+        hex_payload = " ".join(f"{b:02X}" for b in payload)
+        print(
+            f"Sending set_ant_channels(speed={'on' if next_speed else 'off'}, "
+            f"remote={'on' if next_remote else 'off'}) -> [{hex_payload}]"
+        )
+        await client.send_command(payload)
+        print("Acknowledged by device.")
+
+        if args.no_verify:
+            return 0
+
+        verified = decode_irt_settings(await client.request_page(PAGE_IRT_SETTINGS))
+        print(_format_ant_channels(verified, fw_revision))
+        mismatches = _check_channel_mismatches(verified, next_speed, next_remote)
+        if mismatches:
+            print(f"Warning: readback {'; '.join(mismatches)}.", file=sys.stderr)
+            return 1
+        return 0
+
+
+def _cmd_channels(args: argparse.Namespace) -> int:
+    req_speed = _parse_on_off(args.speed)
+    req_remote = _parse_on_off(args.remote)
+    if args.ble:
+        try:
+            return asyncio.run(_channels_ble(args, req_speed, req_remote))
+        except (TimeoutError, RuntimeError, BleakError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    return _channels_ant(args, req_speed, req_remote)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="irt",
@@ -468,6 +705,45 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-verify",
         action="store_true",
         help="With --set/--magnet-type, exit right after ACK without requesting page 0xF5 readback",
+    )
+
+    p_ch = sub.add_parser(
+        "channels",
+        help="Read or configure ANT+ Bike Speed (Ch 3) and Remote Control (Ch 2) channels",
+    )
+    p_ch.add_argument(
+        "--speed",
+        choices=["on", "off"],
+        default=None,
+        help="Enable or disable ANT+ Bike Speed broadcast (Ch 3)",
+    )
+    p_ch.add_argument(
+        "--remote",
+        choices=["on", "off"],
+        default=None,
+        help="Enable or disable ANT+ Handlebar Remote Control (Ch 2)",
+    )
+    ch_transport = p_ch.add_mutually_exclusive_group()
+    ch_transport.add_argument(
+        "--ant",
+        action="store_true",
+        help="Use ANT+ FE-C transport (default)",
+    )
+    ch_transport.add_argument(
+        "--ble",
+        action="store_true",
+        help="Use BLE IRT Admin transport",
+    )
+    _add_conn_args(p_ch)
+    p_ch.add_argument(
+        "--address",
+        default=None,
+        help="Optional BLE MAC address (for --ble; auto-scans if omitted)",
+    )
+    p_ch.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="With --speed/--remote, exit right after ACK without re-reading page 0xF2",
     )
 
     p_blink = sub.add_parser("blink", help="Blink the IRT device LED")
@@ -576,6 +852,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_servo(args)
         if args.command == "mag-cal":
             return _cmd_mag_cal(args)
+        if args.command == "channels":
+            return _cmd_channels(args)
         if args.command == "blink":
             return _cmd_simple_ack(args, "blink_led", encode_blink_led())
         if args.command == "resistance":

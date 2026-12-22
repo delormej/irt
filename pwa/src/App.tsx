@@ -4,10 +4,13 @@ import { formatHex } from './ant/framer';
 import {
   AntPage,
   DeviceType,
+  MIN_ANT_CHANNELS_FW,
   RESISTANCE_MODE_LABELS,
   SERVO_CALIBRATION_PRESETS,
   SERVO_LIMITS,
   TrainerMode,
+  decodeAntChannelsFromSettings,
+  supportsAntChannels,
   supportsNegativeServoOffset,
 } from './ant/irtProtocol';
 import {
@@ -4441,6 +4444,95 @@ export function App() {
                       </span>
                       {fecGapErr && <span className="md-field-error">{fecGapErr}</span>}
                     </fieldset>
+
+                    {(() => {
+                      const antChannelsSupported = supportsAntChannels(
+                        trainer.productInfo?.swRevision,
+                      );
+                      const antChannels = trainer.fecSettings
+                        ? decodeAntChannelsFromSettings(trainer.fecSettings.settingsFlags)
+                        : { bikeSpeedEnabled: true, remoteCtrlEnabled: true };
+                      const antChannelsDisabled =
+                        !trainer.activeDevice ||
+                        trainer.busy ||
+                        !caps.canReadWriteSettings ||
+                        trainer.fecSettings === null ||
+                        !antChannelsSupported;
+                      const antChannelsHint = !antChannelsSupported
+                        ? `Requires FW >= ${MIN_ANT_CHANNELS_FW}${trainer.productInfo?.swRevision ? ` (connected: v${trainer.productInfo.swRevision})` : ''}`
+                        : trainer.fecSettings === null
+                          ? 'Select Read All'
+                          : 'Persists to flash (0xF0:0x67:0x22)';
+
+                      return (
+                        <fieldset
+                          className="md-field-group"
+                          style={{ gridColumn: '1 / -1' }}
+                          disabled={antChannelsDisabled}
+                        >
+                          <div
+                            className="md-row"
+                            style={{ justifyContent: 'space-between', gap: 8 }}
+                          >
+                            <label className="md-field-label">
+                              ANT+ Auxiliary Channels (Page 0xF2 Byte 7 / 0xF0:0x67:0x22)
+                            </label>
+                            <span className="md-muted tabular" style={{ fontSize: '0.78rem' }}>
+                              {antChannelsHint}
+                            </span>
+                          </div>
+                          <div
+                            className="md-stack"
+                            style={{ gap: 10 }}
+                          >
+                            <div className="md-stack" style={{ gap: 2 }}>
+                              <MdSwitch
+                                checked={antChannels.bikeSpeedEnabled}
+                                disabled={antChannelsDisabled}
+                                label="ANT+ Bike Speed Broadcast (Ch 3 · 247.7 ms)"
+                                onChange={(checked) => {
+                                  if (!trainer.fecSettings) return;
+                                  void trainer
+                                    .writeFecAntChannels({
+                                      bikeSpeedEnabled: checked,
+                                      remoteCtrlEnabled: antChannels.remoteCtrlEnabled,
+                                    })
+                                    .catch(() => {});
+                                }}
+                              />
+                              <span className="md-field-hint">
+                                Default On for legacy watches/computers; Off removes the 27.43 s
+                                beat against FE-C and reduces battery draw.
+                              </span>
+                            </div>
+                            <div className="md-stack" style={{ gap: 2 }}>
+                              <MdSwitch
+                                checked={antChannels.remoteCtrlEnabled}
+                                disabled={antChannelsDisabled}
+                                label="ANT+ Handlebar Remote (Ch 2 · 250 ms)"
+                                onChange={(checked) => {
+                                  if (!trainer.fecSettings) return;
+                                  void trainer
+                                    .writeFecAntChannels({
+                                      bikeSpeedEnabled: antChannels.bikeSpeedEnabled,
+                                      remoteCtrlEnabled: checked,
+                                    })
+                                    .catch(() => {});
+                                }}
+                              />
+                              <span className="md-field-hint">
+                                Default On for o-synce ANT+ remotes; Off reduces idle radio wakeups
+                                and battery draw.
+                              </span>
+                            </div>
+                          </div>
+                          <span className="md-muted" style={{ fontSize: '0.76rem' }}>
+                            <strong>ANT+ FE-C</strong> (Ch 4) stays always on as the primary
+                            config, DFU, and recovery channel.
+                          </span>
+                        </fieldset>
+                      );
+                    })()}
 
                     <fieldset
                       className="md-field-group"

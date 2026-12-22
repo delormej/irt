@@ -1,12 +1,14 @@
 /* Copyright (c) 2013 Inside Ride Technologies, LLC. All Rights Reserved.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "ant_bike_speed.h"
 #include "ant_interface.h"
 #include "ble_ant.h"
 #include "nrf_error.h"
 #include "irt_common.h"
+#include "irt_ant_channels.h"
 #include "app_error.h"
 #include "debug.h"
 
@@ -47,13 +49,85 @@ static ant_sp_page_t page = {
 		.rev_count_msb = 0
 };
 static uint8_t message_count = 0;
+static volatile uint8_t m_ch_flags = 0u;
+
+static bool ch_is_state_active(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(ANT_SP_TX_CHANNEL, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    uint8_t state = status & STATUS_CHANNEL_STATE_MASK;
+    return (state == STATUS_SEARCHING_CHANNEL) || (state == STATUS_TRACKING_CHANNEL);
+}
+
+static bool ch_is_state_closed(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(ANT_SP_TX_CHANNEL, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    uint8_t state = status & STATUS_CHANNEL_STATE_MASK;
+    return (state == STATUS_ASSIGNED_CHANNEL) || (state == STATUS_UNASSIGNED_CHANNEL);
+}
+
+static bool ch_is_state_assigned(void)
+{
+    uint8_t status = 0u;
+    if (sd_ant_channel_status_get(ANT_SP_TX_CHANNEL, &status) != NRF_SUCCESS)
+    {
+        return false;
+    }
+    return (status & STATUS_CHANNEL_STATE_MASK) == STATUS_ASSIGNED_CHANNEL;
+}
+
+static void ch_do_open(void)
+{
+    uint32_t err_code = sd_ant_channel_open(ANT_SP_TX_CHANNEL);
+    bool err_ok = (err_code == NRF_SUCCESS);
+    bool err_wrong_state = (err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE));
+    bool hw_active = err_wrong_state ? ch_is_state_active() : false;
+
+    if (!err_ok)
+    {
+        BS_LOG("[BS] open err: 0x%08lx\r\n", (unsigned long)err_code);
+    }
+
+    uint8_t flags = m_ch_flags;
+    ant_aux_ch_on_open_result(&flags, err_ok, err_wrong_state, hw_active);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+}
+
+static void ch_do_close(void)
+{
+    uint32_t err_code = sd_ant_channel_close(ANT_SP_TX_CHANNEL);
+    bool err_ok = (err_code == NRF_SUCCESS);
+    bool err_wrong_state = (err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE));
+    bool hw_closed = err_wrong_state ? ch_is_state_closed() : false;
+
+    if (!err_ok)
+    {
+        BS_LOG("[BS] close err: 0x%08lx\r\n", (unsigned long)err_code);
+    }
+
+    uint8_t flags = m_ch_flags;
+    ant_aux_ch_on_close_result(&flags, err_ok, err_wrong_state, hw_closed);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+}
 
 /**@brief	Initialize the speed channel.
  *
  */
-void ant_sp_tx_init()
+void ant_sp_tx_init(void)
 {
     uint32_t err_code;
+
+    m_ch_flags = 0u;
+    __asm__ volatile("" ::: "memory");
 
     err_code = sd_ant_channel_assign(ANT_SP_TX_CHANNEL,
                                      ANT_SP_CHANNEL_TYPE,
@@ -76,13 +150,73 @@ void ant_sp_tx_init()
     BS_LOG("[BS] ant_sp_tx_init bike speed initialized.\r\n");
 }
 
+void ant_sp_set_enabled(bool enable)
+{
+    uint8_t flags = m_ch_flags;
+    ant_aux_action_e action = ant_aux_ch_request(&flags, enable);
+    m_ch_flags = flags;
+    __asm__ volatile("" ::: "memory");
+
+    if (enable && (action == ANT_AUX_ACT_NONE) && ((flags & ANT_AUX_FLAG_CLOSING) != 0u))
+    {
+        if (ch_is_state_assigned())
+        {
+            flags = (uint8_t)(m_ch_flags & (uint8_t)~ANT_AUX_FLAG_CLOSING);
+            m_ch_flags = flags;
+            __asm__ volatile("" ::: "memory");
+            action = ANT_AUX_ACT_OPEN;
+        }
+    }
+
+    if (action == ANT_AUX_ACT_OPEN)
+    {
+        ch_do_open();
+    }
+    else if (action == ANT_AUX_ACT_CLOSE)
+    {
+        ch_do_close();
+    }
+}
+
+bool ant_sp_is_enabled(void)
+{
+    return ant_aux_ch_is_tx_ready(m_ch_flags);
+}
+
+void ant_sp_rx_handle(ant_evt_t * p_ant_evt)
+{
+    if (p_ant_evt == NULL)
+    {
+        return;
+    }
+
+    if (p_ant_evt->event == EVENT_CHANNEL_CLOSED)
+    {
+        uint8_t flags = m_ch_flags;
+        ant_aux_action_e action = ant_aux_ch_on_closed_event(&flags);
+        m_ch_flags = flags;
+        __asm__ volatile("" ::: "memory");
+        if (action == ANT_AUX_ACT_OPEN)
+        {
+            ch_do_open();
+        }
+    }
+}
+
 /**@brief	Opens the channel to start sending speed data.
  *
  */
-void ant_sp_tx_start()
+void ant_sp_tx_start(void)
 {
-	uint32_t err_code = sd_ant_channel_open(ANT_SP_TX_CHANNEL);
-	APP_ERROR_CHECK(err_code);
+    ant_sp_set_enabled(true);
+}
+
+/**@brief	Closes the channel to stop sending speed data.
+ *
+ */
+void ant_sp_tx_stop(void)
+{
+    ant_sp_set_enabled(false);
 }
 
 /**@brief	Sends the required ANT speed message.
@@ -91,6 +225,11 @@ void ant_sp_tx_start()
 uint32_t ant_sp_tx_send(uint16_t event_time_1024, uint16_t cum_rev_count)
 {
 	uint32_t err_code;
+
+	if (!ant_sp_is_enabled())
+	{
+		return NRF_SUCCESS;
+	}
 
 	// Toggle page change every 4th message.
 	if (message_count % MSG_PAGE_CHANGE == 0)
@@ -143,10 +282,12 @@ uint32_t ant_sp_tx_send(uint16_t event_time_1024, uint16_t cum_rev_count)
 			p_page[6],
 			p_page[7]); */
 
-	if (ANT_ERROR_AS_WARN(err_code))
+	if (ANT_ERROR_AS_WARN(err_code) ||
+		err_code == (NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE) ||
+		err_code == (NRF_ANT_ERROR_CHANNEL_NOT_OPENED))
 	{
+		BS_LOG("[BS] ant_sp_tx_send WARN: 0x%08lx\r\n", (unsigned long)err_code);
 		err_code = NRF_SUCCESS;
-		BS_LOG("[BS] ant_sp_tx_send WARN: %i\r\n", err_code);
 	}
 
 	message_count++;

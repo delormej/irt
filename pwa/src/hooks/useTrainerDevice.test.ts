@@ -6,6 +6,7 @@ import {
   buildBleSimulationParams,
   classifyBleDisconnectOutcome,
   executeBleMoveServoSteps,
+  executeBleWriteAntChannels,
   isBlePickerCancelledError,
   mapDisToManufacturerInfo,
   mapDisToProductInfo,
@@ -20,9 +21,11 @@ import {
   TRANSPORT_STORAGE_KEY,
   deriveTrainerCapabilities,
   resolveInitialTransportMode,
+  selectWriteFecAntChannels,
   selectWriteFecMagnetType,
   teardownActiveTransportForSwitch,
 } from './useTrainerDevice';
+import { AntPage } from '../ant/irtProtocol';
 import { mapCpsToBikePowerTelemetry } from './useBlePowerMeter';
 
 describe('resolveInitialTransportMode', () => {
@@ -865,6 +868,89 @@ describe('selectWriteFecMagnetType', () => {
       bleWrite,
     });
     await expect(disabledBle('small')).rejects.toThrow(/IRT Admin BLE/i);
+  });
+});
+
+describe('Phase 17 selectWriteFecAntChannels & executeBleWriteAntChannels', () => {
+  it('forwards to ANT+ or BLE Admin handler and fails closed when canReadWriteSettings is false', async () => {
+    const antWrite = vi.fn(async () => {});
+    const bleWrite = vi.fn(async () => {});
+    const cfg = { bikeSpeedEnabled: false, remoteCtrlEnabled: true };
+
+    const antHandler = selectWriteFecAntChannels({
+      mode: 'ant',
+      canReadWriteSettings: true,
+      antWrite,
+      bleWrite,
+    });
+    await antHandler(cfg);
+    expect(antWrite).toHaveBeenCalledWith(cfg);
+    expect(bleWrite).not.toHaveBeenCalled();
+
+    const bleHandler = selectWriteFecAntChannels({
+      mode: 'ble',
+      canReadWriteSettings: true,
+      antWrite,
+      bleWrite,
+    });
+    await bleHandler({ bikeSpeedEnabled: true, remoteCtrlEnabled: false });
+    expect(bleWrite).toHaveBeenCalledWith({ bikeSpeedEnabled: true, remoteCtrlEnabled: false });
+
+    const disabledBle = selectWriteFecAntChannels({
+      mode: 'ble',
+      canReadWriteSettings: false,
+      antWrite,
+      bleWrite,
+    });
+    await expect(disabledBle(cfg)).rejects.toThrow(/IRT Admin BLE/i);
+
+    const disabledAnt = selectWriteFecAntChannels({
+      mode: 'ant',
+      canReadWriteSettings: false,
+      antWrite,
+      bleWrite,
+    });
+    await expect(disabledAnt(cfg)).rejects.toThrow(/unavailable/i);
+  });
+
+  it('executeBleWriteAntChannels fails closed below FW 2.5.0 and refreshes Page 0xF2 immediately', async () => {
+    const sendAdminPage = vi.fn(async (_payload: Uint8Array) => {});
+    const requestAdminPage = vi.fn(async (_pageId: number) => {});
+
+    await expect(
+      executeBleWriteAntChannels({
+        config: { bikeSpeedEnabled: false, remoteCtrlEnabled: false },
+        swRevision: '2.4.1',
+        sendAdminPage,
+        requestAdminPage,
+      }),
+    ).rejects.toThrow(/2\.5\.0/);
+    expect(sendAdminPage).not.toHaveBeenCalled();
+    expect(requestAdminPage).not.toHaveBeenCalled();
+
+    await executeBleWriteAntChannels({
+      config: { bikeSpeedEnabled: true, remoteCtrlEnabled: false },
+      swRevision: '2.5.0',
+      sendAdminPage,
+      requestAdminPage,
+    });
+    expect(sendAdminPage).toHaveBeenCalledTimes(1);
+    expect(Array.from(sendAdminPage.mock.calls[0][0])).toEqual([
+      0xf0, 0x67, 0x22, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(requestAdminPage).toHaveBeenCalledWith(AntPage.IRT_SETTINGS);
+
+    const failingRead = vi.fn(async () => {
+      throw new Error('Admin timeout');
+    });
+    await expect(
+      executeBleWriteAntChannels({
+        config: { bikeSpeedEnabled: false, remoteCtrlEnabled: true },
+        swRevision: '2.5.0',
+        sendAdminPage,
+        requestAdminPage: failingRead,
+      }),
+    ).resolves.toBeUndefined();
   });
 });
 

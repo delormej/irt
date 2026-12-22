@@ -9,6 +9,7 @@ import {
   triggerJsonlDownload,
 } from '../ant/antRecorder';
 import {
+  AntChannelConfig,
   AntPage,
   BatteryStatus,
   BikePowerTelemetry,
@@ -27,6 +28,7 @@ import {
   FecWindResistance,
   IrtCalibrationMode,
   IrtExtraInfo,
+  MIN_ANT_CHANNELS_FW,
   MIN_NEG_SERVO_OFFSET_FW,
   MIN_WIND_SPEC_FW,
   ManufacturerInfo,
@@ -34,6 +36,7 @@ import {
   SpinDownUiStage,
   TrainerTelemetry,
   accumulateRollover8,
+  decodeAntChannelsFromSettings,
   decodeBatteryStatus,
   decodeBikePowerData,
   decodeBootDiagnostics,
@@ -57,6 +60,7 @@ import {
   encodeBlinkLed,
   encodeDeviceSleep,
   encodeFecCalibrationRequest,
+  encodeFecWriteAntChannels,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -71,7 +75,9 @@ import {
   encodeToggleCharger,
   encodeTrackResistance,
   encodeWindResistance,
+  isFirmwareAtLeast,
   resistanceModeToTrainerMode,
+  supportsAntChannels,
   supportsNegativeServoOffset,
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
@@ -242,9 +248,74 @@ export interface SettingsRestoreStep {
   note: string;
 }
 
+export function assertCanWriteAntChannels(swRevision?: string): void {
+  if (!supportsAntChannels(swRevision)) {
+    if (!swRevision) {
+      throw new Error(
+        `ANT+ channel configuration (0xF0:0x67:0x22) requires firmware >= ${MIN_ANT_CHANNELS_FW} (waiting for firmware version).`,
+      );
+    }
+    throw new Error(
+      `ANT+ channel configuration (0xF0:0x67:0x22) requires firmware >= ${MIN_ANT_CHANNELS_FW} (connected: v${swRevision}).`,
+    );
+  }
+}
+
+export async function executeAntWriteAntChannels(opts: {
+  config: AntChannelConfig;
+  swRevision?: string;
+  sendPayload: (payload: Uint8Array, label: string) => Promise<void>;
+  requestPage?: (payload: Uint8Array, retries: number, note: string) => Promise<unknown>;
+  verifyDelayMs?: number;
+}): Promise<void> {
+  assertCanWriteAntChannels(opts.swRevision);
+  const payload = encodeFecWriteAntChannels(opts.config);
+  await opts.sendPayload(
+    payload,
+    `Write ANT+ Channels (Speed=${opts.config.bikeSpeedEnabled ? 'On' : 'Off'}, Remote=${opts.config.remoteCtrlEnabled ? 'On' : 'Off'})`,
+  );
+  const delayMs = opts.verifyDelayMs ?? 400;
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  await opts
+    .requestPage?.(encodeRequestDataPage(AntPage.IRT_SETTINGS), 2, 'Verify 0xF2')
+    .catch(() => {});
+}
+
 export interface SettingsRestorePlan {
   steps: SettingsRestoreStep[];
   skippedMagCalForRamOnly: boolean;
+  skippedAntChannelsForRamOnly?: boolean;
+}
+
+export function formatBackupRestoreStatus(plan: SettingsRestorePlan): string | null {
+  const count = plan.steps.length;
+  const skipMag = plan.skippedMagCalForRamOnly;
+  const skipAnt = Boolean(plan.skippedAntChannelsForRamOnly);
+
+  if (count === 0) {
+    if (skipMag && skipAnt) {
+      return 'Skipped Mag Cal and ANT+ Channels: magnet_type / gap_offset and 0xF0:0x67:0x22 always persist to flash (enable Persist to Flash to restore).';
+    }
+    if (skipMag) {
+      return 'Skipped Mag Cal: magnet_type and gap_offset always persist to flash (enable Persist to Flash to restore).';
+    }
+    if (skipAnt) {
+      return 'Skipped ANT+ Channels: 0xF0:0x67:0x22 always persists to flash (enable Persist to Flash to restore).';
+    }
+    return null;
+  }
+
+  let skipSuffix = '';
+  if (skipMag && skipAnt) {
+    skipSuffix = ' (skipped Mag Cal & ANT+ Channels: these settings always persist to flash)';
+  } else if (skipMag) {
+    skipSuffix = ' (skipped Mag Cal: magnet_type / gap_offset always persist to flash)';
+  } else if (skipAnt) {
+    skipSuffix = ' (skipped ANT+ Channels: 0xF0:0x67:0x22 always persists to flash)';
+  }
+  return `Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`;
 }
 
 /**
@@ -332,7 +403,27 @@ export function planSettingsBackupRestore(
     }
   }
 
-  return { steps, skippedMagCalForRamOnly };
+  let skippedAntChannelsForRamOnly = false;
+  const shouldRestoreAntChannels =
+    backup.fec.irtSettings?.settingsFlags !== undefined &&
+    isFirmwareAtLeast(targetSwRevision, MIN_ANT_CHANNELS_FW) &&
+    isFirmwareAtLeast(backup.firmware, MIN_ANT_CHANNELS_FW);
+
+  if (shouldRestoreAntChannels) {
+    const chPayload = encodeFecWriteAntChannels(
+      decodeAntChannelsFromSettings(backup.fec.irtSettings!.settingsFlags),
+    );
+    if (persist) {
+      steps.push({
+        payload: chPayload,
+        note: 'Restore ANT+ Channels (0xF0:0x67:0x22)',
+      });
+    } else {
+      skippedAntChannelsForRamOnly = true;
+    }
+  }
+
+  return { steps, skippedMagCalForRamOnly, skippedAntChannelsForRamOnly };
 }
 
 /**
@@ -2219,6 +2310,23 @@ export function useAntDevice() {
     [sendPayload],
   );
 
+  const writeFecAntChannels = useCallback(
+    async (opts: AntChannelConfig) => {
+      try {
+        await executeAntWriteAntChannels({
+          config: opts,
+          swRevision: productInfoRef.current?.swRevision,
+          sendPayload,
+          requestPage: (payload, retries, note) =>
+            stickRef.current?.sendAcknowledged(payload, retries, note) ?? Promise.resolve(),
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sendPayload],
+  );
+
   const writeFecPowerAdjust = useCallback(
     async (opts: {
       powerMeterId: number;
@@ -2390,22 +2498,17 @@ export function useAntDevice() {
           await sendStep(step.payload, step.note);
         }
 
-        const count = plan.steps.length;
-        if (count === 0) {
-          if (plan.skippedMagCalForRamOnly) {
-            setStatusMessage(
-              'Skipped Mag Cal: magnet_type and gap_offset always persist to flash (enable Persist to Flash to restore).',
-            );
+        const status = formatBackupRestoreStatus(plan);
+        if (plan.steps.length === 0) {
+          if (status) {
+            setStatusMessage(status);
             setBusy(false);
             return;
           }
           throw new Error('No applicable settings found in backup file.');
         }
 
-        const skipSuffix = plan.skippedMagCalForRamOnly
-          ? ' (skipped Mag Cal: magnet_type / gap_offset always persist to flash)'
-          : '';
-        setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
+        setStatusMessage(status ?? 'Restored settings.');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setError(`Restore failed: ${msg}`);
@@ -2514,6 +2617,7 @@ export function useAntDevice() {
     writeFecSettings,
     writeFecGapOffset,
     writeFecMagnetType,
+    writeFecAntChannels,
     writeFecPowerAdjust,
     writeFecUserConfig,
     restoreSettingsBackup,

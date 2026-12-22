@@ -43,6 +43,7 @@
 #include "app_util_platform.h"
 #include "pstorage.h"
 #include "irt_common.h"
+#include "irt_ant_channels.h"
 #include "irt_peripheral.h"
 #include "temperature.h"
 #include "resistance.h"
@@ -565,12 +566,18 @@ static void ant_4hz_timeout_handler(void * p_context)
         ant_fec_tx_send(&m_current_state);
     }
     
-	// Send speed data.
-	ant_sp_tx_send(m_current_state.last_wheel_event_2048 / 2, 	// Requires 1/1024 time
-			(int16_t)m_current_state.accum_wheel_revs); 		// Requires truncating to 16 bits.
+	if (ant_sp_is_enabled())
+	{
+		// Send speed data.
+		ant_sp_tx_send(m_current_state.last_wheel_event_2048 / 2, 	// Requires 1/1024 time
+				(int16_t)m_current_state.accum_wheel_revs); 		// Requires truncating to 16 bits.
+	}
 
-	// Send remote control a heart beat.
-	ant_ctrl_available();
+	if (ant_ctrl_is_enabled())
+	{
+		// Send remote control a heart beat.
+		ant_ctrl_available();
+	}
 }
 
 /**@brief	Timer handler for reading sensors.
@@ -1425,6 +1432,38 @@ static void on_set_parameter(uint8_t* buffer)
 			LOG("[MAIN] on_set_parameter magnet_type:%u\r\n", mag_type);
 			magnet_init(&mp_user_profile->ca_mag_factors);
 			user_profile_store();
+			break;
+		}
+
+		case IRT_MSG_SUBPAGE_ANT_CHANNELS:
+		{
+			if (calibration_is_active())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring ant_channels during calibration.\r\n");
+				break;
+			}
+			uint8_t mask = buffer[IRT_MSG_PAGE2_DATA_INDEX];
+			if (!irt_ant_channels_mask_is_valid(mask))
+			{
+				LOG("[MAIN] on_set_parameter: Invalid ant_channels mask:0x%02x\r\n", mask);
+				break;
+			}
+			uint16_t next_settings = mp_user_profile->settings;
+			if (irt_ant_channels_apply_mask(mp_user_profile->settings, mask, &next_settings))
+			{
+				mp_user_profile->settings = next_settings;
+				uint32_t err_code = user_profile_store();
+				if (err_code != NRF_SUCCESS)
+				{
+					LOG("[MAIN] on_set_parameter: user_profile_store err:0x%08lx\r\n",
+						(unsigned long)err_code);
+				}
+				(void)err_code;
+			}
+			LOG("[MAIN] on_set_parameter ant_channels mask:0x%02x settings:0x%04x\r\n",
+				mask, mp_user_profile->settings);
+			ant_sp_set_enabled(irt_ant_sp_setting_enabled(mp_user_profile->settings));
+			ant_ctrl_set_enabled(irt_ant_ctrl_setting_enabled(mp_user_profile->settings));
 			break;
 		}
 

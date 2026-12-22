@@ -4,7 +4,9 @@
 #ifndef ANT_BIKE_SPEED_H__
 #define ANT_BIKE_SPEED_H__
 
+#include <stdbool.h>
 #include "ant_parameters.h"
+#include "ant_stack_handler_types.h"
 
 #define ANT_SP_CHANNEL_TYPE          CHANNEL_TYPE_MASTER_TX_ONLY                /**< Channel Type TX-only (0x50). */
 #define ANT_SP_DEVICE_TYPE           0x7B                                       /**< Channel ID device type. */
@@ -20,7 +22,24 @@ void ant_sp_tx_init(void);
 /**@brief	Opens the channel to start sending speed data.
  *
  */
-void ant_sp_tx_start();
+void ant_sp_tx_start(void);
+
+/**@brief	Closes the speed channel to stop sending speed data.
+ *
+ */
+void ant_sp_tx_stop(void);
+
+/**@brief	Enables or disables the ANT+ bike speed channel idempotently.
+ */
+void ant_sp_set_enabled(bool enable);
+
+/**@brief	Returns true when the bike speed channel is desired and open.
+ */
+bool ant_sp_is_enabled(void);
+
+/**@brief	Handles ANT stack events for the bike speed channel.
+ */
+void ant_sp_rx_handle(ant_evt_t * p_ant_evt);
 
 /**@brief	Sends the required ANT speed message.
  *			Determines when to send MANUF and PROD pages.

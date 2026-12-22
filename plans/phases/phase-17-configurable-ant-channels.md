@@ -1,6 +1,6 @@
 # Phase 17 (Future): Configurable ANT+ Auxiliary Channels (Bike Speed & Remote Control)
 
-**Status:** 📝 Planned *(post-`v2.4.0`)*  
+**Status:** ✅ Complete (`v2.5.0`, Audited `PASS`, verified live on `#5680` / `CE:77:86:CE:D0:FD`)  
 **Target Components:** nRF51 Firmware (`firmware/emotion/`), CLI (`cli/src/irt_cli/`), PWA (`pwa/src/`)  
 **Depends On:** BLE/ANT+ S310 coexistence fix (`sd_ant_coex_config_set()` + harmonic-free `105–120 ms, LAT=2` BLE parameters + `ANT_SP` `CHANNEL_TYPE_MASTER_TX_ONLY`)
 

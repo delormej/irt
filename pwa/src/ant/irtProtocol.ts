@@ -81,7 +81,23 @@ export const IrtSetParameterSubpage = {
   SLEEP: 27,
   GAP_OFFSET: 32,
   MAGNET_TYPE: 33,
+  ANT_CHANNELS: 34,
 } as const;
+
+export const IrtSettingFlagBit = {
+  ANT_CTRL_ENABLED: 0x04, // user_profile_t.settings bit 2
+  ANT_BIKE_SPEED_ENABLED: 0x40, // user_profile_t.settings bit 6
+} as const;
+
+export const AntChannelMaskBit = {
+  BIKE_SPEED: 0x01, // 0xF0:0x67:0x22 byte 3 bit 0
+  REMOTE_CTRL: 0x02, // 0xF0:0x67:0x22 byte 3 bit 1
+} as const;
+
+export interface AntChannelConfig {
+  bikeSpeedEnabled: boolean;
+  remoteCtrlEnabled: boolean;
+}
 
 export const SERVO_LIMITS = {
   PWM_PULSE_MIN: 699,
@@ -101,6 +117,7 @@ export const SERVO_CALIBRATION_PRESETS = [
 
 export const MIN_WIND_SPEC_FW = '2.1.5';
 export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
+export const MIN_ANT_CHANNELS_FW = '2.5.0';
 
 function parseSemverParts(version: string | undefined): [number, number, number] | null {
   if (!version) return null;
@@ -130,6 +147,17 @@ export function supportsStandardWindSpeed(swRevision?: string): boolean {
 
 export function supportsNegativeServoOffset(swRevision?: string): boolean {
   return isFirmwareAtLeast(swRevision, MIN_NEG_SERVO_OFFSET_FW);
+}
+
+export function supportsAntChannels(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_ANT_CHANNELS_FW);
+}
+
+export function decodeAntChannelsFromSettings(settingsFlags: number): AntChannelConfig {
+  return {
+    bikeSpeedEnabled: (settingsFlags & IrtSettingFlagBit.ANT_BIKE_SPEED_ENABLED) !== 0,
+    remoteCtrlEnabled: (settingsFlags & IrtSettingFlagBit.ANT_CTRL_ENABLED) !== 0,
+  };
 }
 
 export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'simulation';
@@ -1080,6 +1108,31 @@ export function encodeFecWriteMagnetType(type: 'large' | 'small'): Uint8Array {
     IrtCommand.SET_PARAMETER,
     IrtSetParameterSubpage.MAGNET_TYPE,
     type === 'small' ? 0x01 : 0x00,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode FE-C ANT+ auxiliary channel mask write via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 34 (0x22).
+ * Byte 3: bit 0 (0x01) = Bike Speed (Ch 3), bit 1 (0x02) = Handlebar Remote (Ch 2).
+ */
+export function encodeFecWriteAntChannels(opts: AntChannelConfig): Uint8Array {
+  if (typeof opts.bikeSpeedEnabled !== 'boolean' || typeof opts.remoteCtrlEnabled !== 'boolean') {
+    throw new RangeError(
+      'ANT+ channel options must be strict booleans (bikeSpeedEnabled, remoteCtrlEnabled)',
+    );
+  }
+  const mask =
+    (opts.bikeSpeedEnabled ? AntChannelMaskBit.BIKE_SPEED : 0) |
+    (opts.remoteCtrlEnabled ? AntChannelMaskBit.REMOTE_CTRL : 0);
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.ANT_CHANNELS,
+    mask,
     0xff,
     0xff,
     0xff,

@@ -7,14 +7,18 @@ import pytest
 from irt_cli.ant_transport import AntStickError
 from irt_cli.cli import _format_mag_cal, build_parser, main
 from irt_cli.protocol import (
+    ANT_CHANNEL_BIKE_SPEED_MASK,
+    ANT_CHANNEL_REMOTE_CTRL_MASK,
     IRT_CMD_BLINK_LED,
     IRT_CMD_SET_PARAMETER,
     IRT_CMD_SET_SERVO,
     IRT_CMD_TOGGLE_BG_SCAN,
+    IRT_SUBPAGE_ANT_CHANNELS,
     IRT_SUBPAGE_CHARGER,
     IRT_SUBPAGE_GAP_OFFSET,
     IRT_SUBPAGE_MAGNET_TYPE,
     IRT_SUBPAGE_SLEEP,
+    MIN_ANT_CHANNELS_FW,
     PAGE_BASIC_RESISTANCE,
     PAGE_COMMAND_STATUS,
     PAGE_FE_CAPABILITIES,
@@ -23,21 +27,28 @@ from irt_cli.protocol import (
     PAGE_IRT_MAG_CAL,
     PAGE_IRT_SETTINGS,
     PAGE_IRT_SPECIFIC,
+    PAGE_PRODUCT_INFO,
     PAGE_REQUEST_DATA,
     PAGE_SPECIFIC_TRAINER_DATA,
     PAGE_TARGET_POWER,
     PAGE_TRACK_RESISTANCE,
     PAGE_WIND_RESISTANCE,
+    SETTING_ANT_BIKE_SPEED_BIT,
+    SETTING_ANT_CTRL_BIT,
+    AntChannelConfig,
     FeCapabilities,
     IrtMagCal,
+    ProductInfo,
     TrackResistance,
     WindResistance,
+    decode_ant_channels_from_settings,
     decode_command_status,
     decode_fe_capabilities,
     decode_general_fe_data,
     decode_irt_extra_info,
     decode_irt_mag_cal,
     decode_irt_settings,
+    decode_product_info,
     decode_specific_trainer_data,
     decode_track_resistance,
     decode_wind_resistance,
@@ -45,6 +56,7 @@ from irt_cli.protocol import (
     encode_blink_led,
     encode_device_sleep,
     encode_request_data_page,
+    encode_set_ant_channels,
     encode_set_gap_offset,
     encode_set_magnet_type,
     encode_set_servo_position,
@@ -53,6 +65,7 @@ from irt_cli.protocol import (
     encode_toggle_charger,
     encode_track_resistance,
     encode_wind_resistance,
+    is_fw_at_least,
 )
 
 
@@ -991,3 +1004,103 @@ def test_cli_mag_cal_magnet_type_flows(monkeypatch, capsys):
     rc = main(["mag-cal", "--magnet-type", "small", "--set", "-50", "--timeout", "0.05"])
     assert rc == 1
     assert "magnet_type" in capsys.readouterr().err
+
+
+def test_phase17_ant_channel_constants():
+    assert IRT_SUBPAGE_ANT_CHANNELS == 34
+    assert IRT_SUBPAGE_ANT_CHANNELS == 0x22
+    assert SETTING_ANT_CTRL_BIT == 0x04
+    assert SETTING_ANT_BIKE_SPEED_BIT == 0x40
+    assert ANT_CHANNEL_BIKE_SPEED_MASK == 0x01
+    assert ANT_CHANNEL_REMOTE_CTRL_MASK == 0x02
+    assert MIN_ANT_CHANNELS_FW == (2, 5, 0)
+
+
+def test_decode_product_info():
+    # FW 2.4.1, serial 0x12345678
+    assert decode_product_info([PAGE_PRODUCT_INFO, 0xFF, 0x01, 0x24, 0x78, 0x56, 0x34, 0x12]) == (
+        ProductInfo(sw_revision="2.4.1", serial_number=0x12345678)
+    )
+    # FW 2.5.0, serial 0xFFFFFFFF (unsigned 32-bit)
+    assert decode_product_info([PAGE_PRODUCT_INFO, 0xFF, 0x00, 0x25, 0xFF, 0xFF, 0xFF, 0xFF]) == (
+        ProductInfo(sw_revision="2.5.0", serial_number=0xFFFFFFFF)
+    )
+    # Supplemental 0xFF omits patch byte (matches PWA decodeProductInfo)
+    assert decode_product_info([PAGE_PRODUCT_INFO, 0xFF, 0xFF, 0x25, 0x02, 0x00, 0x00, 0x00]) == (
+        ProductInfo(sw_revision="2.5", serial_number=2)
+    )
+    with pytest.raises(ValueError, match="at least 8 bytes"):
+        decode_product_info([PAGE_PRODUCT_INFO, 0xFF, 0x00, 0x25, 0x01, 0x00, 0x00])
+    with pytest.raises(ValueError, match="0x51"):
+        decode_product_info([0x50, 0xFF, 0x00, 0x25, 0x01, 0x00, 0x00, 0x00])
+
+
+def test_is_fw_at_least():
+    for ver in ("2.5.0", "2.5", "2.5.1", "2.6.0", "2.10.0", "3.0.0", " 2.5.0 "):
+        assert is_fw_at_least(ver) is True, f"Expected True for {ver!r}"
+
+    for ver in ("2.4.99", "2.4.1", "2.4", "1.9.9", "0.0.0"):
+        assert is_fw_at_least(ver) is False, f"Expected False for {ver!r}"
+
+    for bad in (
+        None,
+        "",
+        "   ",
+        "2",
+        "2.5.0-rc1",
+        "v2.5.0",
+        "2.5.0.1",
+        "2.5.x",
+        "2.5.0\x00",
+        "abc",
+        "2..5",
+        123,
+    ):
+        assert is_fw_at_least(bad) is False, f"Expected False for {bad!r}"  # type: ignore[arg-type]
+
+    assert is_fw_at_least("2.1.5", "2.1.5") is True
+    assert is_fw_at_least("2.1.4", "2.1.5") is False
+    assert is_fw_at_least("2.5.0", "bad") is False
+
+
+def test_decode_ant_channels_from_settings():
+    assert decode_ant_channels_from_settings(0x00) == AntChannelConfig(
+        speed_enabled=False, remote_enabled=False
+    )
+    assert decode_ant_channels_from_settings(0x04) == AntChannelConfig(
+        speed_enabled=False, remote_enabled=True
+    )
+    assert decode_ant_channels_from_settings(0x40) == AntChannelConfig(
+        speed_enabled=True, remote_enabled=False
+    )
+    assert decode_ant_channels_from_settings(0x44) == AntChannelConfig(
+        speed_enabled=True, remote_enabled=True
+    )
+    assert decode_ant_channels_from_settings(0xFF) == AntChannelConfig(
+        speed_enabled=True, remote_enabled=True
+    )
+    # All retired/reserved bits set, bits 2 and 6 cleared
+    assert decode_ant_channels_from_settings(0xBB) == AntChannelConfig(
+        speed_enabled=False, remote_enabled=False
+    )
+
+
+def test_encode_set_ant_channels():
+    assert encode_set_ant_channels(False, False) == [
+        0xF0, 0x67, 0x22, 0x00, 0xFF, 0xFF, 0xFF, 0xFF
+    ]
+    assert encode_set_ant_channels(True, False) == [
+        0xF0, 0x67, 0x22, 0x01, 0xFF, 0xFF, 0xFF, 0xFF
+    ]
+    assert encode_set_ant_channels(False, True) == [
+        0xF0, 0x67, 0x22, 0x02, 0xFF, 0xFF, 0xFF, 0xFF
+    ]
+    assert encode_set_ant_channels(True, True) == [
+        0xF0, 0x67, 0x22, 0x03, 0xFF, 0xFF, 0xFF, 0xFF
+    ]
+
+    for bad in (0, 1, "on", "off", None, []):
+        with pytest.raises((TypeError, ValueError)):
+            encode_set_ant_channels(bad, True)  # type: ignore[arg-type]
+        with pytest.raises((TypeError, ValueError)):
+            encode_set_ant_channels(True, bad)  # type: ignore[arg-type]

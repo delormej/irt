@@ -19,8 +19,10 @@
 
 #define PROFILE_VERSION					20u	            // Current version of the profile.
 
-// Legacy bits 0-6 (ACL_SLEEP, BTLE, ANT_CTRL, ANT_BP, ANT_FEC, EXTRA_INFO, BIKE_SPEED) retired;
-// user_profile_t.settings slot retained to preserve the 108-byte flash ABI.
+// Legacy bits 0, 1, 3, 4, 5 (ACL_SLEEP, BTLE, ANT_BP, ANT_FEC, EXTRA_INFO) remain retired/reserved;
+// bits 2 and 6 control the auxiliary ANT+ channels while preserving the 108-byte flash ABI.
+#define SETTING_ANT_CTRL_ENABLED		4UL				// Bit 2 (0x0004): ANT+ Remote Control (Ch 2) enabled.
+#define SETTING_ANT_BIKE_SPEED_ENABLED	64UL			// Bit 6 (0x0040): ANT+ Bike Speed (Ch 3) enabled.
 #define SETTING_ANT_TR_PAUSE_ENABLED	128UL			// ANT+ Command via button to pause Trainer Road.
 #define SETTING_INVALID					65535UL			// Max for 16 bit settings.
 

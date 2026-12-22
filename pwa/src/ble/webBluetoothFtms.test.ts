@@ -36,7 +36,10 @@ import {
 } from './webBluetoothFtms';
 import {
   AntPage,
+  decodeAntChannelsFromSettings,
+  decodeFecIrtSettings,
   decodeFecMagCal,
+  encodeFecWriteAntChannels,
   encodeFecWriteMagnetType,
 } from '../ant/irtProtocol';
 
@@ -1050,6 +1053,82 @@ describe('WebBluetoothFtmsClient', () => {
     await expect(client.sendAdminPage(encodeFecWriteMagnetType('large'))).rejects.toThrow(
       /Busy calibrating.*0x04/i,
     );
+
+    await client.disconnect();
+  });
+
+  it('Phase 17: round-trips BLE Admin 0xF0:0x67:0x22 ANT+ channel writes + 0xF2 Byte 7 readback, invalid mask, and ERR_BUSY_CALIBRATING', async () => {
+    const fixture = createEmotionV220Fixture({ includeAdmin: true });
+    let storedSettingsFlags = 0xbb | 0x44; // unrelated bits 0xBB + both channels on (0x44)
+    let busyCalibrating = false;
+    let seq = 0;
+
+    fixture.adminCmdChar.onWrite = (payload) => {
+      queueMicrotask(() => {
+        if (payload[0] === 0xf0 && payload[1] === 0x67 && payload[2] === 0x22) {
+          if (busyCalibrating) {
+            fixture.adminEvtChar.emitValue(
+              encodeAdminEvent(IRT_ADMIN_STATUS.ERR_BUSY_CALIBRATING, seq++, payload),
+            );
+            return;
+          }
+          const mask = payload[3];
+          if ((mask & ~0x03) !== 0) {
+            fixture.adminEvtChar.emitValue(
+              encodeAdminEvent(IRT_ADMIN_STATUS.ERR_INVALID_PARAM, seq++, payload),
+            );
+            return;
+          }
+          storedSettingsFlags &= ~0x44;
+          if (mask & 0x01) storedSettingsFlags |= 0x40;
+          if (mask & 0x02) storedSettingsFlags |= 0x04;
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(IRT_ADMIN_STATUS.ACK_OK, seq++, payload),
+          );
+        } else if (payload[0] === 0x46 && payload[6] === AntPage.IRT_SETTINGS) {
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(
+              IRT_ADMIN_STATUS.DATA_PAGE,
+              seq++,
+              new Uint8Array([0xf2, 0x70, 0x3d, 0xaa, 0x3a, 0x00, 0x80, storedSettingsFlags]),
+            ),
+          );
+        }
+      });
+    };
+
+    const client = new WebBluetoothFtmsClient({}, { bluetooth: fixture.bluetooth });
+    await client.connect();
+
+    const combos: Array<[boolean, boolean]> = [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ];
+    for (const [bikeSpeedEnabled, remoteCtrlEnabled] of combos) {
+      const writeRsp = await client.sendAdminPage(
+        encodeFecWriteAntChannels({ bikeSpeedEnabled, remoteCtrlEnabled }),
+      );
+      expect(writeRsp.status).toBe(IRT_ADMIN_STATUS.ACK_OK);
+
+      const readRsp = await client.requestAdminPage(AntPage.IRT_SETTINGS);
+      const settings = decodeFecIrtSettings(readRsp.page);
+      expect(settings.settingsFlags & 0xbb).toBe(0xbb);
+      expect(decodeAntChannelsFromSettings(settings.settingsFlags)).toEqual({
+        bikeSpeedEnabled,
+        remoteCtrlEnabled,
+      });
+    }
+
+    await expect(
+      client.sendAdminPage(new Uint8Array([0xf0, 0x67, 0x22, 0x04, 0xff, 0xff, 0xff, 0xff])),
+    ).rejects.toThrow(/0x03/i);
+
+    busyCalibrating = true;
+    await expect(
+      client.sendAdminPage(encodeFecWriteAntChannels({ bikeSpeedEnabled: false, remoteCtrlEnabled: false })),
+    ).rejects.toThrow(/Busy calibrating.*0x04/i);
 
     await client.disconnect();
   });

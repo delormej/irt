@@ -91,6 +91,7 @@ static bool __inline__ irt_feature_is_available(uint16_t feature)
 #define IRT_MSG_SUBPAGE_SLEEP				27u					// Put device in low-power sleep mode.
 #define IRT_MSG_SUBPAGE_GAP_OFFSET			32u					// Set magnet gap offset (0.1% units, signed int16).
 #define IRT_MSG_SUBPAGE_MAGNET_TYPE			33u					// Set magnet type (0 = large 30x10 mm, 1 = small 17x10 mm).
+#define IRT_MSG_SUBPAGE_ANT_CHANNELS		34u					// 0x22: bit0=Bike Speed (Ch3), bit1=Remote Control (Ch2).
 
 #define IRT_FIFO_SIZE		4	// Must be a power of 2: 4,16,64,256, 1024, see NRF FIFO docs.
 

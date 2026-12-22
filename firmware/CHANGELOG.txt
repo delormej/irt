@@ -1,9 +1,78 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.4.1 down to 1.15.6 (newest first)
+Releases covered: 2.5.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.5.0  (2026-12-22)  [Phase 17: Configurable ANT+ Auxiliary Channels]
+--------------------------------------------------------------------------------
+Added
+  - Phase 17 — Independently configurable & persistent ANT+ auxiliary channels
+    (Bike Speed `ANT_SP_TX_CHANNEL` Ch 3 and Handlebar Remote `ANT_CTRL_CHANNEL`
+    Ch 2) with zero flash ABI break (`PROFILE_VERSION = 20u`, 108 B
+    `user_profile_t`):
+      * Restored active-high `user_profile_t.settings` flags in
+        `libraries/user_profile.h`: `SETTING_ANT_CTRL_ENABLED` (bit 2, `0x0004`)
+        and `SETTING_ANT_BIKE_SPEED_ENABLED` (bit 6, `0x0040`). Existing rollers
+        (`0xFFFF`) boot with both channels enabled; Page `0xF2` Byte 7 already
+        broadcasts these flags and continues ignoring Byte 7 on write.
+      * Added `IRT_MSG_SUBPAGE_ANT_CHANNELS = 34u` (`0x22`) over `0xF0:0x67:0x22`
+        (`[0xF0, 0x67, 0x22, channel_mask, 0xFF, 0xFF, 0xFF, 0xFF]`, bit 0 =
+        Bike Speed, bit 1 = Remote Control, bits 2..7 reserved/rejected) on both
+        ANT+ FE-C (`main.c`) and BLE IRT Admin (`ble_irt_admin_codec.h/.c`,
+        `ble_irt_admin.c` with `STATIC_ASSERT`). Rejects writes during active
+        calibration (`ERR_BUSY_CAL = 0x04` on BLE Admin; ignored on ANT+) and
+        persists via `user_profile_store()` only when masked bits change.
+      * Added header-only `libraries/irt_ant_channels.h` mask<->settings helper
+        and 1-byte async close/open FSM (2 B total `volatile uint8_t` BSS)
+        handling S310 `EVENT_CHANNEL_CLOSED` (`0x07`) and rapid `off -> on`
+        toggles via `STATUS_ASSIGNED_CHANNEL` check.
+      * Routed `ANT_SP_TX_CHANNEL` events to `ant_sp_rx_handle()` in
+        `ble_ant.c::on_ant_evt()`, reconciled both channels from persisted
+        settings in `ble_ant_start()`, and guarded `ant_4hz_timeout_handler()`
+        in `main.c` so disabled channels issue zero ANT TX SVCs.
+      * Removed `APP_ERROR_CHECK()` on auxiliary channel open/close/TX paths in
+        `ant_bike_speed.c` and `ant_ctrl.c` (without broadening global
+        `ANT_ERROR_AS_WARN`); fixed `ant_bike_speed.c` to log `err_code` before
+        clearing it to `NRF_SUCCESS`.
+  - Companion CLI & PWA support (gated fail-closed at FW `>= 2.5.0`):
+      * CLI: `irt channels [--speed on|off] [--remote on|off] [--ant | --ble]`
+        with new minimal `irt_cli.ble_admin` client, Page `0x51` decoder, and
+        partial-write preservation (`73/73` pytest).
+      * PWA: ANT+ Auxiliary Channels switches in Settings (synced from `0xF2`
+        Byte 7), dual-transport `writeFecAntChannels()`, `SettingsReferenceCard`
+        entry, and dual-origin backup/restore gating (never emits
+        `0xF0:0x67:0x22` from pre-`2.5.0` backups or RAM-only restores;
+        `355/355` Vitest, `npm run build` clean).
+
+Verification & Artifacts
+  - Release `.bin`: `50,356 B` (`+872 B` vs `2.4.1`'s `49,484 B`; `.zip`:
+    `50,859 B`; `71,500 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `760 B` (`-8 B` vs `2.4.1`'s `768 B`: `+2 B` BSS aligned to
+    `0x20003288`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `155/155` CuTest passing (`test_ble_irt_admin` updated for
+    `0x22`, new `test_ant_channels_mask_and_settings` + `test_ant_aux_ch_fsm`);
+    debug build clean (release restored).
+  - Live hardware verification (`#5680`, `CE:77:86:CE:D0:FD`):
+      * All `smoke_test_roller.py --expect-fw 2.5.0 --test-dfu-trigger` checks
+        passed (`0xF0:0x64` `ACK_OK` flushed in `419 ms`, post-reflash `0xF4`
+        `boot=3 reason=0x04 err=0x0000`).
+      * BLE Admin guards: invalid mask `0x04` -> `ERR_INVALID_PARAM (0x03)`,
+        cal-active -> `ERR_BUSY_CAL (0x04)`, `off/off` -> `0xBB` (reserved bits
+        preserved), rapid `off -> on` clean (`0xF4` unchanged).
+      * Persistence across `SYSTEMOFF` sleep/wake verified (`0xBB` retained,
+        `0xF4 boot=1 reason=0x10 err=0x0000`).
+      * `test_ant_ble_coex.py` (`speed=off, remote=off`, no PM): **zero `d075`
+        double-slot drops** and `Rayleigh Z=0.0` across all windows (early
+        Phase A `hw_loss=0.83%`; full run: Phase A `2.0%`, Phase B BLE ON 95 s
+        `1.57%` / `peak_10s=5.0%` / `Page49 1st-shot ACK=20/21 (95.2%)`, Phase C
+        `4.0%`, `max_dt=0.5s`, `0` collisions, `0xF4 err=0x0000`).
+      * ANT+ Bike Speed (`0x7B`): `0` frames while `speed=off`; partial write
+        `irt channels --speed on --ant` -> `0xFB`, `18` frames locked in 5.0 s;
+        back-to-back `< 250 ms` ANT+ `off -> on` re-locked cleanly (`8` frames,
+        `0xF4 boot=1 err=0x0000`); restored to default `0xFF`.
 
 --------------------------------------------------------------------------------
 Version 2.4.1  (2026-12-22)  [BLE/ANT+ Coexistence Fix & Control-Path Hardening]
