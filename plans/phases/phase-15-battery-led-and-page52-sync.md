@@ -1,9 +1,10 @@
-# Phase 15 (Future) — Battery Low-LED Latch Fix, Servo-Aware Sampling & Page `0x52` Sync
+# Phase 15 — Battery Low-LED Latch Fix, Servo-Aware Sampling & Page `0x52` Sync
 
-**Status:** 📝 Planned (Future)  
+**Status:** ✅ Complete (`v2.5.1` released; both slices audited `PASS`)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Version:** TBD *(post-`v2.2.1` patch)*  
-**Target Components:** `firmware/emotion/` (`main.c`, `libraries/battery.c/.h`, `services/ant_fec.c`), `firmware/emotion_test/` (CuTest)
+**Target Version:** `v2.5.1` *(shipped)*  
+**Audits:** [Slice 01 Audit](../audits/AUDIT_phase-15-battery-led-and-page52-sync_slice-01.md) · [Slice 02 Audit](../audits/AUDIT_phase-15-battery-led-and-page52-sync_slice-02.md) · Archive: [phase-15-battery-led-and-page52-sync](../archive/phase-15-battery-led-and-page52-sync/backlog.md)  
+**Target Components:** `firmware/emotion/` (`main.c`, `libraries/battery.c/.h`, `libraries/fec_req_queue.c`, `services/ant_fec.c`), `firmware/emotion_test/` (CuTest)
 
 ---
 

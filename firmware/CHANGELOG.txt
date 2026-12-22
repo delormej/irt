@@ -1,9 +1,74 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.5.0 down to 1.15.6 (newest first)
+Releases covered: 2.5.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.5.1  (2026-12-22)  [Phase 15: Battery LED Latch Fix & Page 0x52 Sync]
+--------------------------------------------------------------------------------
+Fixed
+  - Phase 15 slice-01 — Eliminated permanent one-way `LED_BATT_LOW` /
+    `LED_BATT_WARN` red-blink latch and avoided servo-induced voltage sag on
+    battery ADC sampling (`libraries/battery.h/.c`, `main.c`):
+      * Added explicit `prior_warning` parameter to `battery_status()` with
+        small recovery hysteresis (`<= 7300 mV` enters/latches `BAT_LOW`,
+        `<= 6800 mV` enters/latches `BAT_CRITICAL`, `>= 7350 mV` clears to
+        healthy), keeping the front LED and Page `0x52` status label strictly
+        aligned 1:1. Existing `float` conversion, `* 255` fractional-volt
+        encoding, and single-sample `< 6 V` `BAT_CRITICAL` shutdown are
+        unchanged.
+      * Extracted pure host-testable `battery_warning_led_step()`,
+        `battery_warning_clear()`, `battery_defer_on_sensor_tick()`, and
+        `battery_defer_on_4hz_tick()` (compiled directly under `-DUNIT_TEST`
+        with `#ifndef UNIT_TEST` around hardware/driver sections).
+      * Added `volatile bool m_battery_warning_active` with compiler barriers
+        and re-read after `battery_status()` in `on_battery_result()` so
+        healthy recovery clears the warning back to `LED_POWER_ON` only when
+        the warning owned the front LED. Cleared warning ownership via
+        `set_front_led_override()` across all 8 repeating front-LED override
+        sites (charger status, PM search/found/timeout) and in
+        `on_power_down()`, leaving `LED_ID_BLINK` and back-LED states untouched.
+      * Moved initial boot `battery_read_start()` immediately before
+        `resistance_init()` so the ~20 µs 8-bit ADC conversion avoids boot
+        servo-move sag.
+      * Added non-blocking `pwm_is_moving()` deferral for periodic battery
+        reads on the existing 4 Hz `ant_4hz_timeout_handler()` (outside the
+        calibration branch) with a 40-tick (~10 s) starvation cap;
+        `m_battery_start_ticks` and `temperature_read()` remain unconditional.
+  - Phase 15 slice-02 — Closed the 2-part ANT+ FE-C on-demand Page `0x52`
+    request gap (`libraries/fec_req_queue.c`, `services/ant_fec.c`), matching
+    existing BLE IRT Admin parity:
+      * Added `case 82u:` (`0x52u`) to `fec_req_page_is_supported()` (allowlist
+        expanded from 11 to 12 pages; `0 B` queue RAM change).
+      * Updated `dequeue_request(const irt_context_t * p_power_meas)` to
+        dispatch `ANT_PAGE_BATTERY_STATUS` via `BatteryStatusSend()` using live
+        `p_power_meas->battery_status` (guarding `NULL` to `NRF_ERROR_NULL` and
+        completing cleanly with zero `APP_ERROR_CHECK()`). Passive
+        `count % 61 == 0` TX and `0x50`/`0x51`/neighbor pages are unchanged.
+
+Verification & Artifacts
+  - Release `.bin`: `50,600 B` (`+244 B` vs `2.5.0`'s `50,356 B`: `+204 B`
+    slice-01, `+40 B` slice-02; `.zip`: `51,103 B`; `71,256 B` under
+    `121,856 B` DFU ceiling).
+  - Free RAM: `760 B` (`+0 B` vs `2.5.0`'s `760 B`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `166/166` CuTest passing (`+7` battery, `+1` fec_req_queue,
+    `+3` ant_fec); clean debug build (`clean && debug`) passing (`text=78296,
+    data=688, bss=3672`), clean release restored in `_build/`.
+  - Live hardware verification (`#5680`, `CE:77:86:CE:D0:FD`):
+      * Flashed `IRT_V2_REV_A1_C_2_5_1.zip` over BLE DFU; all
+        `smoke_test_roller.py --expect-fw 2.5.1 --test-dfu-trigger` checks
+        passed (`ANT+ 0x51` & `BLE DIS 0x2A26` = `2.5.1`, `Admin 0x46 -> 0x52`
+        `52 FF 11 00 00 00 1D 18`, `0xF0:0x64` `ACK_OK` flushed in `299 ms`,
+        post-reflash `0xF4` `boot=3 reason=0x04 err=0x0000`, full ANT+/BLE
+        coexistence).
+      * Direct ANT+ on-demand `Req 0x52` check (outside passive slot): both
+        probes replied in `750 ms` with `52 FF 11 00 00 00 1D 18` (exact match
+        to passive `0x52` and BLE Admin `0x46 -> 0x52`).
+      * Note: `#5680` battery was at `8.11 V` (`BAT_NEW`), so recovery from a
+        live `7.37 V` / `BAT_LOW` dip was verified via host CuTest and
+        disassembly rather than induced discharge on hardware.
 
 --------------------------------------------------------------------------------
 Version 2.5.0  (2026-12-22)  [Phase 17: Configurable ANT+ Auxiliary Channels]
