@@ -7,6 +7,7 @@ import {
 } from '../ant/irtProtocol';
 import { ActiveDevice, DeviceConnectionState, useAntDevice } from './useAntDevice';
 import { useBleFtmsDevice } from './useBleFtmsDevice';
+import { useBlePowerMeter } from './useBlePowerMeter';
 
 export type TransportMode = 'ant' | 'ble';
 
@@ -124,6 +125,10 @@ export async function teardownActiveTransportForSwitch(opts: {
     disconnect: () => Promise<void>;
     stopRecording: () => Promise<void>;
   };
+  blePm?: {
+    connectionState: DeviceConnectionState;
+    disconnect: () => Promise<void>;
+  };
 }): Promise<void> {
   if (opts.currentMode === 'ant') {
     if (opts.ant.stickConnected) {
@@ -136,10 +141,15 @@ export async function teardownActiveTransportForSwitch(opts: {
         await opts.ant.stopRecording();
       }
     }
-  } else if (opts.ble.connectionState !== 'disconnected' || opts.ble.recording) {
-    await opts.ble.disconnect();
-    if (opts.ble.recording) {
-      await opts.ble.stopRecording();
+  } else {
+    if (opts.ble.connectionState !== 'disconnected' || opts.ble.recording) {
+      await opts.ble.disconnect();
+      if (opts.ble.recording) {
+        await opts.ble.stopRecording();
+      }
+    }
+    if (opts.blePm && opts.blePm.connectionState !== 'disconnected') {
+      await opts.blePm.disconnect();
     }
   }
 }
@@ -166,6 +176,40 @@ function saveTransportMode(mode: TransportMode): void {
 export function useTrainerDevice() {
   const ant = useAntDevice();
   const ble = useBleFtmsDevice();
+  const blePm = useBlePowerMeter({
+    excludeDeviceId: ble.deviceId,
+    onGattLog: ble.recordExternalBleEvent,
+  });
+
+  const prevBlePmStateRef = useRef<DeviceConnectionState>('disconnected');
+  useEffect(() => {
+    ble.setExternalPowerMeter(
+      blePm.connectionState === 'connected' ? blePm.activeDevice : null,
+    );
+    const prev = prevBlePmStateRef.current;
+    prevBlePmStateRef.current = blePm.connectionState;
+    if (prev !== blePm.connectionState && ble.recording) {
+      if (blePm.connectionState === 'connected') {
+        ble.recordMarker('ble_pm_connected', {
+          ...(blePm.deviceName ? { deviceName: blePm.deviceName } : {}),
+          ...(blePm.activeDevice ? { deviceId: blePm.activeDevice.deviceId } : {}),
+          ...(blePm.batteryPct !== null ? { batteryPct: blePm.batteryPct } : {}),
+        });
+      } else if (prev === 'connected') {
+        ble.recordMarker('ble_pm_disconnected', {
+          reason: blePm.connectionState,
+        });
+      }
+    }
+  }, [
+    ble.recording,
+    ble.recordMarker,
+    ble.setExternalPowerMeter,
+    blePm.activeDevice,
+    blePm.batteryPct,
+    blePm.connectionState,
+    blePm.deviceName,
+  ]);
 
   const [transportMode, setTransportMode] = useState<TransportMode>(() =>
     resolveInitialTransportMode({
@@ -207,6 +251,7 @@ export function useTrainerDevice() {
           currentMode: transportMode,
           ant,
           ble,
+          blePm,
         });
         setTransportMode(next);
         saveTransportMode(next);
@@ -217,7 +262,7 @@ export function useTrainerDevice() {
         setSwitching(false);
       }
     },
-    [ant, ble, showSwitchToast, transportMode],
+    [ant, ble, blePm, showSwitchToast, transportMode],
   );
 
   const prepareForBleDfu = useCallback(async () => {
@@ -324,10 +369,14 @@ export function useTrainerDevice() {
 
     ant,
     ble,
+    blePm,
 
     isConnected,
     activeDevice,
     deviceConnectionState,
+    powerMeterDevice: isBle ? blePm.activeDevice : ant.powerMeterDevice,
+    powerMeterConnectionState: isBle ? blePm.connectionState : ant.powerMeterConnectionState,
+    powerMeterTelemetry: isBle ? blePm.telemetry : ant.powerMeterTelemetry,
     busy: switching || (isBle ? ble.busy : ant.busy),
     statusMessage: switchStatusToast ?? (isBle ? ble.statusMessage : ant.statusMessage),
     error: isBle ? ble.error : ant.error,

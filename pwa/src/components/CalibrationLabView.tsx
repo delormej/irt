@@ -1007,7 +1007,7 @@ export function CalibrationLabView({
                   ? 'Searching…'
                   : 'Disconnected'}
             </span>
-            {hasExtraInfo && (
+            {(hasExtraInfo || pmConnected) && (
               <span className={`md-chip ${pmConnected ? 'tertiary' : 'warn'}`}>
                 Reference PM:{' '}
                 {pmConnected
@@ -1078,6 +1078,18 @@ export function CalibrationLabView({
             </button>
           </div>
         </div>
+
+        {isBle && pmConnected && !canReadWriteSettings && (
+          <div className="md-banner info" role="status">
+            <span className="md-banner-icon">
+              <InfoIcon size={18} />
+            </span>
+            <span>
+              <strong>App-side comparison only:</strong> Ensure your roller isn&apos;t also paired
+              to this power meter over ANT+ during standalone accuracy sweeps.
+            </span>
+          </div>
+        )}
 
         {hasExtraInfo && !pmConnected && (
           <div className="md-banner warn">
@@ -1721,7 +1733,7 @@ export function CalibrationLabView({
               <span className="md-unit"> W</span>
             </div>
             <div className="md-metric-sub">
-              {hasExtraInfo && wattsDelta !== null
+              {wattsDelta !== null
                 ? `PM Δ ${wattsDelta >= 0 ? '+' : ''}${wattsDelta} W`
                 : isBle
                   ? 'BLE FTMS power'
@@ -1792,23 +1804,40 @@ export function CalibrationLabView({
               </div>
             </>
           ) : (
-            <div className="md-metric">
-              <div className="md-metric-label">Resistance / Mode</div>
-              <div className="md-metric-value md-cal-metric-xl tone-warning">
-                {telemetry.resistancePct !== undefined
-                  ? `${Math.round(telemetry.resistancePct)}%`
-                  : '—'}
+            <>
+              {pmConnected && (
+                <div className="md-metric">
+                  <div className="md-metric-label">Reference PM Watts</div>
+                  <div className="md-metric-value md-cal-metric-xl tone-tertiary">
+                    {powerMeterTelemetry?.instantPowerW !== undefined
+                      ? powerMeterTelemetry.instantPowerW
+                      : '—'}
+                    <span className="md-unit"> W</span>
+                  </div>
+                  <div className="md-metric-sub">
+                    Cadence:{' '}
+                    {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
+                  </div>
+                </div>
+              )}
+              <div className="md-metric">
+                <div className="md-metric-label">Resistance / Mode</div>
+                <div className="md-metric-value md-cal-metric-xl tone-warning">
+                  {telemetry.resistancePct !== undefined
+                    ? `${Math.round(telemetry.resistancePct)}%`
+                    : '—'}
+                </div>
+                <div className="md-metric-sub">
+                  {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
+                    ? `BLE FTMS · ERG ${effectiveTargetPowerW} W`
+                    : currentStep?.targetGradePct !== undefined
+                      ? `BLE FTMS · SIM ${formatGradePct(currentStep.targetGradePct)}`
+                      : currentStep?.targetBasicPct !== undefined
+                        ? `BLE FTMS · Basic ${formatBasicPct(currentStep.targetBasicPct)}`
+                        : 'BLE FTMS'}
+                </div>
               </div>
-              <div className="md-metric-sub">
-                {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
-                  ? `BLE FTMS · ERG ${effectiveTargetPowerW} W`
-                  : currentStep?.targetGradePct !== undefined
-                    ? `BLE FTMS · SIM ${formatGradePct(currentStep.targetGradePct)}`
-                    : currentStep?.targetBasicPct !== undefined
-                      ? `BLE FTMS · Basic ${formatBasicPct(currentStep.targetBasicPct)}`
-                      : 'BLE FTMS'}
-              </div>
-            </div>
+            </>
           )}
         </div>
       </section>

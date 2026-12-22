@@ -235,6 +235,7 @@ interface RideViewProps {
   powerMeterDevice?: ActiveDevice | null;
   powerMeterConnectionState?: DeviceConnectionState;
   powerMeterTelemetry?: BikePowerTelemetry | null;
+  powerMeterLabel?: string;
   busy: boolean;
   screenAwake?: boolean;
   extraInfo: IrtExtraInfo | null;
@@ -294,6 +295,7 @@ export function RideView({
   powerMeterDevice = null,
   powerMeterConnectionState = 'disconnected',
   powerMeterTelemetry = null,
+  powerMeterLabel,
   busy,
   screenAwake = false,
   extraInfo,
@@ -353,9 +355,11 @@ export function RideView({
     powerMeterConnectionState,
   });
   const cadenceSub = !hasExtraInfo
-    ? cadence.cadenceRpm !== null
-      ? 'BLE FTMS'
-      : 'No cadence sensor'
+    ? cadence.source === 'pm'
+      ? 'BLE PM'
+      : cadence.cadenceRpm !== null
+        ? 'BLE FTMS'
+        : 'No cadence sensor'
     : cadence.source === 'pm'
       ? extraInfo?.powerMeterConnected
         ? 'PM: Connected'
@@ -507,7 +511,9 @@ export function RideView({
           {powerMeterDevice && (
             <div className="md-metric pm-card">
               <div className="md-metric-label">
-                Power Meter (ID {powerMeterDevice.deviceId || 'Any'})
+                {powerMeterLabel
+                  ? `Power Meter (${powerMeterLabel})`
+                  : `Power Meter (ID ${powerMeterDevice.deviceId || 'Any'})`}
               </div>
               <div className="md-metric-value hero">
                 {powerMeterTelemetry?.instantPowerW !== undefined
@@ -519,7 +525,11 @@ export function RideView({
                 {powerMeterConnectionState === 'connected' &&
                 powerMeterTelemetry?.instantPowerW !== undefined &&
                 telemetry.instantPowerW !== undefined
-                  ? `Δ ${powerMeterTelemetry.instantPowerW - telemetry.instantPowerW >= 0 ? '+' : ''}${powerMeterTelemetry.instantPowerW - telemetry.instantPowerW} W vs Roller`
+                  ? `Δ ${powerMeterTelemetry.instantPowerW - telemetry.instantPowerW >= 0 ? '+' : ''}${powerMeterTelemetry.instantPowerW - telemetry.instantPowerW} W vs Roller${
+                      powerMeterTelemetry.pedalPowerPct !== undefined
+                        ? ` · ${powerMeterTelemetry.pedalPowerRight === false ? 'L ' : ''}${Math.round(powerMeterTelemetry.pedalPowerPct)}%`
+                        : ''
+                    }`
                   : powerMeterConnectionState === 'searching'
                     ? 'Searching…'
                     : powerMeterConnectionState === 'lost'

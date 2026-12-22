@@ -20,6 +20,7 @@ import {
   resolveInitialTransportMode,
   teardownActiveTransportForSwitch,
 } from './useTrainerDevice';
+import { mapCpsToBikePowerTelemetry } from './useBlePowerMeter';
 
 describe('resolveInitialTransportMode', () => {
   it('honors saved preference when valid and supported', () => {
@@ -704,5 +705,112 @@ describe('teardownActiveTransportForSwitch', () => {
 
     expect(antDisconnectStick).toHaveBeenCalledTimes(1);
     expect(antStopRecording).not.toHaveBeenCalled();
+  });
+
+  it('disconnects external BLE power meter cleanly when switching BLE -> ANT+ without touching ANT+', async () => {
+    const bleDisconnect = vi.fn(async () => {});
+    const blePmDisconnect = vi.fn(async () => {});
+    const antDisconnectStick = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ble',
+      ant: {
+        stickConnected: false,
+        activeDevice: null,
+        recording: false,
+        disconnectStick: antDisconnectStick,
+        disconnectDevice: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+      ble: {
+        connectionState: 'disconnected',
+        recording: false,
+        disconnect: bleDisconnect,
+        stopRecording: vi.fn(async () => {}),
+      },
+      blePm: {
+        connectionState: 'connected',
+        disconnect: blePmDisconnect,
+      },
+    });
+
+    expect(bleDisconnect).not.toHaveBeenCalled();
+    expect(blePmDisconnect).toHaveBeenCalledTimes(1);
+    expect(antDisconnectStick).not.toHaveBeenCalled();
+  });
+
+  it('does not disconnect BLE power meter when switching ANT+ -> BLE', async () => {
+    const blePmDisconnect = vi.fn(async () => {});
+    const antDisconnectStick = vi.fn(async () => {});
+
+    await teardownActiveTransportForSwitch({
+      currentMode: 'ant',
+      ant: {
+        stickConnected: true,
+        activeDevice: null,
+        recording: false,
+        disconnectStick: antDisconnectStick,
+        disconnectDevice: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+      ble: {
+        connectionState: 'disconnected',
+        recording: false,
+        disconnect: vi.fn(async () => {}),
+        stopRecording: vi.fn(async () => {}),
+      },
+      blePm: {
+        connectionState: 'connected',
+        disconnect: blePmDisconnect,
+      },
+    });
+
+    expect(antDisconnectStick).toHaveBeenCalledTimes(1);
+    expect(blePmDisconnect).not.toHaveBeenCalled();
+  });
+});
+
+describe('mapCpsToBikePowerTelemetry', () => {
+  it('maps CPS power, crank cadence, and left-reference pedal balance cleanly', () => {
+    expect(
+      mapCpsToBikePowerTelemetry({
+        data: {
+          flags: 0x0023,
+          instantPowerW: 260,
+          pedalPowerBalancePct: 48.5,
+          pedalPowerBalanceRef: 'left',
+          cumulativeCrankRevs: 0x0123,
+          lastCrankEventTime1024: 4096,
+        },
+        eventCount: 257,
+        cadenceRpm: 92,
+      }),
+    ).toEqual({
+      page: 0x10,
+      eventCount: 1,
+      instantPowerW: 260,
+      cadenceRpm: 92,
+      pedalPowerPct: 48.5,
+      pedalPowerRight: false,
+      crankTicks: 0x23,
+    });
+
+    expect(
+      mapCpsToBikePowerTelemetry({
+        data: {
+          flags: 0x0001,
+          instantPowerW: 180,
+          pedalPowerBalancePct: 50,
+          pedalPowerBalanceRef: 'unknown',
+        },
+        eventCount: 5,
+        cadenceRpm: null,
+      }),
+    ).toEqual({
+      page: 0x10,
+      eventCount: 5,
+      instantPowerW: 180,
+      pedalPowerPct: 50,
+    });
   });
 });

@@ -277,6 +277,7 @@ export function App() {
   const trainer = useTrainerDevice();
   const ant = trainer.ant;
   const ble = trainer.ble;
+  const blePm = trainer.blePm;
   const caps = trainer.capabilities;
   const isBleMode = trainer.transportMode === 'ble';
   const isBleConnected = ble.connectionState === 'connected';
@@ -1050,6 +1051,11 @@ export function App() {
                   : 'Control Lost'
             })`
           : ble.connectionState,
+        ...(blePm.connectionState !== 'disconnected'
+          ? [
+              `PM ${blePm.deviceName ?? 'BLE CPS'} (${blePm.connectionState})`,
+            ]
+          : []),
       ]
     : [ant.stickName];
   if (!isBleMode && ant.activeDevice) {
@@ -1066,6 +1072,140 @@ export function App() {
 
   const canRecord = (!isBleMode && ant.stickConnected) || (isBleMode && isBleConnected);
   const bleControlsLocked = isBleMode && (!isBleConnected || !ble.ftmsSupported || !ble.hasControl);
+
+  const renderBlePowerMeterTile = () => (
+    <div
+      className={`md-setup-tile ${
+        blePm.connectionState === 'connected'
+          ? 'tone-pm'
+          : blePm.connectionState === 'searching'
+            ? 'tone-warn'
+            : blePm.connectionState === 'lost'
+              ? 'tone-danger'
+              : 'empty'
+      }`}
+    >
+      <div className="md-setup-tile-top">
+        <div className="md-list-leading">
+          <span className="md-list-avatar pm">
+            <BoltIcon size={20} />
+          </span>
+          <div className="md-list-text">
+            <span className="md-list-headline">
+              {blePm.deviceName ?? 'External Power Meter (BLE CPS)'}
+            </span>
+            <span className="md-list-supporting">
+              {blePm.connectionState === 'connected' ? (
+                <>
+                  {blePm.telemetry?.cadenceRpm !== undefined && (
+                    <span>{blePm.telemetry.cadenceRpm} rpm</span>
+                  )}
+                  {blePm.telemetry?.cadenceRpm !== undefined &&
+                    blePm.batteryPct !== null && <span>·</span>}
+                  {blePm.batteryPct !== null && <span>Battery {blePm.batteryPct}%</span>}
+                  {blePm.telemetry?.cadenceRpm === undefined &&
+                    blePm.batteryPct === null && (
+                      <span>App-side comparison &amp; logging</span>
+                    )}
+                </>
+              ) : blePm.connectionState === 'searching' ? (
+                <span>Choose your bike power meter (not E-Motion)…</span>
+              ) : blePm.connectionState === 'lost' ? (
+                <span>Connection lost — spin cranks to wake</span>
+              ) : (
+                <span>
+                  Pick your bike power meter (e.g., SRAM/Quarq — not E-Motion)
+                </span>
+              )}
+            </span>
+          </div>
+        </div>
+        <div className="md-row">
+          {blePm.connectionState === 'connected' &&
+          blePm.telemetry?.instantPowerW !== undefined ? (
+            <span className="md-setup-watts mono">
+              {blePm.telemetry.instantPowerW} W
+            </span>
+          ) : (
+            <span
+              className={`md-chip sm ${
+                blePm.connectionState === 'connected'
+                  ? 'tertiary'
+                  : blePm.connectionState === 'searching'
+                    ? 'warn'
+                    : blePm.connectionState === 'lost'
+                      ? 'danger'
+                      : 'neutral'
+              }`}
+            >
+              {blePm.connectionState === 'connected'
+                ? 'Connected'
+                : blePm.connectionState === 'searching'
+                  ? 'Searching…'
+                  : blePm.connectionState === 'lost'
+                    ? 'No signal'
+                    : 'Optional'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {blePm.error && (
+        <span className="md-usb-card-error" role="alert">
+          {blePm.error}
+        </span>
+      )}
+
+      <div className="md-setup-tile-actions">
+        {blePm.connectionState === 'connected' && (
+          <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+            App-side only · ANT+ head unit still works
+          </span>
+        )}
+        {blePm.connectionState === 'connected' || blePm.connectionState === 'lost' ? (
+          <div className="md-row md-push-end">
+            {blePm.connectionState === 'lost' && (
+              <button
+                type="button"
+                className="md-btn md-btn-filled sm"
+                disabled={blePm.busy}
+                onClick={() => void blePm.connect()}
+              >
+                Reconnect
+              </button>
+            )}
+            <button
+              type="button"
+              className="md-btn md-btn-outlined sm"
+              disabled={blePm.busy}
+              onClick={() => void blePm.disconnect()}
+            >
+              Disconnect
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="md-btn md-btn-tonal sm md-push-end"
+            disabled={blePm.busy || blePm.connectionState === 'searching'}
+            onClick={() => void blePm.connect()}
+          >
+            {blePm.busy || blePm.connectionState === 'searching' ? (
+              <>
+                <span className="md-spinner sm" aria-hidden="true" />
+                Connecting…
+              </>
+            ) : (
+              <>
+                <BoltIcon size={16} />
+                Connect Power Meter (BLE)
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   const renderTransportSwitcher = () => (
     <div className="md-segmented" role="group" aria-label="Trainer transport mode">
@@ -1140,31 +1280,56 @@ export function App() {
 
         <div className="md-rail-footer">
           {isBleMode ? (
-            ble.connectionState !== 'disconnected' && (
+            (ble.connectionState !== 'disconnected' ||
+              blePm.connectionState !== 'disconnected') && (
               <div className="md-rail-status-card">
-                <div className="md-rail-status-row">
-                  <span className={`md-status-dot ${connPillTone}`} />
-                  <span>{ble.deviceName ?? 'E-Motion'}</span>
-                </div>
-                {isBleConnected && (
+                {ble.connectionState !== 'disconnected' && (
+                  <>
+                    <div className="md-rail-status-row">
+                      <span className={`md-status-dot ${connPillTone}`} />
+                      <span>{ble.deviceName ?? 'E-Motion'}</span>
+                    </div>
+                    {isBleConnected && (
+                      <div className="md-rail-status-row">
+                        <span
+                          className={`md-status-dot ${
+                            ble.ftmsSupported && ble.hasControl ? 'ok' : 'warn'
+                          }`}
+                        />
+                        <span>
+                          {!ble.ftmsSupported
+                            ? 'CPS Read-Only'
+                            : ble.hasControl
+                              ? 'Control Granted'
+                              : 'Control Lost'}
+                        </span>
+                      </div>
+                    )}
+                    {isBleConnected && trainer.productInfo?.swRevision && (
+                      <div className="md-rail-status-row">
+                        <span className="md-muted">FW v{trainer.productInfo.swRevision}</span>
+                      </div>
+                    )}
+                  </>
+                )}
+                {blePm.connectionState !== 'disconnected' && (
                   <div className="md-rail-status-row">
                     <span
                       className={`md-status-dot ${
-                        ble.ftmsSupported && ble.hasControl ? 'ok' : 'warn'
+                        blePm.connectionState === 'connected'
+                          ? 'ok'
+                          : blePm.connectionState === 'searching'
+                            ? 'warn'
+                            : 'danger'
                       }`}
                     />
                     <span>
-                      {!ble.ftmsSupported
-                        ? 'CPS Read-Only'
-                        : ble.hasControl
-                          ? 'Control Granted'
-                          : 'Control Lost'}
+                      {blePm.deviceName ?? 'BLE PM'}
+                      {blePm.connectionState === 'connected' &&
+                      blePm.telemetry?.instantPowerW !== undefined
+                        ? ` · ${blePm.telemetry.instantPowerW} W`
+                        : ''}
                     </span>
-                  </div>
-                )}
-                {isBleConnected && trainer.productInfo?.swRevision && (
-                  <div className="md-rail-status-row">
-                    <span className="md-muted">FW v{trainer.productInfo.swRevision}</span>
                   </div>
                 )}
               </div>
@@ -1333,6 +1498,13 @@ export function App() {
                     {isBleConnected && ble.ftmsSupported && !ble.hasControl && (
                       <span className="md-conn-pill-extra">· No Ctrl</span>
                     )}
+                    {blePm.connectionState === 'connected' &&
+                      activeTab !== 'ride' &&
+                      blePm.telemetry?.instantPowerW !== undefined && (
+                        <span className="md-conn-pill-extra">
+                          · PM {blePm.telemetry.instantPowerW} W
+                        </span>
+                      )}
                   </>
                 ) : (
                   <>
@@ -1495,6 +1667,14 @@ export function App() {
                             {ble.hasControl ? 'Control Granted' : 'Control Lost'}
                           </span>
                         )}
+                        {blePm.connectionState === 'connected' && (
+                          <span className="md-chip sm tertiary">
+                            PM
+                            {blePm.telemetry?.instantPowerW !== undefined
+                              ? ` · ${blePm.telemetry.instantPowerW} W`
+                              : ''}
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
@@ -1582,6 +1762,7 @@ export function App() {
                       (close Zwift/TrainerRoad/other apps) and stops BLE advertising after 180 s
                       idle — wake by spinning or pressing a button.
                     </p>
+                    {renderBlePowerMeterTile()}
                   </div>
                 ) : (
                   <div className="md-scan-panel">
@@ -1682,6 +1863,13 @@ export function App() {
                         </span>
                       </div>
                     )}
+
+                    {renderBlePowerMeterTile()}
+                    <p className="md-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+                      External PM not appearing? Wake by spinning the cranks; close SRAM AXS or
+                      other BLE apps connected to the PM (ANT+ bike computers continue receiving
+                      normally).
+                    </p>
                   </div>
                 )}
               </section>
@@ -2461,9 +2649,9 @@ export function App() {
                   bleHasControl={!isBleMode || ble.hasControl}
                   activeDevice={trainer.activeDevice}
                   connectionState={trainer.deviceConnectionState}
-                  powerMeterDevice={null}
-                  powerMeterConnectionState="disconnected"
-                  powerMeterTelemetry={null}
+                  powerMeterDevice={trainer.powerMeterDevice}
+                  powerMeterConnectionState={trainer.powerMeterConnectionState}
+                  powerMeterTelemetry={trainer.powerMeterTelemetry}
                   busy={trainer.busy}
                   screenAwake={wakeLock.active}
                   recording={trainer.recording}
@@ -2598,9 +2786,9 @@ export function App() {
                           bleHasControl={!isBleMode || ble.hasControl}
                           activeDevice={trainer.activeDevice}
                           connectionState={trainer.deviceConnectionState}
-                          powerMeterDevice={isBleMode ? null : ant.powerMeterDevice}
-                          powerMeterConnectionState={isBleMode ? 'disconnected' : ant.powerMeterConnectionState}
-                          powerMeterTelemetry={isBleMode ? null : ant.powerMeterTelemetry}
+                          powerMeterDevice={trainer.powerMeterDevice}
+                          powerMeterConnectionState={trainer.powerMeterConnectionState}
+                          powerMeterTelemetry={trainer.powerMeterTelemetry}
                           busy={trainer.busy}
                           screenAwake={wakeLock.active}
                           recording={trainer.recording}
@@ -2646,9 +2834,10 @@ export function App() {
               transportMode={trainer.transportMode}
               activeDevice={trainer.activeDevice}
               connectionState={trainer.deviceConnectionState}
-              powerMeterDevice={isBleMode ? null : ant.powerMeterDevice}
-              powerMeterConnectionState={isBleMode ? 'disconnected' : ant.powerMeterConnectionState}
-              powerMeterTelemetry={isBleMode ? null : ant.powerMeterTelemetry}
+              powerMeterDevice={trainer.powerMeterDevice}
+              powerMeterConnectionState={trainer.powerMeterConnectionState}
+              powerMeterTelemetry={trainer.powerMeterTelemetry}
+              powerMeterLabel={isBleMode ? (blePm.deviceName ?? undefined) : undefined}
               busy={trainer.busy}
               screenAwake={wakeLock.active}
               extraInfo={trainer.extraInfo}

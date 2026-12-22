@@ -14,6 +14,8 @@ import {
   FTMS_STOP_PAUSE,
   FTMS_WHEEL_CIRCUMFERENCE_MAX_MM,
   FTMS_WHEEL_CIRCUMFERENCE_MIN_MM,
+  computeCadenceFromCrankRevs,
+  decodeBatteryLevel,
   decodeCyclingPowerMeasurement,
   decodeDisCharacteristic,
   decodeFtmsControlResponse,
@@ -32,6 +34,7 @@ import {
   encodeTargetResistance,
   encodeWheelCircumference,
   formatHexBytes,
+  formatPowerMeterDeviceId,
   formatShortUuid,
 } from './bleFtmsProtocol';
 
@@ -457,10 +460,111 @@ describe('bleFtmsProtocol — Generic FTMS Table 4.9, CPS 0x2A63, DIS 0x180A & F
     ).toEqual({
       flags: 0x0015,
       instantPowerW: 250,
+      pedalPowerBalancePct: 50,
+      pedalPowerBalanceRef: 'unknown',
       cumulativeWheelRevs: 5,
       lastWheelEventTime2048: 2048,
     });
     expect(() => decodeCyclingPowerMeasurement(bytes(0x00, 0x00))).toThrow(RangeError);
+  });
+
+  it('Phase 10E: decodes Quarq / SRAM RED 0x2A63 balance, torque skip, wheel & crank revs, and truncations', () => {
+    // Quarq-style power + crank revs only: flags=0x0020, power=235 W (0x00EB), crankRevs=1234 (0x04D2), lastTime=20480 (0x5000)
+    expect(
+      decodeCyclingPowerMeasurement(bytes(0x20, 0x00, 0xeb, 0x00, 0xd2, 0x04, 0x00, 0x50)),
+    ).toEqual({
+      flags: 0x0020,
+      instantPowerW: 235,
+      cumulativeCrankRevs: 1234,
+      lastCrankEventTime1024: 20480,
+    });
+
+    // Balance (left ref, 49.5% -> 99 = 0x63) + power only: flags=0x0003
+    expect(decodeCyclingPowerMeasurement(bytes(0x03, 0x00, 0xc8, 0x00, 0x63))).toEqual({
+      flags: 0x0003,
+      instantPowerW: 200,
+      pedalPowerBalancePct: 49.5,
+      pedalPowerBalanceRef: 'left',
+    });
+
+    // Negative sint16 power + balance (left) + torque (2B skipped) + wheel (6B) + crank (4B): flags=0x0037
+    expect(
+      decodeCyclingPowerMeasurement(
+        bytes(
+          0x37, 0x00, // flags
+          0xfe, 0xff, // power = -2 W
+          0x66, // balance = 102 * 0.5 = 51.0% (left)
+          0xaa, 0xbb, // accum torque (skipped)
+          0x01, 0x00, 0x00, 0x00, 0x00, 0x04, // wheel revs=1, time=1024
+          0xff, 0xff, 0x80, 0x02, // crank revs=65535, time=640
+        ),
+      ),
+    ).toEqual({
+      flags: 0x0037,
+      instantPowerW: -2,
+      pedalPowerBalancePct: 51,
+      pedalPowerBalanceRef: 'left',
+      cumulativeWheelRevs: 1,
+      lastWheelEventTime2048: 1024,
+      cumulativeCrankRevs: 65535,
+      lastCrankEventTime1024: 640,
+    });
+
+    // Truncated optional fields fail safely without reading past buffer bounds
+    expect(decodeCyclingPowerMeasurement(bytes(0x01, 0x00, 0x64, 0x00))).toEqual({
+      flags: 0x0001,
+      instantPowerW: 100,
+    });
+    expect(decodeCyclingPowerMeasurement(bytes(0x24, 0x00, 0x64, 0x00, 0x01))).toEqual({
+      flags: 0x0024,
+      instantPowerW: 100,
+    });
+    expect(decodeCyclingPowerMeasurement(bytes(0x20, 0x00, 0x64, 0x00, 0x01, 0x00))).toEqual({
+      flags: 0x0020,
+      instantPowerW: 100,
+    });
+  });
+
+  it('Phase 10E: computes rollover-safe crank cadence, coast timeout, spike rejection & battery level', () => {
+    // First packet initializes baseline with no bogus RPM spike
+    const r0 = computeCadenceFromCrankRevs(null, 100, 1000, 10_000);
+    expect(r0.cadenceRpm).toBeNull();
+
+    // Steady 90 rpm: 1 rev in 683 ticks (60 * 1024 / 683 = 89.956 -> 90)
+    const r1 = computeCadenceFromCrankRevs(r0.state, 101, 1683, 10_667);
+    expect(r1.cadenceRpm).toBe(90);
+
+    // Zero delta before 3 s retains previous valid cadence
+    const rHold = computeCadenceFromCrankRevs(r1.state, 101, 1683, 13_000);
+    expect(rHold.cadenceRpm).toBe(90);
+
+    // Zero delta at/after 3 s drops cleanly to 0 (coasting)
+    const rCoast = computeCadenceFromCrankRevs(rHold.state, 101, 1683, 13_700);
+    expect(rCoast.cadenceRpm).toBe(0);
+
+    // uint16 rollover on both crank revs (65535 -> 1 = 2 revs) and time (65000 -> 830 = 1366 ticks -> ~90 rpm)
+    const rWrapBase = computeCadenceFromCrankRevs(null, 65535, 65000, 20_000);
+    const rWrap = computeCadenceFromCrankRevs(rWrapBase.state, 1, 830, 21_334);
+    expect(rWrap.cadenceRpm).toBe(90);
+
+    // Implausible spike (> 250 rpm) is ignored and retains prior valid cadence
+    const rSpike = computeCadenceFromCrankRevs(r1.state, 105, 1783, 10_800);
+    expect(rSpike.cadenceRpm).toBe(90);
+    expect(rSpike.state.prevRevs).toBe(105);
+
+    // Battery level decode
+    expect(decodeBatteryLevel(bytes(87))).toBe(87);
+    expect(decodeBatteryLevel(bytes(150))).toBe(100);
+    expect(() => decodeBatteryLevel(bytes())).toThrow(RangeError);
+
+    // Deterministic power meter display ID
+    expect(formatPowerMeterDeviceId('dev-a', { serialNumber: 40894 })).toBe(40894);
+    expect(formatPowerMeterDeviceId('dev-a', { serialNumber: 0 })).toBe(
+      formatPowerMeterDeviceId('dev-a', null),
+    );
+    expect(formatPowerMeterDeviceId('dev-a')).toBeGreaterThan(0);
+    expect(formatPowerMeterDeviceId('dev-a')).toBeLessThanOrEqual(0xffff);
+    expect(formatPowerMeterDeviceId('dev-a')).not.toBe(formatPowerMeterDeviceId('dev-b'));
   });
 
   it('formats hex bytes and short UUIDs cleanly', () => {

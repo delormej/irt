@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AntSessionRecorder,
+  DeviceRef,
   RecordingMode,
   SessionMetadata,
   isFileSystemSaveSupported,
@@ -552,6 +553,7 @@ export function useBleFtmsDevice() {
   const expectingDfuDisconnectRef = useRef(false);
   const readingCalRef = useRef(false);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
+  const externalPowerMeterRef = useRef<DeviceRef | null>(null);
 
   useEffect(() => {
     logPausedRef.current = logPaused;
@@ -609,7 +611,7 @@ export function useBleFtmsDevice() {
             deviceType: DeviceType.FEC,
           }
         : null,
-      powerMeter: null,
+      powerMeter: externalPowerMeterRef.current,
       productInfo: productInfoRef.current,
       manufacturerInfo: manufacturerInfoRef.current,
       batteryStatus: batteryStatusRef.current,
@@ -1118,6 +1120,34 @@ export function useBleFtmsDevice() {
   const recordMarker = useCallback((label: string, details?: Record<string, unknown>) => {
     recorderRef.current.recordMarker(label, details);
   }, []);
+
+  const recordExternalBleEvent = useCallback((entry: BleGattLogEntry) => {
+    if (!recorderRef.current.isRecording) return;
+    recorderRef.current.recordBleEvent(
+      {
+        dir: entry.direction,
+        serviceUuid: entry.serviceUuid,
+        charUuid: entry.charUuid,
+        hex: formatHexBytes(entry.data),
+        decoded: entry.decoded,
+        note: entry.note,
+      },
+      entry.timestampMs,
+    );
+  }, []);
+
+  const setExternalPowerMeter = useCallback(
+    (pm: DeviceRef | null) => {
+      const prev = externalPowerMeterRef.current;
+      const changed =
+        prev?.deviceId !== pm?.deviceId || prev?.deviceType !== pm?.deviceType;
+      externalPowerMeterRef.current = pm;
+      if (changed && recorderRef.current.isRecording) {
+        recorderRef.current.recordMeta(getSessionMetadata());
+      }
+    },
+    [getSessionMetadata],
+  );
 
   const connect = useCallback(async () => {
     expectingDfuDisconnectRef.current = false;
@@ -2015,6 +2045,8 @@ export function useBleFtmsDevice() {
     startRecording,
     stopRecording,
     recordMarker,
+    recordExternalBleEvent,
+    setExternalPowerMeter,
     statusMessage,
     error,
     busy,

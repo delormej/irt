@@ -11,6 +11,7 @@
 export const FTMS_SERVICE_UUID = 0x1826;
 export const CPS_SERVICE_UUID = 0x1818;
 export const DIS_SERVICE_UUID = 0x180a;
+export const BATTERY_SERVICE_UUID = 0x180f;
 
 export const FTMS_FEATURE_CHAR_UUID = 0x2acc;
 export const FTMS_INDOOR_BIKE_DATA_CHAR_UUID = 0x2ad2;
@@ -20,6 +21,10 @@ export const FTMS_CONTROL_POINT_CHAR_UUID = 0x2ad9;
 export const FTMS_STATUS_CHAR_UUID = 0x2ada;
 
 export const CPS_MEASUREMENT_CHAR_UUID = 0x2a63;
+export const BATTERY_LEVEL_CHAR_UUID = 0x2a19;
+
+export const CADENCE_STALE_MS = 3000;
+export const MAX_PLAUSIBLE_CADENCE_RPM = 250;
 
 export const DIS_MANUFACTURER_NAME_CHAR_UUID = 0x2a29;
 export const DIS_MODEL_NUMBER_CHAR_UUID = 0x2a24;
@@ -204,8 +209,24 @@ export type FtmsStatusEvent =
 export interface CyclingPowerMeasurement {
   flags: number;
   instantPowerW: number;
+  pedalPowerBalancePct?: number;
+  pedalPowerBalanceRef?: 'unknown' | 'left';
   cumulativeWheelRevs?: number;
   lastWheelEventTime2048?: number;
+  cumulativeCrankRevs?: number;
+  lastCrankEventTime1024?: number;
+}
+
+export interface CrankCadenceState {
+  prevRevs: number;
+  prevTime1024: number;
+  lastChangeAtMs: number;
+  cadenceRpm: number | null;
+}
+
+export interface CrankCadenceUpdate {
+  state: CrankCadenceState;
+  cadenceRpm: number | null;
 }
 
 export interface DisInfo {
@@ -572,30 +593,128 @@ export function decodeCyclingPowerMeasurement(data: Uint8Array): CyclingPowerMea
   const view = makeView(data);
   const flags = view.getUint16(0, true);
   const instantPowerW = view.getInt16(2, true);
+  const len = data.byteLength;
   let offset = 4;
-
-  // Bit 0: Pedal Power Balance Present (uint8, 1 B)
-  if ((flags & 0x0001) !== 0) {
-    offset += 1;
-  }
-
-  // Bit 2: Accumulated Torque Present (uint16, 2 B)
-  if ((flags & 0x0004) !== 0) {
-    offset += 2;
-  }
 
   const result: CyclingPowerMeasurement = {
     flags,
     instantPowerW,
   };
 
+  // Bit 0: Pedal Power Balance Present (uint8, 0.5%)
+  if ((flags & 0x0001) !== 0) {
+    if (offset + 1 > len) return result;
+    result.pedalPowerBalancePct = data[offset] * 0.5;
+    result.pedalPowerBalanceRef = (flags & 0x0002) !== 0 ? 'left' : 'unknown';
+    offset += 1;
+  }
+
+  // Bit 2: Accumulated Torque Present (uint16 LE, 2 B)
+  if ((flags & 0x0004) !== 0) {
+    if (offset + 2 > len) return result;
+    offset += 2;
+  }
+
   // Bit 4: Wheel Revolution Data Present (uint32 cumulative revs + uint16 last event time 1/2048 s)
-  if ((flags & 0x0010) !== 0 && offset + 6 <= data.byteLength) {
+  if ((flags & 0x0010) !== 0) {
+    if (offset + 6 > len) return result;
     result.cumulativeWheelRevs = view.getUint32(offset, true);
     result.lastWheelEventTime2048 = view.getUint16(offset + 4, true);
+    offset += 6;
+  }
+
+  // Bit 5: Crank Revolution Data Present (uint16 cumulative revs + uint16 last event time 1/1024 s)
+  if ((flags & 0x0020) !== 0) {
+    if (offset + 4 > len) return result;
+    result.cumulativeCrankRevs = view.getUint16(offset, true);
+    result.lastCrankEventTime1024 = view.getUint16(offset + 2, true);
+    offset += 4;
   }
 
   return result;
+}
+
+export function decodeBatteryLevel(data: Uint8Array): number {
+  assertMinLength(data, 1, 'Battery Level (0x2A19)');
+  return clamp(data[0], 0, 100);
+}
+
+/**
+ * Rollover-safe crank revolution cadence derivation for CPS (0x2A63) bit 5.
+ * Handles uint16 wrap on both revolution count and 1/1024 s event timestamp.
+ */
+export function computeCadenceFromCrankRevs(
+  prev: CrankCadenceState | null,
+  currRevs: number,
+  currTime1024: number,
+  nowMs: number,
+  staleMs = CADENCE_STALE_MS,
+  maxRpm = MAX_PLAUSIBLE_CADENCE_RPM,
+): CrankCadenceUpdate {
+  const revs = currRevs & 0xffff;
+  const time1024 = currTime1024 & 0xffff;
+
+  if (!prev) {
+    const state: CrankCadenceState = {
+      prevRevs: revs,
+      prevTime1024: time1024,
+      lastChangeAtMs: nowMs,
+      cadenceRpm: null,
+    };
+    return { state, cadenceRpm: null };
+  }
+
+  const dRevs = (revs - prev.prevRevs) & 0xffff;
+  const dTime1024 = (time1024 - prev.prevTime1024) & 0xffff;
+
+  if (dRevs === 0 || dTime1024 === 0) {
+    if (nowMs - prev.lastChangeAtMs >= staleMs) {
+      const state: CrankCadenceState = {
+        ...prev,
+        cadenceRpm: 0,
+      };
+      return { state, cadenceRpm: 0 };
+    }
+    return { state: prev, cadenceRpm: prev.cadenceRpm };
+  }
+
+  const rawRpm = (dRevs * 60 * 1024) / dTime1024;
+  if (!Number.isFinite(rawRpm) || rawRpm <= 0 || rawRpm > maxRpm) {
+    const state: CrankCadenceState = {
+      prevRevs: revs,
+      prevTime1024: time1024,
+      lastChangeAtMs: nowMs,
+      cadenceRpm: prev.cadenceRpm,
+    };
+    return { state, cadenceRpm: prev.cadenceRpm };
+  }
+
+  const cadenceRpm = Math.round(rawRpm);
+  const state: CrankCadenceState = {
+    prevRevs: revs,
+    prevTime1024: time1024,
+    lastChangeAtMs: nowMs,
+    cadenceRpm,
+  };
+  return { state, cadenceRpm };
+}
+
+/**
+ * Derive a deterministic non-zero 16-bit numeric display ID for a BLE power meter,
+ * preferring DIS serial number when present and falling back to an FNV-1a hash of device.id.
+ */
+export function formatPowerMeterDeviceId(deviceId: string, dis?: DisInfo | null): number {
+  if (dis?.serialNumber !== undefined && Number.isFinite(dis.serialNumber) && dis.serialNumber > 0) {
+    const serial16 = Math.trunc(dis.serialNumber) & 0xffff;
+    if (serial16 !== 0) return serial16;
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < deviceId.length; i += 1) {
+    hash ^= deviceId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const id16 = hash & 0xffff;
+  return id16 === 0 ? 1 : id16;
 }
 
 export function decodeDisCharacteristic(uuid: number, data: Uint8Array): Partial<DisInfo> {
