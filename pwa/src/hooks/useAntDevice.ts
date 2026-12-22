@@ -59,6 +59,7 @@ import {
   encodeFecCalibrationRequest,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
+  encodeFecWriteMagnetType,
   encodeFecWritePowerAdjust,
   encodeFecWriteUserConfig,
   encodeIrtCalibrationCommand,
@@ -75,6 +76,7 @@ import {
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
 import { IrtSettingsBackup } from '../ant/settingsBackup';
+import { getMagnetSpec, MagnetType } from '../model/magnetServoModel';
 import {
   ANT_CHANNEL_POWER_METER,
   ANT_CHANNEL_TRAINER,
@@ -260,6 +262,11 @@ export function planSettingsBackupRestore(
     assertCanWriteServoOffset(backup.fec.irtSettings.servoOffset, targetSwRevision);
   }
 
+  let magnetTypePayload: Uint8Array | null = null;
+  if (backup.fec.magCal?.magnetType !== undefined) {
+    magnetTypePayload = encodeFecWriteMagnetType(backup.fec.magCal.magnetType);
+  }
+
   let magCalPayload: Uint8Array | null = null;
   if (
     backup.fec.magCal &&
@@ -306,12 +313,20 @@ export function planSettingsBackupRestore(
   }
 
   let skippedMagCalForRamOnly = false;
-  if (magCalPayload) {
+  if (magnetTypePayload || magCalPayload) {
     if (persist) {
-      steps.push({
-        payload: magCalPayload,
-        note: 'Restore Magnet Gap Offset (0xF0:0x67)',
-      });
+      if (magnetTypePayload) {
+        steps.push({
+          payload: magnetTypePayload,
+          note: 'Restore Magnet Type (0xF0:0x67:0x21)',
+        });
+      }
+      if (magCalPayload) {
+        steps.push({
+          payload: magCalPayload,
+          note: 'Restore Magnet Gap Offset (0xF0:0x67)',
+        });
+      }
     } else {
       skippedMagCalForRamOnly = true;
     }
@@ -386,6 +401,7 @@ export function advanceWarmupTracker(
 export function buildMoveServoPayloads(
   position: number,
   currentResistanceMode?: number,
+  magnetType: MagnetType = 'large',
 ): { payload: Uint8Array; label: string }[] {
   const servoStep = {
     payload: encodeSetServoPosition(position),
@@ -394,15 +410,17 @@ export function buildMoveServoPayloads(
   if (currentResistanceMode !== 2 && currentResistanceMode !== 3) {
     return [servoStep];
   }
-  // Map servo position to closest Basic Resistance % (0% => 2000 park, 0.5..100% => 1600..800)
+  const spec = getMagnetSpec(magnetType);
+  // Map servo position to closest Basic Resistance % (0% => 2000 park, 0.5..100% => 1600..maxResistancePos)
   // so the mode-switch command moves toward the target instead of jumping to park first.
   let approxPct: number;
   if (position >= 1800) {
     approxPct = 0;
-  } else if (position <= 800) {
+  } else if (position <= spec.maxResistancePos) {
     approxPct = 100;
   } else {
-    const rawPct = ((1600 - position) / 800) * 100;
+    const span = 1600 - spec.maxResistancePos;
+    const rawPct = ((1600 - position) / span) * 100;
     approxPct = Math.round(Math.min(100, Math.max(0.5, rawPct)) * 2) / 2;
   }
   return [
@@ -1688,7 +1706,11 @@ export function useAntDevice() {
   const moveServo = useCallback(async (position: number) => {
     const stick = stickRef.current;
     if (!stick) throw new Error('ANT+ stick not connected');
-    const steps = buildMoveServoPayloads(position, latestExtraRef.current?.resistanceMode);
+    const steps = buildMoveServoPayloads(
+      position,
+      latestExtraRef.current?.resistanceMode,
+      fecMagCalRef.current?.magnetType ?? 'large',
+    );
     setError(null);
     setBusy(true);
     try {
@@ -2178,6 +2200,25 @@ export function useAntDevice() {
     [sendPayload],
   );
 
+  const writeFecMagnetType = useCallback(
+    async (magnetType: MagnetType) => {
+      try {
+        const payload = encodeFecWriteMagnetType(magnetType);
+        await sendPayload(
+          payload,
+          `Write Magnet Type (${magnetType === 'small' ? 'Small 17 mm' : 'Large 30 mm'})`,
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        await stickRef.current
+          ?.sendAcknowledged(encodeRequestDataPage(AntPage.IRT_MAG_CAL), 2, 'Verify 0xF5')
+          .catch(() => {});
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sendPayload],
+  );
+
   const writeFecPowerAdjust = useCallback(
     async (opts: {
       powerMeterId: number;
@@ -2353,7 +2394,7 @@ export function useAntDevice() {
         if (count === 0) {
           if (plan.skippedMagCalForRamOnly) {
             setStatusMessage(
-              'Skipped Mag Cal: gap_offset always persists to flash (enable Persist to Flash to restore).',
+              'Skipped Mag Cal: magnet_type and gap_offset always persist to flash (enable Persist to Flash to restore).',
             );
             setBusy(false);
             return;
@@ -2362,7 +2403,7 @@ export function useAntDevice() {
         }
 
         const skipSuffix = plan.skippedMagCalForRamOnly
-          ? ' (skipped Mag Cal: gap_offset always persists to flash)'
+          ? ' (skipped Mag Cal: magnet_type / gap_offset always persist to flash)'
           : '';
         setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
       } catch (err) {
@@ -2472,6 +2513,7 @@ export function useAntDevice() {
     readAllCalibration,
     writeFecSettings,
     writeFecGapOffset,
+    writeFecMagnetType,
     writeFecPowerAdjust,
     writeFecUserConfig,
     restoreSettingsBackup,

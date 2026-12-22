@@ -34,6 +34,11 @@ import {
   isExpectedDfuDisconnectError,
   isWebBluetoothFtmsSupported,
 } from './webBluetoothFtms';
+import {
+  AntPage,
+  decodeFecMagCal,
+  encodeFecWriteMagnetType,
+} from '../ant/irtProtocol';
 
 function toDataView(bytes: number[] | Uint8Array): DataView {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -987,5 +992,65 @@ describe('WebBluetoothFtmsClient', () => {
     await vi.waitFor(() => expect(fixtureDisc.adminCmdChar.writes.length).toBe(1));
     await clientDisc.disconnect();
     await expect(pendingDfu).rejects.toThrow(/disconnected/i);
+  });
+
+  it('Phase 13A: round-trips BLE Admin 0xF0:0x67:0x21 magnetType write + 0xF5 Byte 7 readback and ERR_BUSY_CALIBRATING', async () => {
+    const fixture = createEmotionV220Fixture({ includeAdmin: true });
+    let storedMagnetType = 0x00;
+    let busyCalibrating = false;
+    let seq = 0;
+
+    fixture.adminCmdChar.onWrite = (payload) => {
+      queueMicrotask(() => {
+        if (payload[0] === 0xf0 && payload[1] === 0x67 && payload[2] === 0x21) {
+          if (busyCalibrating) {
+            fixture.adminEvtChar.emitValue(
+              encodeAdminEvent(IRT_ADMIN_STATUS.ERR_BUSY_CALIBRATING, seq++, payload),
+            );
+            return;
+          }
+          storedMagnetType = payload[3];
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(IRT_ADMIN_STATUS.ACK_OK, seq++, payload),
+          );
+        } else if (payload[0] === 0x46 && payload[6] === AntPage.IRT_MAG_CAL) {
+          const vPkRaw = storedMagnetType === 0x01 ? 8458 : 7195;
+          fixture.adminEvtChar.emitValue(
+            encodeAdminEvent(
+              IRT_ADMIN_STATUS.DATA_PAGE,
+              seq++,
+              new Uint8Array([
+                0xf5,
+                0x00,
+                0x00,
+                0x02,
+                vPkRaw & 0xff,
+                (vPkRaw >> 8) & 0xff,
+                0x00,
+                storedMagnetType,
+              ]),
+            ),
+          );
+        }
+      });
+    };
+
+    const client = new WebBluetoothFtmsClient({}, { bluetooth: fixture.bluetooth });
+    await client.connect();
+
+    const writeRsp = await client.sendAdminPage(encodeFecWriteMagnetType('small'));
+    expect(writeRsp.status).toBe(IRT_ADMIN_STATUS.ACK_OK);
+
+    const readRsp = await client.requestAdminPage(AntPage.IRT_MAG_CAL);
+    const decoded = decodeFecMagCal(readRsp.page);
+    expect(decoded.magnetType).toBe('small');
+    expect(decoded.vPk0Mps).toBe(8.458);
+
+    busyCalibrating = true;
+    await expect(client.sendAdminPage(encodeFecWriteMagnetType('large'))).rejects.toThrow(
+      /Busy calibrating.*0x04/i,
+    );
+
+    await client.disconnect();
   });
 });

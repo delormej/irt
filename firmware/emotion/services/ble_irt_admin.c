@@ -35,6 +35,7 @@ STATIC_ASSERT(BLE_IRT_ADMIN_CMD_CALIBRATION   == IRT_CALIBRATION_COMMAND);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_CHARGER   == IRT_MSG_SUBPAGE_CHARGER);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_SLEEP     == IRT_MSG_SUBPAGE_SLEEP);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_GAP_OFFSET == IRT_MSG_SUBPAGE_GAP_OFFSET);
+STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_MAGNET_TYPE == IRT_MSG_SUBPAGE_MAGNET_TYPE);
 STATIC_ASSERT(BLE_IRT_ADMIN_REQ_CMD_DATA_PAGE == FEC_REQ_CMD_DATA_PAGE);
 
 static void reset_session_state(ble_irt_admin_t * p_admin)
@@ -339,6 +340,7 @@ static void on_write(ble_irt_admin_t * p_admin, ble_evt_t * p_ble_evt)
 
         case BLE_IRT_ADMIN_ACTION_SET_PARAM_CHARGER:
         case BLE_IRT_ADMIN_ACTION_SET_PARAM_GAP_OFFSET:
+        case BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE:
             if (p_ops != NULL && p_ops->on_set_parameter != NULL)
             {
                 p_ops->on_set_parameter(page_copy);

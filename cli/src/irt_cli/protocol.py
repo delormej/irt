@@ -49,6 +49,13 @@ IRT_CMD_SET_PARAMETER = 0x67
 IRT_SUBPAGE_CHARGER = 21
 IRT_SUBPAGE_SLEEP = 27
 IRT_SUBPAGE_GAP_OFFSET = 32
+IRT_SUBPAGE_MAGNET_TYPE = 33
+
+MAGNET_TYPE_CODES = {
+    0: "large",
+    1: "small",
+}
+_MAGNET_TYPE_TO_CODE = {name: code for code, name in MAGNET_TYPE_CODES.items()}
 
 COMMAND_STATUS_NAMES = {
     0: "PASS",
@@ -151,6 +158,7 @@ class IrtMagCal:
     version: int | None
     v_pk0_mps: float | None
     drum_delta_t_c: float | None
+    magnet_type: str | None = None
 
 
 def _require_payload(data: Sequence[int], expected_page: int | None = None) -> Sequence[int]:
@@ -292,6 +300,7 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
     raw_v_pk0 = data[4] | (data[5] << 8)
     v_pk0_mps = None if raw_v_pk0 == 0xFFFF else raw_v_pk0 / 1000.0
     drum_delta_t_c = None if data[6] == 0xFF else data[6] * 0.5
+    magnet_type = MAGNET_TYPE_CODES.get(data[7])
 
     return IrtMagCal(
         gap_offset=gap_offset,
@@ -300,6 +309,7 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
         version=version,
         v_pk0_mps=v_pk0_mps,
         drum_delta_t_c=drum_delta_t_c,
+        magnet_type=magnet_type,
     )
 
 
@@ -393,6 +403,26 @@ def encode_set_gap_offset(gap_offset: int) -> list[int]:
         IRT_SUBPAGE_GAP_OFFSET,
         raw & 0xFF,
         (raw >> 8) & 0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
+def encode_set_magnet_type(magnet_type: str) -> list[int]:
+    """Encode FE-C Magnet Type write (page 0xF0, cmd 0x67, subpage 33 / 0x21).
+
+    Accepts ``"large"`` (0x00, 30 mm) or ``"small"`` (0x01, 17 mm).
+    """
+    code = _MAGNET_TYPE_TO_CODE.get(magnet_type) if isinstance(magnet_type, str) else None
+    if code is None:
+        raise ValueError(f"magnet_type must be 'large' or 'small', got {magnet_type!r}")
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_MAGNET_TYPE,
+        code,
+        0xFF,
         0xFF,
         0xFF,
         0xFF,

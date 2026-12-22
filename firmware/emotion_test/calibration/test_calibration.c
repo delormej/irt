@@ -1154,6 +1154,68 @@ static void test_mag_on_unsettled_servo_abort(CuTest* tc)
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 }
 
+// ---------------------------------------------------------------------------
+// 19. Phase 13A: Mag-ON k_gap calibration with legacy small 17x10 mm magnet
+// ---------------------------------------------------------------------------
+static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
+    s_profile.ca_mag_factors.v_pk0       = MAG_SMALL_V_PK0_MPS;
+    s_profile.ca_rr                      = 15.018f;
+    magnet_init(&s_profile.ca_mag_factors);
+
+    CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)magnet_type_get());
+    CuAssertDblEquals(tc, 308.4, (double)eddy_a_of_x(CALIBRATION_SERVO_MAG_ON), 0.05);
+
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+
+    // Page 0x02 must emit small-magnet cold TargetSpinDownTime = 2230 ms (0xB6, 0x08).
+    calibration_tx_state_t tx;
+    uint8_t p2[8];
+    calibration_tx_state_get(&tx);
+    calibration_encode_page2(&tx, p2);
+    CuAssertIntEquals(tc, 0xB6, (int)p2[6]);
+    CuAssertIntEquals(tc, 0x08, (int)p2[7]);
+
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_const(11.5f, 512u);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+
+    double v = 11.5;
+    double dT = (double)power_drum_delta_t_get();
+    s_servo_moving = true;
+    step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.00, &dT);
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    s_servo_moving = false;
+    int ticks = 1;
+    while (calibration_state_get() != CAL_STATE_RESPONDING && ticks < 100)
+    {
+        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.00, &dT);
+        ticks++;
+    }
+
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+    CuAssertIntEquals(tc, 1, (int)s_magnet_upd_calls);
+    CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)s_profile.ca_mag_factors.magnet_type);
+
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, tx.success);
+    CuAssertTrue(tc, tx.spindown_ms >= 1900u && tx.spindown_ms <= 2600u);
+    CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
+
+    for (int i = 0; i < 3; i++) calibration_on_response_sent();
+    CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -1177,6 +1239,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_response_3x_then_idle);
     SUITE_ADD_TEST(suite, test_duplicate_start_ignored_and_vendor_abort);
     SUITE_ADD_TEST(suite, test_mag_on_unsettled_servo_abort);
+    SUITE_ADD_TEST(suite, test_mag_on_kgap_small_magnet_e2e);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

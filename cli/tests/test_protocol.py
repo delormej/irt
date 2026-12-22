@@ -13,6 +13,7 @@ from irt_cli.protocol import (
     IRT_CMD_TOGGLE_BG_SCAN,
     IRT_SUBPAGE_CHARGER,
     IRT_SUBPAGE_GAP_OFFSET,
+    IRT_SUBPAGE_MAGNET_TYPE,
     IRT_SUBPAGE_SLEEP,
     PAGE_BASIC_RESISTANCE,
     PAGE_COMMAND_STATUS,
@@ -45,6 +46,7 @@ from irt_cli.protocol import (
     encode_device_sleep,
     encode_request_data_page,
     encode_set_gap_offset,
+    encode_set_magnet_type,
     encode_set_servo_position,
     encode_target_power,
     encode_toggle_bg_scan,
@@ -815,3 +817,177 @@ def test_cli_sleep_charger_and_sim_flows(monkeypatch, capsys):
     ]
     assert sleep_calls == [pytest.approx(0.15)]
     capsys.readouterr()
+
+
+def test_decode_irt_mag_cal_magnet_type_byte7():
+    assert IRT_SUBPAGE_MAGNET_TYPE == 33
+    assert IRT_SUBPAGE_MAGNET_TYPE == 0x21
+
+    large = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0x00])
+    assert large.magnet_type == "large"
+
+    small = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x0A, 0x21, 0x00, 0x01])
+    assert small.magnet_type == "small"
+    assert small.v_pk0_mps == pytest.approx(8.458)
+
+    unknown = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0x02])
+    assert unknown.magnet_type is None
+
+    legacy = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0xFF])
+    assert legacy.magnet_type is None
+
+
+def test_encode_set_magnet_type():
+    assert encode_set_magnet_type("large") == [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_MAGNET_TYPE,
+        0x00,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+    assert encode_set_magnet_type("small") == [
+        0xF0,
+        0x67,
+        0x21,
+        0x01,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+    for bad in ("medium", "", "LARGE", "Small", 0, 1, None, []):
+        with pytest.raises(ValueError, match="magnet_type"):
+            encode_set_magnet_type(bad)  # type: ignore[arg-type]
+
+
+def test_format_mag_cal_includes_magnet_type():
+    large = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0x00])
+    assert "magnet_type=large (30 mm)" in _format_mag_cal(large)
+
+    small = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x0A, 0x21, 0x00, 0x01])
+    assert "magnet_type=small (17 mm)" in _format_mag_cal(small)
+
+    legacy = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0xFF])
+    assert "magnet_type=unknown/legacy" in _format_mag_cal(legacy)
+
+
+def test_cli_mag_cal_magnet_type_parser_and_pre_usb_validation(monkeypatch, capsys):
+    parser = build_parser()
+
+    args_small = parser.parse_args(["mag-cal", "--magnet-type", "small"])
+    assert args_small.magnet_type == "small"
+    assert args_small.set is None
+
+    args_both = parser.parse_args(["mag-cal", "--magnet-type", "large", "--set", "25", "--no-verify"])
+    assert args_both.magnet_type == "large"
+    assert args_both.set == 25
+    assert args_both.no_verify is True
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["mag-cal", "--magnet-type", "tiny"])
+
+    def _forbid_usb(*_args, **_kwargs):
+        raise AssertionError("IrtFecClient must not be opened for invalid arguments")
+
+    monkeypatch.setattr("irt_cli.cli.IrtFecClient", _forbid_usb)
+    assert main(["mag-cal", "--magnet-type", "small", "--set", "-1"]) == 2
+    assert "reserved" in capsys.readouterr().err
+
+
+def test_cli_mag_cal_magnet_type_flows(monkeypatch, capsys):
+    sent_payloads: list[list[int]] = []
+    response_pages: list[list[int]] = []
+    sleep_calls: list[float] = []
+
+    class _FakeFecClient:
+        def __init__(self, device_id=0, on_page=None):
+            self.device_id = device_id
+            self.on_page = on_page
+
+        def __enter__(self):
+            if self.on_page is not None:
+                self.on_page([PAGE_GENERAL_FE_DATA, 0x19, 0, 0, 0, 0, 0xFF, 0x30])
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return None
+
+        def send_acknowledged(self, payload, retries=5):
+            sent_payloads.append(list(payload))
+            if payload[0] == PAGE_REQUEST_DATA and payload[6] == PAGE_IRT_MAG_CAL:
+                for page in response_pages:
+                    if self.on_page is not None:
+                        self.on_page(page)
+
+    monkeypatch.setattr("irt_cli.cli.IrtFecClient", _FakeFecClient)
+    monkeypatch.setattr("irt_cli.cli.time.sleep", lambda s: sleep_calls.append(s))
+
+    # 1. --magnet-type alone + verify success
+    sent_payloads.clear()
+    sleep_calls.clear()
+    response_pages[:] = [[0xF5, 0x00, 0x00, 0x02, 0x0A, 0x21, 0x00, 0x01]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--timeout", "0.05"])
+    assert rc == 0
+    assert sent_payloads == [
+        encode_set_magnet_type("small"),
+        encode_request_data_page(PAGE_IRT_MAG_CAL),
+    ]
+    assert sleep_calls == [pytest.approx(0.4)]
+    assert "magnet_type=small (17 mm)" in capsys.readouterr().out
+
+    # 2. --magnet-type alone + --no-verify
+    sent_payloads.clear()
+    sleep_calls.clear()
+    response_pages.clear()
+    rc = main(["mag-cal", "--magnet-type", "large", "--no-verify", "--timeout", "0.05"])
+    assert rc == 0
+    assert sent_payloads == [encode_set_magnet_type("large")]
+    assert sleep_calls == []
+    capsys.readouterr()
+
+    # 3. --magnet-type mismatch (legacy 0xFF or wrong type) returns 1
+    sent_payloads.clear()
+    sleep_calls.clear()
+    response_pages[:] = [[0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0xFF]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--timeout", "0.05"])
+    assert rc == 1
+    assert "magnet_type" in capsys.readouterr().err
+
+    response_pages[:] = [[0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0x00]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--timeout", "0.05"])
+    assert rc == 1
+    assert "does not match" in capsys.readouterr().err
+
+    # 4. Combined --magnet-type + --set: magnet_type first, gap_offset second, single 0.4s settle + readback
+    sent_payloads.clear()
+    sleep_calls.clear()
+    response_pages[:] = [[0xF5, 0xCE, 0xFF, 0x02, 0x0A, 0x21, 0x00, 0x01]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--set", "-50", "--timeout", "0.05"])
+    assert rc == 0
+    assert sent_payloads == [
+        encode_set_magnet_type("small"),
+        encode_set_gap_offset(-50),
+        encode_request_data_page(PAGE_IRT_MAG_CAL),
+    ]
+    assert sleep_calls == [pytest.approx(0.4)]
+    out = capsys.readouterr().out
+    assert "magnet_type=small (17 mm)" in out
+    assert "gap_offset=-50" in out
+
+    # 5. Combined mismatch on gap_offset only returns 1
+    sent_payloads.clear()
+    response_pages[:] = [[0xF5, 0x00, 0x00, 0x02, 0x0A, 0x21, 0x00, 0x01]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--set", "-50", "--timeout", "0.05"])
+    assert rc == 1
+    assert "gap_offset" in capsys.readouterr().err
+
+    # 6. Combined mismatch on magnet_type only returns 1
+    sent_payloads.clear()
+    response_pages[:] = [[0xF5, 0xCE, 0xFF, 0x02, 0x1B, 0x1C, 0x00, 0x00]]
+    rc = main(["mag-cal", "--magnet-type", "small", "--set", "-50", "--timeout", "0.05"])
+    assert rc == 1
+    assert "magnet_type" in capsys.readouterr().err

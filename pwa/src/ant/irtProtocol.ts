@@ -80,6 +80,7 @@ export const IrtSetParameterSubpage = {
   CHARGER: 21,
   SLEEP: 27,
   GAP_OFFSET: 32,
+  MAGNET_TYPE: 33,
 } as const;
 
 export const SERVO_LIMITS = {
@@ -232,6 +233,7 @@ export interface FecMagCal {
   version?: number;
   vPk0Mps?: number;
   drumDeltaTC?: number;
+  magnetType?: 'large' | 'small';
 }
 
 export interface FecWindResistance {
@@ -555,6 +557,9 @@ export function decodeFecMagCal(data: ArrayLike<number>): FecMagCal {
   const rawVersion = data[3] & 0xff;
   const rawV = readU16LE(data, 4);
   const rawDeltaT = data[6] & 0xff;
+  const rawMagnetType = data[7] & 0xff;
+  const magnetType: 'large' | 'small' | undefined =
+    rawMagnetType === 0x00 ? 'large' : rawMagnetType === 0x01 ? 'small' : undefined;
   return {
     gapOffset,
     kGap,
@@ -562,6 +567,7 @@ export function decodeFecMagCal(data: ArrayLike<number>): FecMagCal {
     version: rawVersion === 0xff ? undefined : rawVersion,
     vPk0Mps: rawV === 0xffff ? undefined : rawV / 1000,
     drumDeltaTC: rawDeltaT === 0xff ? undefined : rawDeltaT * 0.5,
+    ...(magnetType !== undefined ? { magnetType } : {}),
   };
 }
 
@@ -1055,6 +1061,26 @@ export function encodeFecWriteGapOffset(gapOffset: number): Uint8Array {
     IrtSetParameterSubpage.GAP_OFFSET,
     raw & 0xff,
     (raw >> 8) & 0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode FE-C Magnet Type write via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 33 (0x21).
+ * Byte 3: 0x00 = Large (30 mm), 0x01 = Small (17x10 mm).
+ */
+export function encodeFecWriteMagnetType(type: 'large' | 'small'): Uint8Array {
+  if (type !== 'large' && type !== 'small') {
+    throw new RangeError(`Invalid magnet type "${String(type)}"; expected "large" or "small"`);
+  }
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.MAGNET_TYPE,
+    type === 'small' ? 0x01 : 0x00,
+    0xff,
     0xff,
     0xff,
     0xff,

@@ -1,9 +1,51 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.3.0 down to 1.15.6 (newest first)
+Releases covered: 2.4.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.4.0  (2026-12-21)  [Phase 13A: Legacy Small Magnet Provisional Support]
+--------------------------------------------------------------------------------
+Added
+  - Phase 13A — Provisional single-firmware support for legacy 17×10 mm small
+    magnets alongside the standard 1.00×0.50 in (25.4×12.7 mm) large magnet:
+      * Added `mag_type_e` (`MAG_TYPE_LARGE_30MM = 0u`, `MAG_TYPE_SMALL_17MM =
+        1u`) and `uint8_t magnet_type` at offset 8 of
+        `mag_calibration_factors_t` (`reserved[31]`, preserving 40-byte ABI;
+        `0x00` and erased `0xFF` both fall back to large magnet with zero
+        migration).
+      * Added `mag_spec_t` descriptors (`MAG_SPEC_LARGE`: 33-pt LUT `800..1600`,
+        `v_pk0 = 7.195f`, `1830u ms`; `MAG_SPEC_SMALL`: provisional 29-pt
+        strictly decreasing `MAG_LUT_SMALL_A10` `900..1600`, `58 B` flash,
+        `v_pk0 = 8.458f`, `2230u ms` RK4 cold hint) and switched `eddy_a_of_x()`,
+        `eddy_speed_factor()`, `magnet_position_thermal()`, and
+        `magnet_position_adjust()` to `active_spec()` (flat saturation across
+        `800..900` and `TARGET_SPEED_TOO_LOW` peak stop at `900u`).
+      * Extended Page `0xF5` Byte 7 readback (`0x00` large, `0x01` small,
+        `0xFF` NULL/unknown) and added `IRT_MSG_SUBPAGE_MAGNET_TYPE = 33u`
+        (`0x21`) over `0xF0:0x67:0x21` (ANT+ `main.c` and BLE IRT Admin codec
+        allowlist with `STATIC_ASSERT`, rejecting invalid `> 1u` with `0x03` and
+        active calibration with `0x04 ERR_BUSY_CAL`; resets `v_pk0` to spec
+        default and preserves `gap_offset`).
+      * Updated `resistance_position_set()`, `resistance_pct_get()` (early
+        `200u` clamp preventing `> 100%` overflow on ANT+ Page `0x11`), and
+        `resistance_pct_set()` to use `magnet_max_resistance_pos()` while
+        leaving `resistance_positions_validate()` at `800u`.
+      * Switched `calibration_encode_page2()` target Mag-ON spin-down hint to
+        `magnet_target_time_mag_on_ms()`.
+
+Verification & Artifacts
+  - Release `.bin`: `49,032 B` (`+332 B` vs `2.3.0`'s `48,700 B`; `.zip`:
+    `49,535 B`; `72,824 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `768 B` (`0 B` delta vs `2.3.0`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `150/150` CuTest passing; debug build clean.
+  - Live hardware smoke test (`CE:77:86:CE:D0:FD`): OTA DFU flash, ANT+/BLE
+    coexistence, FTMS spin-down, BLE IRT Admin, buttonless `0xF0:0x64` DFU
+    round-trip, `0xF5` Byte 7 (`0x00` -> `0x01` -> `0x00`), `0xF0:0x67:0x21`
+    invalid (`0x03`) & cal-active (`0x04`) guards, and ANT+ `irt mag-cal`
+    readback all passed (`last_err = 0x0000`).
 
 --------------------------------------------------------------------------------
 Version 2.3.0  (2026-12-21)  [Phase 10C & 10D: BLE FTMS Spin-Down & IRT Admin Service]

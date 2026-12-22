@@ -725,7 +725,7 @@ void calibration_encode_page2(const calibration_tx_state_t* p_tx, uint8_t out[8]
 
     uint16_t target_speed = CALIBRATION_TARGET_SPEED_MMPS;
     uint16_t target_time  = (p_tx->mode == CAL_MODE_MAG_ON)
-                            ? CALIBRATION_TARGET_TIME_MAG_ON_MS
+                            ? magnet_target_time_mag_on_ms()
                             : CALIBRATION_TARGET_TIME_MAG_OFF_MS;
 
     out[0] = 0x02u;

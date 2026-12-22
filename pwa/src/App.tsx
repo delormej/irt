@@ -2627,6 +2627,7 @@ export function App() {
                 previousRr={trainer.spinDownPreviousRr}
                 fecMagCal={trainer.fecMagCal}
                 previousKGap={trainer.spinDownPreviousKGap}
+                magnetType={trainer.fecMagCal?.magnetType}
                 skipWarmup={caps.canSkipWarmup && skipWarmup}
                 stage={trainer.spinDownStage}
                 activeMode={trainer.spinDownMode}
@@ -4354,7 +4355,7 @@ export function App() {
                     <fieldset
                       className="md-field-group"
                       style={{ gridColumn: '1 / -1' }}
-                      disabled={!trainer.activeDevice || trainer.busy}
+                      disabled={!trainer.activeDevice || trainer.busy || !caps.canReadWriteSettings}
                     >
                       <div className="md-row" style={{ justifyContent: 'space-between', gap: 8 }}>
                         <label className="md-field-label">
@@ -4366,6 +4367,11 @@ export function App() {
                               {trainer.fecMagCal.uninitialized
                                 ? 'Uncalibrated (1.000)'
                                 : `k_gap = ${trainer.fecMagCal.kGap.toFixed(3)}, gap_offset = ${trainer.fecMagCal.gapOffset > 0 ? `+${trainer.fecMagCal.gapOffset}` : trainer.fecMagCal.gapOffset}`}
+                              {trainer.fecMagCal.magnetType === 'large'
+                                ? ' · Large (30 mm)'
+                                : trainer.fecMagCal.magnetType === 'small'
+                                  ? ' · Small (17 mm)'
+                                  : ' · Legacy / unknown magnet'}
                               {trainer.fecMagCal.vPk0Mps !== undefined
                                 ? ` · v_pk0 = ${trainer.fecMagCal.vPk0Mps.toFixed(3)} m/s`
                                 : ''}
@@ -4381,7 +4387,7 @@ export function App() {
                           )}
                         </span>
                       </div>
-                      <div className="md-field-row" style={{ alignItems: 'center' }}>
+                      <div className="md-field-row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <input
                           type="number"
                           className={`md-input ${fecGapErr ? 'invalid' : ''}`}
@@ -4402,7 +4408,34 @@ export function App() {
                         >
                           Write Gap Offset
                         </button>
+                        <div className="md-segmented" role="group" aria-label="Magnet type (0xF0:0x67:0x21)">
+                          {(['large', 'small'] as const).map((mt) => {
+                            const selected = trainer.fecMagCal?.magnetType === mt;
+                            return (
+                              <button
+                                key={mt}
+                                type="button"
+                                className={`md-segmented-btn ${selected ? 'selected' : ''}`}
+                                aria-pressed={selected}
+                                disabled={
+                                  !trainer.activeDevice ||
+                                  trainer.busy ||
+                                  !caps.canReadWriteSettings
+                                }
+                                onClick={() => void trainer.writeFecMagnetType(mt).catch(() => {})}
+                              >
+                                {mt === 'large' ? 'Large (30 mm)' : 'Small (17 mm)'}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
+                      <span className="md-muted" style={{ fontSize: '0.76rem' }}>
+                        Recommended small-magnet levels:{' '}
+                        <code>2000, 1400, 1300, 1200, 1100, 1000, 900</code> (persisting custom{' '}
+                        <code>servo_positions_t</code> requires a future firmware write command;
+                        runtime servo clamping to <code>900</code> keeps factory levels safe).
+                      </span>
                       {fecGapErr && <span className="md-field-error">{fecGapErr}</span>}
                     </fieldset>
 

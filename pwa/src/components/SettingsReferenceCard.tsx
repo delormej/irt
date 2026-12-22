@@ -47,12 +47,22 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
   {
     id: 'gap_offset',
     name: 'Magnet Gap Offset',
-    whereFound: 'FE-C Magnet Cal (Read 0xF5 / Write 0xF0:0x67)',
+    whereFound: 'FE-C Magnet Cal (Read 0xF5 / Write 0xF0:0x67:0x20)',
     source: 'calibration',
     sourceDetail: 'Measured by magnet calibration or factory setup',
     defaultUnit: '0 = 100% strength (0.1% per step; -500..+1000, -1 reserved)',
     description:
       'Scales total magnet resistance up or down to account for small differences in the physical gap between the magnet and the aluminum drum. Each 1-unit step changes strength by 0.1%. Value -1 (0xFFFF) is reserved as the erased-flash uninitialized sentinel (treated as 1.000 nominal).',
+  },
+  {
+    id: 'magnet_type',
+    name: 'Magnet Type (Provisional 13A)',
+    whereFound: 'FE-C Magnet Cal (Read 0xF5 Byte 7 / Write 0xF0:0x67:0x21)',
+    source: 'manual',
+    sourceDetail: 'Set manually to match physical magnet hardware (persists to flash)',
+    defaultUnit: '0x00 = Large (30 mm), 0x01 = Small (17×10 mm), 0xFF = legacy / unknown',
+    description:
+      'Selects the active eddy-current magnet lookup table and thermal peak speed (v_pk0): LARGE_30MM uses 800..1600 (v_pk0 = 7.195 m/s, Mag-ON hint 1830 ms); SMALL_17MM uses Option A peak stop 900..1600 (provisional 13A curve, v_pk0 = 8.458 m/s, Mag-ON hint 2230 ms, flat saturation below 900). Switching magnet type leaves saved servo_positions_t levels untouched (runtime clamps at 900); recommended small-magnet levels [2000, 1400, 1300, 1200, 1100, 1000, 900] require a future firmware write command to persist custom presets.',
   },
   {
     id: 'user_bike_weight',

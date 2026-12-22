@@ -351,7 +351,7 @@ static void test_page_46_requests_page_f5(CuTest* tc)
     send_rx_page(req_f5);
 
     // Next TX tick must transmit exact GV-2 payload.
-    static const uint8_t gv2[8] = { 0xF5u, 0x78u, 0x00u, 0x02u, 0x1Bu, 0x1Cu, 0x1Eu, 0xFFu };
+    static const uint8_t gv2[8] = { 0xF5u, 0x78u, 0x00u, 0x02u, 0x1Bu, 0x1Cu, 0x1Eu, 0x00u };
     ant_fec_tx_send(&ctx);
     CuAssertIntEquals(tc, 1, (int)s_f5_tx_calls);
     for (int i = 0; i < 8; i++)

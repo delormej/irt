@@ -8,6 +8,11 @@ import {
 } from '../ant/irtProtocol';
 import { mpsToDisplaySpeed, SpeedUnit } from '../ant/speedUnits';
 import {
+  MAG_LARGE_TARGET_TIME_MAG_ON_MS,
+  MAG_SMALL_TARGET_TIME_MAG_ON_MS,
+  MagnetType,
+} from '../model/magnetServoModel';
+import {
   CALIBRATION_FLYWHEEL_TICKS_PER_M,
   CALIBRATION_WARMUP_TICKS,
   SpinDownMode,
@@ -41,6 +46,7 @@ export interface SpinDownCalibrationCardProps {
   previousRr: number | null;
   fecMagCal: FecMagCal | null;
   previousKGap: number | null;
+  magnetType?: MagnetType;
   skipWarmup: boolean;
   stage: SpinDownUiStage;
   activeMode: SpinDownMode | null;
@@ -57,7 +63,7 @@ const DEFAULT_TARGET_SPEED_MPS = 11.18;
 const DEFAULT_WARMUP_SPEED_MPS = 6.71; // ~15.0 mph / 24.1 kph
 const COAST_STOP_SPEED_MPS = 2.0; // ~4.5 mph / 7.2 kph
 export const DEFAULT_MAG_OFF_TARGET_MS = 5720;
-export const DEFAULT_MAG_ON_TARGET_MS = 1830;
+export const DEFAULT_MAG_ON_TARGET_MS = MAG_LARGE_TARGET_TIME_MAG_ON_MS;
 const MIN_ETA_SPEED_MPS = 1.0; // Avoid inflated countdowns when barely rolling/stopped
 
 type StepStatus = 'pending' | 'active' | 'done' | 'error';
@@ -195,6 +201,7 @@ export function SpinDownCalibrationCard({
   previousRr,
   fecMagCal,
   previousKGap,
+  magnetType,
   skipWarmup,
   stage,
   activeMode,
@@ -246,9 +253,12 @@ export function SpinDownCalibrationCard({
     (targetSpeedRangeKmh
       ? (targetSpeedRangeKmh.low + targetSpeedRangeKmh.high) / 2 / 3.6
       : DEFAULT_TARGET_SPEED_MPS);
+  const effectiveMagnetType: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
+  const defaultMagOnTargetMs =
+    effectiveMagnetType === 'small' ? MAG_SMALL_TARGET_TIME_MAG_ON_MS : DEFAULT_MAG_ON_TARGET_MS;
   const targetSpinDownMs =
     progress?.targetSpinDownTimeMs ??
-    (isMagOn ? DEFAULT_MAG_ON_TARGET_MS : DEFAULT_MAG_OFF_TARGET_MS);
+    (isMagOn ? defaultMagOnTargetMs : DEFAULT_MAG_OFF_TARGET_MS);
   const ambientTempC = progress?.temperatureC ?? response?.temperatureC;
   const speedPct =
     liveSpeedMps !== undefined && targetSpeedMps > 0

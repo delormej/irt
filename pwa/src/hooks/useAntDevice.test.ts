@@ -129,6 +129,18 @@ describe('buildMoveServoPayloads', () => {
     expect(simParkSteps[1].payload[0]).toBe(AntPage.IRT_SPECIFIC);
     expect(simParkSteps[1].payload[1]).toBe(IrtCommand.SET_SERVO);
   });
+
+  it('computes Basic Resistance exit % over 1600..900 for small magnet', () => {
+    // 1250 is halfway between 1600 (0%) and 900 (100%) => 50% (raw = 100)
+    const midSmall = buildMoveServoPayloads(1250, 2, 'small');
+    expect(midSmall).toHaveLength(2);
+    expect(midSmall[0].payload[0]).toBe(AntPage.BASIC_RESISTANCE);
+    expect(midSmall[0].payload[7]).toBe(100);
+
+    // 900 and 800 both map to 100% (raw = 200) on small magnet
+    expect(buildMoveServoPayloads(900, 2, 'small')[0].payload[7]).toBe(200);
+    expect(buildMoveServoPayloads(800, 3, 'small')[0].payload[7]).toBe(200);
+  });
 });
 
 describe('Spin-down calibration hook helpers', () => {
@@ -464,6 +476,93 @@ describe('planSettingsBackupRestore', () => {
     expect(plan.steps).toHaveLength(1);
     expect(plan.steps[0].note).toBe('Restore 0xF2 IRT Settings');
     expect(plan.skippedMagCalForRamOnly).toBe(false);
+  });
+
+  it('emits magnetType (0xF0:0x67:0x21) before gapOffset (0xF0:0x67:0x20) when both are present', () => {
+    const plan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          magCal: {
+            gapOffset: 120,
+            kGap: 1.12,
+            uninitialized: false,
+            magnetType: 'small',
+          },
+        },
+      },
+      true,
+      0x00,
+    );
+    expect(plan.steps).toHaveLength(2);
+    expect(Array.from(plan.steps[0].payload)).toEqual([
+      0xf0, 0x67, 0x21, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(Array.from(plan.steps[1].payload)).toEqual([
+      0xf0, 0x67, 0x20, 0x78, 0x00, 0xff, 0xff, 0xff,
+    ]);
+    expect(plan.skippedMagCalForRamOnly).toBe(false);
+  });
+
+  it('restores magnetType even when gapOffset is uninitialized (-1)', () => {
+    const plan = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          magCal: {
+            gapOffset: -1,
+            kGap: 1.0,
+            uninitialized: true,
+            magnetType: 'small',
+          },
+        },
+      },
+      true,
+      0x00,
+    );
+    expect(plan.steps).toHaveLength(1);
+    expect(Array.from(plan.steps[0].payload)).toEqual([
+      0xf0, 0x67, 0x21, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(plan.skippedMagCalForRamOnly).toBe(false);
+  });
+
+  it('skips magnetType cleanly when persist is false and rejects invalid magnetType', () => {
+    const ramOnly = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        fec: {
+          magCal: {
+            gapOffset: -1,
+            kGap: 1.0,
+            uninitialized: true,
+            magnetType: 'small',
+          },
+        },
+      },
+      false,
+      0x00,
+    );
+    expect(ramOnly.steps).toHaveLength(0);
+    expect(ramOnly.skippedMagCalForRamOnly).toBe(true);
+
+    expect(() =>
+      planSettingsBackupRestore(
+        {
+          ...baseBackup,
+          fec: {
+            magCal: {
+              gapOffset: -1,
+              kGap: 1.0,
+              uninitialized: true,
+              magnetType: 'invalid' as 'large',
+            },
+          },
+        },
+        true,
+        0x00,
+      ),
+    ).toThrow(RangeError);
   });
 
   it('blocks negative servoOffset in backup restore when target FW is <= 2.1.4 or unknown (even if backup.firmware is 2.1.5)', () => {

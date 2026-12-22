@@ -226,10 +226,11 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 		}
 		else
 		{
-			if (servo_pos < MAGNET_POSITION_MAX_RESISTANCE)
+			uint16_t max_res_pos = magnet_max_resistance_pos();
+			if (servo_pos < max_res_pos)
 			{
 				// Adjust to the maximum resistance position.
-				servo_pos = MAGNET_POSITION_MAX_RESISTANCE;
+				servo_pos = max_res_pos;
 			}
 
 			// Adjust to the actual position based on servo offset and clamp to hardware PWM limits.
@@ -337,17 +338,22 @@ uint8_t resistance_level_count()
  */
 uint8_t resistance_pct_get(uint16_t position)
 {
-	float resistance_pct = 0.0f;
-    
-    if (position < MAGNET_POSITION_MIN_RESISTANCE)
-    {
-        // Subtract position from min position, divide by full range,
-        // multiply by 200 to remove the decimal and represent units of 0.5%.
-        resistance_pct = 200 * (  
-            (float)((MAGNET_POSITION_MIN_RESISTANCE - position) /
-            (float)(MAGNET_POSITION_MIN_RESISTANCE - MAGNET_POSITION_MAX_RESISTANCE)));
-    }	
-    
+	uint16_t max_res_pos = magnet_max_resistance_pos();
+	if (position >= MAGNET_POSITION_MIN_RESISTANCE)
+	{
+		return 0u;
+	}
+	if (position <= max_res_pos)
+	{
+		return 200u;
+	}
+
+	// Subtract position from min position, divide by full range,
+	// multiply by 200 to remove the decimal and represent units of 0.5%.
+	float resistance_pct = 200.0f * (
+		(float)(MAGNET_POSITION_MIN_RESISTANCE - position) /
+		(float)(MAGNET_POSITION_MIN_RESISTANCE - max_res_pos));
+
 	return (uint8_t)resistance_pct;
 }
 
@@ -364,6 +370,7 @@ void resistance_pct_set(float percent)
 	turned on (0.0 = brake turned off; 0.256 = 25.6% of brake; 1.0 = 100% brake force).
 	*/
 	uint16_t position;
+	uint16_t max_res_pos = magnet_max_resistance_pos();
 	m_resistance_state.mode = RESISTANCE_SET_PERCENT;
 
 	if (!(percent > 0.0f))
@@ -372,13 +379,13 @@ void resistance_pct_set(float percent)
 	}
 	else if (percent >= 1.0f)
 	{
-		position = MAGNET_POSITION_MAX_RESISTANCE;
+		position = max_res_pos;
 	}
 	else
 	{
 		// Calculate the difference between easiest and hardest positions.
 		position = (uint16_t) (  MAGNET_POSITION_MIN_RESISTANCE -
-				( (MAGNET_POSITION_MIN_RESISTANCE - MAGNET_POSITION_MAX_RESISTANCE) *
+				( (MAGNET_POSITION_MIN_RESISTANCE - max_res_pos) *
 						percent )  );
 	}
 

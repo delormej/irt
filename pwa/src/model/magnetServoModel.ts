@@ -54,6 +54,23 @@ export const MAG_LUT_A10: readonly number[] = [
   1004, 832, 678, 543, 425, 323, 235, 161, 98, 45, 0,
 ];
 
+export type MagnetType = 'large' | 'small';
+
+export const MAG_SMALL_V_PK0_MPS = 8.458;
+export const MAG_SMALL_MAX_RESISTANCE = 900;
+export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 2230;
+export const MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
+
+/**
+ * Provisional 29-point magnetic engagement LUT A(x) for legacy small 17x10 mm magnet
+ * at user servo positions 900, 925, ..., 1600 (step 25, strictly decreasing, ends in 0).
+ */
+export const MAG_LUT_SMALL_A10: readonly number[] = [
+  4000, 3947, 3881, 3800, 3701, 3582, 3440, 3274, 3084, 2870,
+  2635, 2384, 2124, 1862, 1605, 1362, 1136,  934,  755,  601,
+   471,  362,  272,  199,  140,   92,   54,   24,    0,
+];
+
 /** Default 7 standard resistance levels (0 = parked off, 6 = max resistance). */
 export const DEFAULT_STANDARD_LEVELS: readonly { level: number; userPos: number; label: string }[] = [
   { level: 0, userPos: 2000, label: 'Level 0 (Off)' },
@@ -64,6 +81,59 @@ export const DEFAULT_STANDARD_LEVELS: readonly { level: number; userPos: number;
   { level: 5, userPos: 900, label: 'Level 5' },
   { level: 6, userPos: 800, label: 'Level 6 (Max)' },
 ];
+
+/** Recommended 7 standard resistance levels for legacy small 17x10 mm magnet (2000, 1400..900). */
+export const SMALL_MAGNET_STANDARD_LEVELS: readonly {
+  level: number;
+  userPos: number;
+  label: string;
+}[] = [
+  { level: 0, userPos: 2000, label: 'Level 0 (Off)' },
+  { level: 1, userPos: 1400, label: 'Level 1' },
+  { level: 2, userPos: 1300, label: 'Level 2' },
+  { level: 3, userPos: 1200, label: 'Level 3' },
+  { level: 4, userPos: 1100, label: 'Level 4' },
+  { level: 5, userPos: 1000, label: 'Level 5' },
+  { level: 6, userPos: 900, label: 'Level 6 (Max)' },
+];
+
+export interface MagnetSpec {
+  readonly id: MagnetType;
+  readonly label: string;
+  readonly diameterMm: number;
+  readonly lutA10: readonly number[];
+  readonly maxResistancePos: number;
+  readonly vPk0Mps: number;
+  readonly targetTimeMagOnMs: number;
+  readonly standardLevels: readonly { level: number; userPos: number; label: string }[];
+}
+
+export const MAGNET_SPECS: Record<MagnetType, MagnetSpec> = {
+  large: {
+    id: 'large',
+    label: 'Large (30 mm)',
+    diameterMm: 30,
+    lutA10: MAG_LUT_A10,
+    maxResistancePos: MODEL_CONSTANTS.SERVO_MAX_RESISTANCE,
+    vPk0Mps: MODEL_CONSTANTS.MAG_V_PK0_MPS,
+    targetTimeMagOnMs: MAG_LARGE_TARGET_TIME_MAG_ON_MS,
+    standardLevels: DEFAULT_STANDARD_LEVELS,
+  },
+  small: {
+    id: 'small',
+    label: 'Small (17 mm)',
+    diameterMm: 17,
+    lutA10: MAG_LUT_SMALL_A10,
+    maxResistancePos: MAG_SMALL_MAX_RESISTANCE,
+    vPk0Mps: MAG_SMALL_V_PK0_MPS,
+    targetTimeMagOnMs: MAG_SMALL_TARGET_TIME_MAG_ON_MS,
+    standardLevels: SMALL_MAGNET_STANDARD_LEVELS,
+  },
+};
+
+export function getMagnetSpec(magnetType: MagnetType = 'large'): MagnetSpec {
+  return magnetType === 'small' ? MAGNET_SPECS.small : MAGNET_SPECS.large;
+}
 
 export type TargetPowerStatus = 'at_power' | 'speed_too_low' | 'speed_too_high';
 
@@ -82,6 +152,7 @@ export interface ModelSettings {
   adjustSeconds: number; // ERG/SIM control loop period (s)
   averageSeconds: number; // smoothing window for speed/PM (1..4 s)
   smoothingSteps: number; // servo ramp rate (0 = instant, 1..20)
+  magnetType?: MagnetType; // active magnet assembly ('large' 30 mm or 'small' 17 mm)
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
@@ -97,6 +168,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   adjustSeconds: MODEL_CONSTANTS.DEFAULT_ADJUST_SECONDS,
   averageSeconds: MODEL_CONSTANTS.DEFAULT_AVERAGE_SECONDS,
   smoothingSteps: MODEL_CONSTANTS.DEFAULT_SMOOTHING_STEPS,
+  magnetType: 'large',
 };
 
 export interface OperatingPointBreakdown {
@@ -135,24 +207,26 @@ export function kGapFromOffset(gapOffset: number): number {
 }
 
 /**
- * Evaluates the magnetic amplitude LUT A(x) in watts at user servo position (800..2000).
+ * Evaluates the magnetic amplitude LUT A(x) in watts at user servo position (maxResistancePos..2000).
+ * Positions at or below `spec.maxResistancePos` saturate flat at `lutA10[0] * 0.1`.
  */
-export function eddyAOfX(userPos: number): number {
+export function eddyAOfX(userPos: number, magnetType: MagnetType = 'large'): number {
+  const spec = getMagnetSpec(magnetType);
   if (!Number.isFinite(userPos) || userPos >= MODEL_CONSTANTS.SERVO_MIN_RESISTANCE) {
     return 0;
   }
-  if (userPos <= MODEL_CONSTANTS.SERVO_MAX_RESISTANCE) {
-    return MAG_LUT_A10[0] * 0.1;
+  if (userPos <= spec.maxResistancePos) {
+    return spec.lutA10[0] * 0.1;
   }
 
-  const offset = userPos - MODEL_CONSTANTS.SERVO_MAX_RESISTANCE;
+  const offset = userPos - spec.maxResistancePos;
   const idx = Math.min(
-    MAG_LUT_A10.length - 2,
+    spec.lutA10.length - 2,
     Math.floor(offset / MODEL_CONSTANTS.MAG_LUT_STEP),
   );
   const rem = offset - idx * MODEL_CONSTANTS.MAG_LUT_STEP;
-  const a0 = MAG_LUT_A10[idx];
-  const a1 = MAG_LUT_A10[idx + 1];
+  const a0 = spec.lutA10[idx];
+  const a1 = spec.lutA10[idx + 1];
   const a10 = a0 + (a1 - a0) * (rem / MODEL_CONSTANTS.MAG_LUT_STEP);
   return a10 * 0.1;
 }
@@ -162,10 +236,12 @@ export function eddyAOfX(userPos: number): number {
  */
 export function thermalVPkMps(
   drumDeltaTC: number,
-  vPk0: number = MODEL_CONSTANTS.MAG_V_PK0_MPS,
+  vPk0?: number,
+  magnetType: MagnetType = 'large',
 ): number {
+  const baseVPk0 = vPk0 ?? getMagnetSpec(magnetType).vPk0Mps;
   const dt = Math.max(0, Number.isFinite(drumDeltaTC) ? drumDeltaTC : 0);
-  return vPk0 * (1.0 + MODEL_CONSTANTS.MAG_ALPHA_AL * dt);
+  return baseVPk0 * (1.0 + MODEL_CONSTANTS.MAG_ALPHA_AL * dt);
 }
 
 /**
@@ -174,10 +250,11 @@ export function thermalVPkMps(
 export function eddySpeedFactor(
   speedMps: number,
   drumDeltaTC = 0,
-  vPk0: number = MODEL_CONSTANTS.MAG_V_PK0_MPS,
+  vPk0?: number,
+  magnetType: MagnetType = 'large',
 ): number {
   if (!(speedMps > 0)) return 0;
-  const vPk = thermalVPkMps(drumDeltaTC, vPk0);
+  const vPk = thermalVPkMps(drumDeltaTC, vPk0, magnetType);
   const v2 = speedMps * speedMps;
   return v2 / (vPk * vPk + v2);
 }
@@ -200,14 +277,15 @@ export function magnetResistanceWatts(
   userPos: number,
   gapOffset = 0,
   drumDeltaTC = 0,
+  magnetType: MagnetType = 'large',
 ): number {
   if (!(speedMps > 0) || userPos >= MODEL_CONSTANTS.SERVO_MIN_RESISTANCE) {
     return 0;
   }
   return (
     kGapFromOffset(gapOffset) *
-    eddyAOfX(userPos) *
-    eddySpeedFactor(speedMps, drumDeltaTC)
+    eddyAOfX(userPos, magnetType) *
+    eddySpeedFactor(speedMps, drumDeltaTC, undefined, magnetType)
   );
 }
 
@@ -215,9 +293,14 @@ export function magnetResistanceWatts(
  * Actual hardware PWM servo command sent to the actuator: userPos + servoOffset.
  * Matches `resistance_position_set` clamping in firmware `resistance.c`:
  *   - Physical park (2000) stays pinned at 2000 regardless of servoOffset (Option A).
- *   - Active positions clamp to [PWM_PULSE_MIN (699), PWM_PULSE_MAX (2107)].
+ *   - Active positions clamp lower user bound to `spec.maxResistancePos` and PWM to [699, 2107].
  */
-export function actualServoPosition(userPos: number, servoOffset = 0): number {
+export function actualServoPosition(
+  userPos: number,
+  servoOffset = 0,
+  magnetType: MagnetType = 'large',
+): number {
+  const spec = getMagnetSpec(magnetType);
   const user = Math.round(userPos);
   const offset = Math.round(servoOffset);
   if (user === MODEL_CONSTANTS.SERVO_PARKED_OFF) {
@@ -229,39 +312,49 @@ export function actualServoPosition(userPos: number, servoOffset = 0): number {
   ) {
     return MODEL_CONSTANTS.SERVO_PARKED_OFF;
   }
-  const clampedUser = Math.max(MODEL_CONSTANTS.SERVO_MAX_RESISTANCE, user);
+  const clampedUser = Math.max(spec.maxResistancePos, user);
   return clamp(clampedUser + offset, MODEL_CONSTANTS.PWM_PULSE_MIN, MODEL_CONSTANTS.PWM_PULSE_MAX);
 }
 
 /**
- * Converts user servo position (800..2000) to Basic Resistance % (0..100).
+ * Converts user servo position (maxResistancePos..2000) to Basic Resistance % (0..100).
  */
-export function basicPercentFromUserPos(userPos: number): number {
+export function basicPercentFromUserPos(
+  userPos: number,
+  magnetType: MagnetType = 'large',
+): number {
+  const spec = getMagnetSpec(magnetType);
   if (userPos >= MODEL_CONSTANTS.SERVO_MIN_RESISTANCE) return 0;
-  if (userPos <= MODEL_CONSTANTS.SERVO_MAX_RESISTANCE) return 100;
-  const span = MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - MODEL_CONSTANTS.SERVO_MAX_RESISTANCE;
+  if (userPos <= spec.maxResistancePos) return 100;
+  const span = MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - spec.maxResistancePos;
   return ((MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - userPos) / span) * 100;
 }
 
 /**
  * Converts Basic Resistance % (0..100) to user servo position, matching `resistance_pct_set`.
  */
-export function userPosFromBasicPercent(percent: number): number {
+export function userPosFromBasicPercent(
+  percent: number,
+  magnetType: MagnetType = 'large',
+): number {
+  const spec = getMagnetSpec(magnetType);
   if (percent <= 0) return MODEL_CONSTANTS.SERVO_PARKED_OFF;
-  if (percent >= 99.9) return MODEL_CONSTANTS.SERVO_MAX_RESISTANCE;
-  const span = MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - MODEL_CONSTANTS.SERVO_MAX_RESISTANCE;
+  if (percent >= 100) return spec.maxResistancePos;
+  const span = MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - spec.maxResistancePos;
   return Math.round(MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - span * (percent / 100));
 }
 
 /**
- * Exact 33-entry LUT inverse: finds user servo position for desired magnetic watts at given speed & temp.
+ * Exact LUT inverse: finds user servo position for desired magnetic watts at given speed & temp.
  */
 export function solveServoForMagWatts(
   speedMps: number,
   magWatts: number,
   gapOffset = 0,
   drumDeltaTC = 0,
+  magnetType: MagnetType = 'large',
 ): { userPos: number; status: TargetPowerStatus } {
+  const spec = getMagnetSpec(magnetType);
   if (!(magWatts > 0)) {
     return {
       userPos: MODEL_CONSTANTS.SERVO_MIN_RESISTANCE,
@@ -269,40 +362,41 @@ export function solveServoForMagWatts(
     };
   }
 
-  const denom = kGapFromOffset(gapOffset) * eddySpeedFactor(speedMps, drumDeltaTC);
+  const denom =
+    kGapFromOffset(gapOffset) * eddySpeedFactor(speedMps, drumDeltaTC, undefined, magnetType);
   if (!(denom > 0)) {
-    return { userPos: MODEL_CONSTANTS.SERVO_MAX_RESISTANCE, status: 'speed_too_low' };
+    return { userPos: spec.maxResistancePos, status: 'speed_too_low' };
   }
 
   const aTarget10 = (magWatts / denom) * 10.0;
-  if (aTarget10 > MAG_LUT_A10[0]) {
-    return { userPos: MODEL_CONSTANTS.SERVO_MAX_RESISTANCE, status: 'speed_too_low' };
+  if (aTarget10 > spec.lutA10[0]) {
+    return { userPos: spec.maxResistancePos, status: 'speed_too_low' };
   }
 
   let lo = 0;
-  let hi = MAG_LUT_A10.length - 1;
+  let hi = spec.lutA10.length - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
-    if (MAG_LUT_A10[mid] >= aTarget10) {
+    if (spec.lutA10[mid] >= aTarget10) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
 
-  const aLo = MAG_LUT_A10[lo];
-  const aHi = MAG_LUT_A10[hi];
+  const aLo = spec.lutA10[lo];
+  const aHi = spec.lutA10[hi];
   const span = aLo - aHi;
   const frac = clamp((aLo - aTarget10) / span, 0, 1);
 
   const rawPos =
-    MODEL_CONSTANTS.SERVO_MAX_RESISTANCE +
+    spec.maxResistancePos +
     lo * MODEL_CONSTANTS.MAG_LUT_STEP +
     Math.floor(frac * MODEL_CONSTANTS.MAG_LUT_STEP + 0.5);
 
   const userPos = clamp(
     rawPos,
-    MODEL_CONSTANTS.SERVO_MAX_RESISTANCE,
+    spec.maxResistancePos,
     MODEL_CONSTANTS.SERVO_MIN_RESISTANCE,
   );
 
@@ -347,22 +441,29 @@ export function steadyStateDrumDeltaT(speedMps: number, magWatts: number): numbe
 export function simulateThermalWarmup(
   speedMps: number,
   userServoPos: number,
-  settings: Pick<ModelSettings, 'gapOffset'>,
+  settings: Pick<ModelSettings, 'gapOffset' | 'magnetType'>,
   durationMinutes = 15,
   stepSec = 10,
 ): { minute: number; deltaTC: number; magWatts: number; vPkMps: number }[] {
+  const magnetType: MagnetType = settings.magnetType ?? 'large';
   const totalSteps = Math.max(1, Math.round((durationMinutes * 60) / stepSec));
   const series: { minute: number; deltaTC: number; magWatts: number; vPkMps: number }[] = [];
   let deltaT = 0;
 
   for (let i = 0; i <= totalSteps; i += 1) {
-    const pMag = magnetResistanceWatts(speedMps, userServoPos, settings.gapOffset, deltaT);
+    const pMag = magnetResistanceWatts(
+      speedMps,
+      userServoPos,
+      settings.gapOffset,
+      deltaT,
+      magnetType,
+    );
     if (i % 3 === 0 || i === totalSteps) {
       series.push({
         minute: (i * stepSec) / 60,
         deltaTC: deltaT,
         magWatts: pMag,
-        vPkMps: thermalVPkMps(deltaT),
+        vPkMps: thermalVPkMps(deltaT, undefined, magnetType),
       });
     }
     const cooling = (MODEL_CONSTANTS.THERMAL_H0 + MODEL_CONSTANTS.THERMAL_H1 * Math.max(0, speedMps)) * deltaT;
@@ -387,13 +488,15 @@ export function evaluateOperatingPoint(params: {
   settings: ModelSettings;
 }): OperatingPointBreakdown {
   const { mode, speedMps, servoPos, ergWatts, gradePct, settings } = params;
+  const magnetType: MagnetType = settings.magnetType ?? 'large';
+  const spec = getMagnetSpec(magnetType);
   const v = Math.max(0, speedMps);
   const pBase = baseResistanceWatts(v, settings.drag, settings.rr);
   const belowMinSpeed = mode !== 'servo' && v < settings.minAdjustSpeedMps;
 
   let userPos = clamp(
     Math.round(servoPos),
-    MODEL_CONSTANTS.SERVO_MAX_RESISTANCE,
+    spec.maxResistancePos,
     MODEL_CONSTANTS.SERVO_PARKED_OFF,
   );
   let status: TargetPowerStatus = 'at_power';
@@ -410,6 +513,7 @@ export function evaluateOperatingPoint(params: {
         targetWatts - pBase,
         settings.gapOffset,
         settings.drumDeltaTC,
+        magnetType,
       );
       userPos = solved.userPos;
       status = solved.status;
@@ -432,13 +536,20 @@ export function evaluateOperatingPoint(params: {
         targetWatts < pBase ? -1 : reqMag,
         settings.gapOffset,
         settings.drumDeltaTC,
+        magnetType,
       );
       userPos = solved.userPos;
       status = targetWatts < pBase ? 'speed_too_high' : solved.status;
     }
   }
 
-  const pMag = magnetResistanceWatts(v, userPos, settings.gapOffset, settings.drumDeltaTC);
+  const pMag = magnetResistanceWatts(
+    v,
+    userPos,
+    settings.gapOffset,
+    settings.drumDeltaTC,
+    magnetType,
+  );
   const pTotal = Math.max(0, pBase + pMag);
 
   return {
@@ -446,12 +557,12 @@ export function evaluateOperatingPoint(params: {
     speedMph: v * MPS_TO_MPH,
     speedKph: v * MPS_TO_KPH,
     userServoPos: userPos,
-    actualServoPos: actualServoPosition(userPos, settings.servoOffset),
-    basicPct: basicPercentFromUserPos(userPos),
+    actualServoPos: actualServoPosition(userPos, settings.servoOffset, magnetType),
+    basicPct: basicPercentFromUserPos(userPos, magnetType),
     kGap: kGapFromOffset(settings.gapOffset),
-    amplitudeW: eddyAOfX(userPos),
-    speedFactor: eddySpeedFactor(v, settings.drumDeltaTC),
-    vPkMps: thermalVPkMps(settings.drumDeltaTC),
+    amplitudeW: eddyAOfX(userPos, magnetType),
+    speedFactor: eddySpeedFactor(v, settings.drumDeltaTC, undefined, magnetType),
+    vPkMps: thermalVPkMps(settings.drumDeltaTC, undefined, magnetType),
     baseWatts: pBase,
     magnetWatts: pMag,
     totalWatts: pTotal,

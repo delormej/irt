@@ -27,11 +27,22 @@
 #define MAGNET_POSITION_MAX_RESISTANCE  800u        // Minimum user position (maximum resistance).
 
 #define MAG_CAL_VERSION                 2u          // Eddy-current v2 calibration schema.
-#define MAG_V_PK0_MPS                   7.195f      // Cold peak-force speed (m/s).
+#define MAG_V_PK0_MPS                   7.195f      // Cold peak-force speed (m/s), large 30x10 mm magnet.
+#define MAG_SMALL_MAX_RES_POS           900u        // Minimum user position for small 17x10 mm magnet.
+#define MAG_SMALL_V_PK0_MPS             8.458f      // Cold peak-force speed (m/s), small 17x10 mm magnet.
+#define MAG_LARGE_TARGET_TIME_MAG_ON_MS 1830u       // Cold Mag-ON spin-down target (ms) at servo 1100, large magnet.
+#define MAG_SMALL_TARGET_TIME_MAG_ON_MS 2230u       // Cold Mag-ON spin-down target (ms) at servo 1100, small magnet.
 #define MAG_GAP_OFFSET_UNINIT           (-1)        // Erased flash sentinel (0xFFFF).
 #define MAG_K_GAP_MIN                   0.25f
 #define MAG_K_GAP_MAX                   2.50f
 #define MAG_ADJUST_DEADBAND_WATTS       2.0f        // Deadband for closed-loop PM adjustment.
+
+/**@brief	Magnet hardware variant selector stored in mag_calibration_factors_t. */
+typedef enum mag_type_e
+{
+	MAG_TYPE_LARGE_30MM = 0u,
+	MAG_TYPE_SMALL_17MM = 1u
+} mag_type_e;
 
 /**@brief	Structure to encapsulate magnet calibration factors (40-byte ABI).
  */
@@ -39,8 +50,9 @@ typedef struct mag_calibration_factors_s
 {
 	int16_t		gap_offset;     // Offset 0 (2B): signed 0.1% delta from 1.0 (0 or -1 => k_gap = 1.0f)
 	uint16_t	version;        // Offset 2 (2B): 0xFFFF erased, 2 = Eddy v2
-	float		v_pk0;          // Offset 4 (4B): cold peak-force speed (m/s), default 7.195f
-	uint8_t		reserved[32];   // Offset 8..39 (32B): preserves 40-byte ABI in user_profile_t
+	float		v_pk0;          // Offset 4 (4B): cold peak-force speed (m/s), default 7.195f (large) / 8.458f (small)
+	uint8_t		magnet_type;    // Offset 8 (1B): mag_type_e (0 = large 30x10 mm, 1 = small 17x10 mm, 0xFF/other => large)
+	uint8_t		reserved[31];   // Offset 9..39 (31B): preserves 40-byte ABI in user_profile_t
 } mag_calibration_factors_t;
 
 typedef char mag_calibration_factors_size_check[(sizeof(mag_calibration_factors_t) == 40u) ? 1 : -1];
@@ -50,6 +62,18 @@ void magnet_init(mag_calibration_factors_t* p_factors);
 
 /**@brief	Returns the default Eddy v2 magnet calibration factors. */
 mag_calibration_factors_t magnet_get_default_factors(void);
+
+/**@brief	Returns the active magnet type (NULL/erased/unknown defaults to MAG_TYPE_LARGE_30MM). */
+mag_type_e magnet_type_get(void);
+
+/**@brief	Returns the default cold peak-force speed v_pk0 (m/s) for a magnet type. */
+float magnet_default_v_pk0(mag_type_e mag_type);
+
+/**@brief	Returns the maximum-resistance user servo position for the active magnet. */
+uint16_t magnet_max_resistance_pos(void);
+
+/**@brief	Returns the expected cold Mag-ON spin-down time (ms) at servo 1100 for the active magnet. */
+uint16_t magnet_target_time_mag_on_ms(void);
 
 /**@brief	Sets/gets the virtual drum temperature rise above ambient (deg C). */
 void magnet_set_drum_delta_t(float delta_t_c);

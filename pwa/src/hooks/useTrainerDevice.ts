@@ -8,6 +8,7 @@ import {
 import { ActiveDevice, DeviceConnectionState, useAntDevice } from './useAntDevice';
 import { useBleFtmsDevice } from './useBleFtmsDevice';
 import { useBlePowerMeter } from './useBlePowerMeter';
+import { MagnetType } from '../model/magnetServoModel';
 
 export type TransportMode = 'ant' | 'ble';
 
@@ -107,6 +108,24 @@ export function deriveTrainerCapabilities(opts: {
     canPowerControl: admin,
     canTriggerDfuOverTransport: admin,
   };
+}
+
+export function selectWriteFecMagnetType(opts: {
+  mode: TransportMode;
+  canReadWriteSettings: boolean;
+  antWrite: (type: MagnetType) => Promise<void>;
+  bleWrite: (type: MagnetType) => Promise<void>;
+}): (type: MagnetType) => Promise<void> {
+  if (!opts.canReadWriteSettings) {
+    return async () => {
+      throw new Error(
+        opts.mode === 'ble'
+          ? 'Writing magnet type requires IRT Admin BLE or ANT+ USB.'
+          : 'Writing magnet type is unavailable for the current connection.',
+      );
+    };
+  }
+  return opts.mode === 'ble' ? opts.bleWrite : opts.antWrite;
 }
 
 export async function teardownActiveTransportForSwitch(opts: {
@@ -357,6 +376,22 @@ export function useTrainerDevice() {
   const webBleSupported = ble.webBleSupported;
   const anyTransportSupported = webUsbSupported || webBleSupported;
 
+  const writeFecMagnetType = useMemo(
+    () =>
+      selectWriteFecMagnetType({
+        mode: transportMode,
+        canReadWriteSettings: capabilities.canReadWriteSettings,
+        antWrite: ant.writeFecMagnetType,
+        bleWrite: ble.writeFecMagnetType,
+      }),
+    [
+      transportMode,
+      capabilities.canReadWriteSettings,
+      ant.writeFecMagnetType,
+      ble.writeFecMagnetType,
+    ],
+  );
+
   return {
     transportMode,
     switchTransportMode,
@@ -440,6 +475,7 @@ export function useTrainerDevice() {
     readAllCalibration: isBle ? ble.readAllCalibration : ant.readAllCalibration,
     writeFecSettings: isBle ? ble.writeFecSettings : ant.writeFecSettings,
     writeFecGapOffset: isBle ? ble.writeFecGapOffset : ant.writeFecGapOffset,
+    writeFecMagnetType,
     writeFecPowerAdjust: isBle ? ble.writeFecPowerAdjust : ant.writeFecPowerAdjust,
     writeFecUserConfig: isBle ? ble.writeFecUserConfig : ant.writeFecUserConfig,
     restoreSettingsBackup: isBle ? ble.restoreSettingsBackup : ant.restoreSettingsBackup,

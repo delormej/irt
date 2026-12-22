@@ -18,6 +18,7 @@ import {
   TRANSPORT_STORAGE_KEY,
   deriveTrainerCapabilities,
   resolveInitialTransportMode,
+  selectWriteFecMagnetType,
   teardownActiveTransportForSwitch,
 } from './useTrainerDevice';
 import { mapCpsToBikePowerTelemetry } from './useBlePowerMeter';
@@ -522,6 +523,22 @@ describe('useBleFtmsDevice pure helpers', () => {
     expect(reqCtrlStd).not.toHaveBeenCalled();
     expect(setResStd).not.toHaveBeenCalled();
     expect(sendAdminStd).toHaveBeenCalledTimes(1);
+
+    // Small magnet computes exit Basic Resistance % over 1600..900
+    const setResSmall = vi.fn(async () => {});
+    const sendAdminSmall = vi.fn(async () => {});
+    await executeBleMoveServoSteps({
+      position: 1250,
+      currentResistanceMode: 2,
+      magnetType: 'small',
+      resistanceRange: { min: 0, max: 100, increment: 1 },
+      hasControl: true,
+      requestControl: async () => {},
+      setTargetResistance: setResSmall,
+      sendAdminPage: sendAdminSmall,
+    });
+    expect(setResSmall).toHaveBeenCalledWith(50, 'uint8');
+    expect(sendAdminSmall).toHaveBeenCalledTimes(1);
   });
 
   it('suppresses failed flash on plain-FTMS abort and clears stale state on external 0x14 0x01', () => {
@@ -812,5 +829,39 @@ describe('mapCpsToBikePowerTelemetry', () => {
       instantPowerW: 180,
       pedalPowerPct: 50,
     });
+  });
+});
+
+describe('selectWriteFecMagnetType', () => {
+  it('forwards to ANT+ or BLE Admin handler and fails closed when canReadWriteSettings is false', async () => {
+    const antWrite = vi.fn(async () => {});
+    const bleWrite = vi.fn(async () => {});
+
+    const antHandler = selectWriteFecMagnetType({
+      mode: 'ant',
+      canReadWriteSettings: true,
+      antWrite,
+      bleWrite,
+    });
+    await antHandler('small');
+    expect(antWrite).toHaveBeenCalledWith('small');
+    expect(bleWrite).not.toHaveBeenCalled();
+
+    const bleHandler = selectWriteFecMagnetType({
+      mode: 'ble',
+      canReadWriteSettings: true,
+      antWrite,
+      bleWrite,
+    });
+    await bleHandler('large');
+    expect(bleWrite).toHaveBeenCalledWith('large');
+
+    const disabledBle = selectWriteFecMagnetType({
+      mode: 'ble',
+      canReadWriteSettings: false,
+      antWrite,
+      bleWrite,
+    });
+    await expect(disabledBle('small')).rejects.toThrow(/IRT Admin BLE/i);
   });
 });

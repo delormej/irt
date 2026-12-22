@@ -118,13 +118,15 @@ static void test_admin_cal_active_guards_and_vendor_cmds(CuTest * tc)
 {
     ble_irt_admin_decoded_t dec;
 
-    /* Blocked during cal_active: 0x01, 0x37, 0xF0:0x61, 0xF0:0x67:0x20, 0xF0:0x68:0x01/0x02, 0xF2, 0xF3 */
+    /* Blocked during cal_active: 0x01, 0x37, 0xF0:0x61, 0xF0:0x67:0x20/0x21, 0xF0:0x68:0x01/0x02, 0xF2, 0xF3 */
     const uint8_t blocked[][8] = {
         { 0x01, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
         { 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
         { 0x37, 0, 0, 0, 0, 0, 0, 0 },
         { 0xF0, 0x61, 0xFF, 0x00, 0x05, 0xFF, 0xFF, 0xFF },
         { 0xF0, 0x67, 0x20, 0x00, 0x00, 0xFF, 0xFF, 0xFF },
+        { 0xF0, 0x67, 0x21, 0x00, 0xFF, 0xFF, 0xFF, 0xFF },
+        { 0xF0, 0x67, 0x21, 0x01, 0xFF, 0xFF, 0xFF, 0xFF },
         { 0xF0, 0x68, 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF },
         { 0xF0, 0x68, 0x02, 0x01, 0xFF, 0xFF, 0xFF, 0xFF },
         { 0xF2, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 },
@@ -136,6 +138,8 @@ static void test_admin_cal_active_guards_and_vendor_cmds(CuTest * tc)
         BLE_IRT_ADMIN_ACTION_USER_CONFIG,
         BLE_IRT_ADMIN_ACTION_MOVE_SERVO,
         BLE_IRT_ADMIN_ACTION_SET_PARAM_GAP_OFFSET,
+        BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE,
+        BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE,
         BLE_IRT_ADMIN_ACTION_CAL_IRT,
         BLE_IRT_ADMIN_ACTION_CAL_IRT,
         BLE_IRT_ADMIN_ACTION_IRT_SETTINGS,
@@ -184,6 +188,20 @@ static void test_admin_cal_active_guards_and_vendor_cmds(CuTest * tc)
     CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_CAL_IRT, (int)dec.action);
     CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ACK_OK, (int)dec.status);
 
+    /* Invalid 0xF0:0x67:0x21 magnet_type values -> ERR_INVALID_PARAM (0x03) when idle, ERR_BUSY_CAL when active */
+    const uint8_t bad_mag_vals[] = { 0x02u, 0xFFu };
+    for (size_t i = 0; i < sizeof(bad_mag_vals); i++)
+    {
+        uint8_t bad_mag_cmd[8] = { 0xF0, 0x67, 0x21, bad_mag_vals[i], 0xFF, 0xFF, 0xFF, 0xFF };
+        ble_irt_admin_decode_cmd(bad_mag_cmd, 8u, false, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
+
+        ble_irt_admin_decode_cmd(bad_mag_cmd, 8u, true, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL, (int)dec.status);
+    }
+
     /* Unsupported pages, 0xF0 sub-commands, and 0xF0:0x67 subpages -> ERR_UNSUPPORTED (0x02) */
     const uint8_t unsupported[][8] = {
         { 0x30, 0, 0, 0, 0, 0, 0, 0 },
@@ -195,7 +213,7 @@ static void test_admin_cal_active_guards_and_vendor_cmds(CuTest * tc)
         { 0xF0, 0x69, 0, 0, 0, 0, 0, 0 },
         { 0xF0, 0x67, 0x00, 0, 0, 0, 0, 0 },
         { 0xF0, 0x67, 0x14, 0, 0, 0, 0, 0 },
-        { 0xF0, 0x67, 0x21, 0, 0, 0, 0, 0 }
+        { 0xF0, 0x67, 0x22, 0, 0, 0, 0, 0 }
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
     {

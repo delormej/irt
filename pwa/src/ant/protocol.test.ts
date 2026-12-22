@@ -36,6 +36,7 @@ import {
   encodeDeviceSleep,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
+  encodeFecWriteMagnetType,
   encodeFecWriteUserConfig,
   encodeSetServoPosition,
   encodeTargetPower,
@@ -189,6 +190,17 @@ describe('IRT protocol encoders', () => {
     expect(() => encodeFecWriteGapOffset(1501)).toThrow();
   });
 
+  it('encodes FE-C Magnet Type via Page 0xF0 / 0x67 / Subpage 33 (0x21)', () => {
+    expect(IrtSetParameterSubpage.MAGNET_TYPE).toBe(33);
+    expect(Array.from(encodeFecWriteMagnetType('large'))).toEqual([
+      0xf0, 0x67, 0x21, 0x00, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(Array.from(encodeFecWriteMagnetType('small'))).toEqual([
+      0xf0, 0x67, 0x21, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(() => encodeFecWriteMagnetType('medium' as 'large')).toThrow(RangeError);
+  });
+
   it('encodes and decodes FE-C User Config (page 0x37) including Wheel Size', () => {
     const encoded = encodeFecWriteUserConfig({
       userWeightKg: 75.5,
@@ -324,6 +336,42 @@ describe('Settings JSON backup & restore', () => {
     const parsedUninit = parseSettingsBackup(JSON.stringify(uninit));
     expect(parsedUninit.fec.magCal?.uninitialized).toBe(true);
     expect(formatBackupSummary(parsedUninit)).toContain('Mag Cal (0xF5): Uncalibrated (k_gap=1.000)');
+
+    const smallUninit = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.3.0', serialNumber: 12345 },
+      manufacturerInfo: null,
+      fecSettings: null,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+      fecMagCal: {
+        gapOffset: -1,
+        kGap: 1.0,
+        uninitialized: true,
+        magnetType: 'small',
+      },
+    });
+    const parsedSmallUninit = parseSettingsBackup(JSON.stringify(smallUninit));
+    expect(parsedSmallUninit.fec.magCal?.magnetType).toBe('small');
+    expect(formatBackupSummary(parsedSmallUninit)).toContain('Small (17 mm)');
+    expect(formatBackupSummary(parsedSmallUninit)).toContain('Uncalibrated');
+
+    const smallCal = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.3.0', serialNumber: 12345 },
+      manufacturerInfo: null,
+      fecSettings: null,
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+      fecMagCal: {
+        gapOffset: 40,
+        kGap: 1.04,
+        uninitialized: false,
+        magnetType: 'small',
+      },
+    });
+    expect(formatBackupSummary(smallCal)).toContain('Small (17 mm)');
+    expect(formatBackupSummary(smallCal)).toContain('gap_offset=+40');
   });
 
   it('rejects invalid, legacy BP, or empty backup files', () => {
@@ -565,6 +613,21 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
     // Short payload and wrong page throw
     expect(() => decodeFecMagCal([0xf5, 0x00, 0x00, 0x02])).toThrow();
     expect(() => decodeFecMagCal([0xf4, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff])).toThrow();
+  });
+
+  it('decodes Page 0xF5 Byte 7 magnetType (0x00 large, 0x01 small, 0xFF/other omitted)', () => {
+    const large = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0x00]);
+    expect(large.magnetType).toBe('large');
+
+    const small = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x0a, 0x21, 0x00, 0x01]);
+    expect(small.magnetType).toBe('small');
+    expect(small.vPk0Mps).toBe(8.458);
+
+    const legacy = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
+    expect('magnetType' in legacy).toBe(false);
+
+    const unknown = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0x02]);
+    expect('magnetType' in unknown).toBe(false);
   });
 });
 

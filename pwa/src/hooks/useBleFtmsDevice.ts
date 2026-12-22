@@ -40,6 +40,7 @@ import {
   encodeDeviceSleep,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
+  encodeFecWriteMagnetType,
   encodeFecWritePowerAdjust,
   encodeFecWriteUserConfig,
   encodeIrtCalibrationCommand,
@@ -66,6 +67,7 @@ import {
 } from '../ble/webBluetoothFtms';
 import { IRT_ADMIN_STATUS, IrtAdminEvent } from '../ble/bleIrtAdminProtocol';
 import { IrtSettingsBackup } from '../ant/settingsBackup';
+import { MagnetType } from '../model/magnetServoModel';
 import {
   EMPTY_RIDE_STATS,
   RideSample,
@@ -322,6 +324,7 @@ export function scaleTargetResistanceLevel(
 export async function executeBleMoveServoSteps(opts: {
   position: number;
   currentResistanceMode?: number;
+  magnetType?: MagnetType;
   resistanceRange: FtmsResistanceRange | null;
   hasControl: boolean;
   requestControl: () => Promise<unknown>;
@@ -329,7 +332,11 @@ export async function executeBleMoveServoSteps(opts: {
   sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
 }): Promise<void> {
   // When exiting ERG/Sim, switch mode via FTMS Op 0x04 (Admin RX does not accept Page 0x30)
-  const steps = buildMoveServoPayloads(opts.position, opts.currentResistanceMode);
+  const steps = buildMoveServoPayloads(
+    opts.position,
+    opts.currentResistanceMode,
+    opts.magnetType ?? 'large',
+  );
   for (const step of steps) {
     if (step.payload[0] === AntPage.BASIC_RESISTANCE) {
       if (!opts.hasControl) {
@@ -1587,6 +1594,7 @@ export function useBleFtmsDevice() {
         await executeBleMoveServoSteps({
           position,
           currentResistanceMode: latestExtraRef.current?.resistanceMode,
+          magnetType: fecMagCalRef.current?.magnetType ?? 'large',
           resistanceRange: resistanceRangeRef.current,
           hasControl: hasControlRef.current,
           requestControl: async () => {
@@ -1667,6 +1675,19 @@ export function useBleFtmsDevice() {
         await client.sendAdminPage(payload);
         await client.requestAdminPage(AntPage.IRT_MAG_CAL).catch(() => {});
         setStatusMessage('BLE Admin: Saved Magnet Gap Offset (0xF5).');
+      });
+    },
+    [runCommand],
+  );
+
+  const writeFecMagnetType = useCallback(
+    async (magnetType: MagnetType) => {
+      const label = magnetType === 'small' ? 'Small 17 mm' : 'Large 30 mm';
+      await runCommand(`Write Magnet Type (${label})`, async (client) => {
+        const payload = encodeFecWriteMagnetType(magnetType);
+        await client.sendAdminPage(payload);
+        await client.requestAdminPage(AntPage.IRT_MAG_CAL).catch(() => {});
+        setStatusMessage(`BLE Admin: Saved Magnet Type (${label}, 0xF5).`);
       });
     },
     [runCommand],
@@ -1951,7 +1972,7 @@ export function useBleFtmsDevice() {
         if (count === 0) {
           if (plan.skippedMagCalForRamOnly) {
             setStatusMessage(
-              'Skipped Mag Cal: gap_offset always persists to flash (enable Persist to Flash to restore).',
+              'Skipped Mag Cal: magnet_type and gap_offset always persist to flash (enable Persist to Flash to restore).',
             );
             return;
           }
@@ -1959,7 +1980,7 @@ export function useBleFtmsDevice() {
         }
 
         const skipSuffix = plan.skippedMagCalForRamOnly
-          ? ' (skipped Mag Cal: gap_offset always persists to flash)'
+          ? ' (skipped Mag Cal: magnet_type / gap_offset always persist to flash)'
           : '';
         setStatusMessage(`Restored ${count} settings group(s)${skipSuffix}. Re-reading to verify…`);
       } catch (err) {
@@ -2073,6 +2094,7 @@ export function useBleFtmsDevice() {
     writeFecUserConfig,
     writeFecPowerAdjust,
     writeFecGapOffset,
+    writeFecMagnetType,
     startMagOffSpinDown,
     startMagOnKGapSpinDown,
     abortSpinDown,

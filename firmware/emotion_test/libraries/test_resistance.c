@@ -1256,6 +1256,56 @@ static void test_resistance_resume_restarts_timer_after_pause(CuTest* tc)
     CuAssertIntEquals(tc, (int)pos_active, (int)resistance_servo_position());
 }
 
+// 30. Small 17x10 mm magnet: resistance_position_set(), resistance_pct_get(), and
+//     resistance_pct_set() use magnet_max_resistance_pos() (900) without overflowing
+//     past 200 (100%), while resistance_positions_validate() keeps 800 valid.
+static void test_small_magnet_resistance_range_and_validation(CuTest* tc)
+{
+    setup_fixture(0, false);
+    s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
+    s_profile.ca_mag_factors.v_pk0       = MAG_SMALL_V_PK0_MPS;
+    magnet_init(&s_profile.ca_mag_factors);
+
+    // Clamps requested position 800 to 900.
+    resistance_position_set(800u, 0u);
+    CuAssertIntEquals(tc, (int)MAG_SMALL_MAX_RES_POS, (int)resistance_servo_position());
+
+    // resistance_pct_get() clamps <= 900 to 200 (no 228 overflow at 800).
+    CuAssertIntEquals(tc, 200, (int)resistance_pct_get(800u));
+    CuAssertIntEquals(tc, 200, (int)resistance_pct_get(900u));
+    CuAssertIntEquals(tc, 100, (int)resistance_pct_get(1250u));
+    CuAssertIntEquals(tc, 0, (int)resistance_pct_get(1600u));
+    CuAssertIntEquals(tc, 0, (int)resistance_pct_get(MAGNET_POSITION_OFF));
+
+    // resistance_pct_set() maps (0, 1] over [1600, 900].
+    resistance_pct_set(0.5f);
+    CuAssertIntEquals(tc, 1250, (int)resistance_servo_position());
+
+    resistance_pct_set(1.0f);
+    CuAssertIntEquals(tc, (int)MAG_SMALL_MAX_RES_POS, (int)resistance_servo_position());
+
+    resistance_pct_set(1.5f);
+    CuAssertIntEquals(tc, (int)MAG_SMALL_MAX_RES_POS, (int)resistance_servo_position());
+
+    resistance_pct_set(0.0f);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    resistance_pct_set(NAN);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    // Saved servo_positions_t preset at 800 remains valid under small magnet; 799 is invalid.
+    servo_positions_t presets;
+    memset(&presets, 0, sizeof(presets));
+    presets.count = 3u;
+    presets.positions[0] = MAGNET_POSITION_OFF;
+    presets.positions[1] = 1200u;
+    presets.positions[2] = 800u;
+    CuAssertTrue(tc, resistance_positions_validate(&presets));
+
+    presets.positions[2] = 799u;
+    CuAssertTrue(tc, !resistance_positions_validate(&presets));
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1288,5 +1338,6 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_resistance_pct_set_clamping);
     SUITE_ADD_TEST(suite, test_resistance_sim_set_atomic_no_stale_leak);
     SUITE_ADD_TEST(suite, test_resistance_resume_restarts_timer_after_pause);
+    SUITE_ADD_TEST(suite, test_small_magnet_resistance_range_and_validation);
     return suite;
 }

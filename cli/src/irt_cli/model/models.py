@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
 import numpy as np
+
+from . import default_params_path
 
 # Aluminum electrical resistivity temperature coefficient (1/K)
 ALPHA_AL = 0.0040
@@ -16,6 +19,107 @@ MAGNET_POSITION_MIN_RESISTANCE = 1600
 MAGNET_POSITION_MAX_RESISTANCE = 800
 LUT_STEP = 25
 LUT_POSITIONS = np.arange(MAGNET_POSITION_MAX_RESISTANCE, MAGNET_POSITION_MIN_RESISTANCE + 1, LUT_STEP, dtype=float)  # 33 pts
+
+MAGNET_TYPE_LARGE = "large"
+MAGNET_TYPE_SMALL = "small"
+LARGE_V_PK0_MPS = 7.195
+LARGE_TARGET_TIME_MAG_ON_MS = 1830
+
+
+@dataclass(frozen=True)
+class MagnetSpec:
+    """Magnet-type geometry, cold rollover speed, Mag-ON timing, and LUT descriptor."""
+
+    magnet_type: str
+    max_res_pos: int
+    min_res_pos: int
+    step: int
+    v_pk0: float
+    target_time_mag_on_ms: int
+    lut_a10: Tuple[int, ...]
+    lut_a: np.ndarray
+    lut_positions: np.ndarray
+
+
+def _build_magnet_spec(
+    *,
+    magnet_type: str,
+    max_res_pos: int,
+    min_res_pos: int,
+    step: int,
+    v_pk0: float,
+    target_time_mag_on_ms: int,
+    lut_a10: Tuple[int, ...],
+    lut_positions: np.ndarray,
+) -> MagnetSpec:
+    if len(lut_a10) != len(lut_positions) or len(lut_a10) < 2:
+        raise ValueError(
+            f"Invalid {magnet_type} LUT lengths: lut_a10={len(lut_a10)}, "
+            f"lut_positions={len(lut_positions)}"
+        )
+    if float(lut_positions[0]) != float(max_res_pos) or float(lut_positions[-1]) != float(min_res_pos):
+        raise ValueError(
+            f"Invalid {magnet_type} LUT bounds: expected {max_res_pos}..{min_res_pos}, "
+            f"got {lut_positions[0]}..{lut_positions[-1]}"
+        )
+    lut_a = np.array([v / 10.0 for v in lut_a10], dtype=float)
+    return MagnetSpec(
+        magnet_type=magnet_type,
+        max_res_pos=int(max_res_pos),
+        min_res_pos=int(min_res_pos),
+        step=int(step),
+        v_pk0=float(v_pk0),
+        target_time_mag_on_ms=int(target_time_mag_on_ms),
+        lut_a10=lut_a10,
+        lut_a=lut_a,
+        lut_positions=np.asarray(lut_positions, dtype=float),
+    )
+
+
+def _load_magnet_specs() -> Dict[str, MagnetSpec]:
+    data = json.loads(default_params_path().read_text())
+    large_data = data["selected_with_thermal"]
+    large_lut_a10 = tuple(int(round(float(v) * 10.0)) for v in large_data["lut_a"])
+    large_spec = _build_magnet_spec(
+        magnet_type=MAGNET_TYPE_LARGE,
+        max_res_pos=MAGNET_POSITION_MAX_RESISTANCE,
+        min_res_pos=MAGNET_POSITION_MIN_RESISTANCE,
+        step=LUT_STEP,
+        v_pk0=LARGE_V_PK0_MPS,
+        target_time_mag_on_ms=LARGE_TARGET_TIME_MAG_ON_MS,
+        lut_a10=large_lut_a10,
+        lut_positions=np.asarray(large_data["lut_positions"], dtype=float),
+    )
+
+    small_data = data["small_magnet_provisional"]
+    small_lut_a10 = tuple(int(v) for v in small_data["lut_a10"])
+    small_spec = _build_magnet_spec(
+        magnet_type=str(small_data["magnet_type"]),
+        max_res_pos=int(small_data["max_res_pos"]),
+        min_res_pos=int(small_data["min_res_pos"]),
+        step=int(small_data["step"]),
+        v_pk0=float(small_data["v_pk0"]),
+        target_time_mag_on_ms=int(small_data["target_time_mag_on_ms"]),
+        lut_a10=small_lut_a10,
+        lut_positions=np.asarray(small_data["lut_positions"], dtype=float),
+    )
+    return {
+        MAGNET_TYPE_LARGE: large_spec,
+        MAGNET_TYPE_SMALL: small_spec,
+    }
+
+
+MAGNET_SPECS: Dict[str, MagnetSpec] = _load_magnet_specs()
+
+
+def get_magnet_spec(magnet_type: str = MAGNET_TYPE_LARGE) -> MagnetSpec:
+    """Return the :class:`MagnetSpec` for ``"large"`` or ``"small"``."""
+    spec = MAGNET_SPECS.get(magnet_type)
+    if spec is None:
+        raise ValueError(
+            f"Unknown magnet_type {magnet_type!r}; expected one of {tuple(MAGNET_SPECS.keys())}"
+        )
+    return spec
 
 
 @dataclass
@@ -109,20 +213,27 @@ class EddyCurrentModel:
     f_rr: float
     v_pk0: float
     alpha: float
-    lut_a: np.ndarray              # 33 values at LUT_POSITIONS (800..1600 step 25)
+    lut_a: np.ndarray              # Values at lut_positions (default 33 pts: 800..1600 step 25)
     m_eff: float = 0.0
     k_gap: float = 1.0
     vel_filter_s: float = 0.75
+    max_res_pos: int = MAGNET_POSITION_MAX_RESISTANCE
+    lut_step: int = LUT_STEP
     # Optional thermal ODE parameters
     c_drum: Optional[float] = None  # J/K
     h0: Optional[float] = None      # W/K (still-air cooling)
     h1: Optional[float] = None      # W/(K * m/s) (convective cooling)
     alpha_al: float = ALPHA_AL
 
+    @property
+    def lut_positions(self) -> np.ndarray:
+        """Servo positions corresponding to each entry of ``lut_a``."""
+        return self.max_res_pos + np.arange(len(self.lut_a), dtype=float) * self.lut_step
+
     def a_of_x(self, servo: np.ndarray) -> np.ndarray:
-        """Piecewise-linear interpolation on the 33-point LUT (exact firmware behavior)."""
+        """Piecewise-linear interpolation on this model's LUT (exact firmware behavior)."""
         x = np.asarray(servo, dtype=float)
-        out = np.interp(x, LUT_POSITIONS, self.lut_a, left=self.lut_a[0], right=0.0)
+        out = np.interp(x, self.lut_positions, self.lut_a, left=self.lut_a[0], right=0.0)
         out = np.where(x >= MAGNET_POSITION_MIN_RESISTANCE, 0.0, out)
         return out
 

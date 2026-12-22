@@ -31,6 +31,7 @@ from .protocol import (
     encode_irt_specific_command,
     encode_request_data_page,
     encode_set_gap_offset,
+    encode_set_magnet_type,
     encode_set_servo_position,
     encode_target_power,
     encode_toggle_charger,
@@ -77,16 +78,24 @@ def _format_extra(info: IrtExtraInfo) -> str:
     )
 
 
+MAGNET_TYPE_LABELS = {
+    "large": "large (30 mm)",
+    "small": "small (17 mm)",
+}
+
+
 def _format_mag_cal(cal: IrtMagCal) -> str:
     gap_str = f"+{cal.gap_offset}" if cal.gap_offset > 0 else str(cal.gap_offset)
     uninit = "yes" if cal.uninitialized else "no"
     ver = str(cal.version) if cal.version is not None else "n/a"
     v_pk0 = f"{cal.v_pk0_mps:.3f} m/s" if cal.v_pk0_mps is not None else "n/a"
     delta_t = f"{cal.drum_delta_t_c:.1f} C" if cal.drum_delta_t_c is not None else "n/a"
+    mag_type = MAGNET_TYPE_LABELS.get(cal.magnet_type, "unknown/legacy") if cal.magnet_type is not None else "unknown/legacy"
     return (
         f"gap_offset={gap_str}  k_gap={cal.k_gap:.3f}  "
         f"uninitialized={uninit}  version={ver}  "
-        f"v_pk0_mps={v_pk0}  drum_delta_t_c={delta_t}"
+        f"v_pk0_mps={v_pk0}  drum_delta_t_c={delta_t}  "
+        f"magnet_type={mag_type}"
     )
 
 
@@ -316,10 +325,14 @@ def _cmd_sim(args: argparse.Namespace) -> int:
 
 
 def _cmd_mag_cal(args: argparse.Namespace) -> int:
-    write_payload: list[int] | None = None
+    # Validate and encode requested writes before opening USB hardware.
+    writes: list[tuple[str, list[int]]] = []
+    if args.magnet_type is not None:
+        writes.append(
+            (f"set_magnet_type({args.magnet_type})", encode_set_magnet_type(args.magnet_type))
+        )
     if args.set is not None:
-        # Validate gap_offset before opening USB hardware.
-        write_payload = encode_set_gap_offset(args.set)
+        writes.append((f"set_gap_offset({args.set})", encode_set_gap_offset(args.set)))
 
     tracking = threading.Event()
     accept_mag_cal = threading.Event()
@@ -343,11 +356,12 @@ def _cmd_mag_cal(args: argparse.Namespace) -> int:
             )
             return 1
 
-        if write_payload is not None:
-            hex_payload = " ".join(f"{b:02X}" for b in write_payload)
-            print(f"Sending set_gap_offset({args.set}) -> [{hex_payload}]")
-            client.send_acknowledged(write_payload)
-            print("Acknowledged by device.")
+        if writes:
+            for label, payload in writes:
+                hex_payload = " ".join(f"{b:02X}" for b in payload)
+                print(f"Sending {label} -> [{hex_payload}]")
+                client.send_acknowledged(payload)
+                print("Acknowledged by device.")
 
             if args.no_verify:
                 return 0
@@ -372,12 +386,18 @@ def _cmd_mag_cal(args: argparse.Namespace) -> int:
 
             cal = latest_cal[-1]
             print(f"[MAG 0x{PAGE_IRT_MAG_CAL:02X}] {_format_mag_cal(cal)}")
-            if cal.gap_offset != args.set:
-                print(
-                    f"Warning: readback gap_offset={cal.gap_offset} does not match "
-                    f"requested {args.set}.",
-                    file=sys.stderr,
+            mismatches: list[str] = []
+            if args.magnet_type is not None and cal.magnet_type != args.magnet_type:
+                mismatches.append(
+                    f"magnet_type={cal.magnet_type or 'unknown/legacy'} "
+                    f"does not match requested {args.magnet_type}"
                 )
+            if args.set is not None and cal.gap_offset != args.set:
+                mismatches.append(
+                    f"gap_offset={cal.gap_offset} does not match requested {args.set}"
+                )
+            if mismatches:
+                print(f"Warning: readback {'; '.join(mismatches)}.", file=sys.stderr)
                 return 1
             return 0
 
@@ -428,7 +448,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_mag_cal = sub.add_parser(
         "mag-cal",
-        help="Read (page 0xF5) or write (0xF0/0x67) magnet calibration gap_offset",
+        help="Read (page 0xF5) or write (0xF0/0x67) magnet calibration gap_offset / magnet_type",
     )
     _add_conn_args(p_mag_cal)
     p_mag_cal.add_argument(
@@ -439,9 +459,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write magnet gap_offset in 0.1%% steps (-750..1500, -1 reserved)",
     )
     p_mag_cal.add_argument(
+        "--magnet-type",
+        choices=["large", "small"],
+        default=None,
+        help="Write magnet type: large (30 mm) or small (17 mm)",
+    )
+    p_mag_cal.add_argument(
         "--no-verify",
         action="store_true",
-        help="With --set, exit right after ACK without requesting page 0xF5 readback",
+        help="With --set/--magnet-type, exit right after ACK without requesting page 0xF5 readback",
     )
 
     p_blink = sub.add_parser("blink", help="Blink the IRT device LED")

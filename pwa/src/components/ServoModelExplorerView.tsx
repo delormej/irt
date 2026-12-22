@@ -13,12 +13,13 @@ import {
   basicPercentFromUserPos,
   clamp,
   DEFAULT_MODEL_SETTINGS,
-  DEFAULT_STANDARD_LEVELS,
   eddyAOfX,
   eddySpeedFactor,
   evaluateOperatingPoint,
   ExploreControlMode,
+  getMagnetSpec,
   magnetResistanceWatts,
+  MagnetType,
   MODEL_CONSTANTS,
   ModelSettings,
   MPS_TO_KPH,
@@ -133,6 +134,7 @@ function MagnetDrumSchematic({
   totalWatts,
   kGap,
   drumDeltaTC,
+  magnetType,
 }: {
   userServoPos: number;
   actualServoPos: number;
@@ -144,21 +146,23 @@ function MagnetDrumSchematic({
   totalWatts: number;
   kGap: number;
   drumDeltaTC: number;
+  magnetType: MagnetType;
 }) {
-  // Normalized engagement: 0 at >=1600, 1 at 800
+  const spec = getMagnetSpec(magnetType);
+  // Normalized engagement: 0 at >=1600, 1 at spec.maxResistancePos
   const engagement = clamp(
     (MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - userServoPos) /
-      (MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - MODEL_CONSTANTS.SERVO_MAX_RESISTANCE),
+      (MODEL_CONSTANTS.SERVO_MIN_RESISTANCE - spec.maxResistancePos),
     0,
     1,
   );
   const isParked = userServoPos >= MODEL_CONSTANTS.SERVO_MIN_RESISTANCE;
 
-  // Proportions matched to physical hardware photos & MAG_LUT_A10:
+  // Proportions matched to physical hardware photos & active magnet LUT:
   // Large machined flywheel on left (thick outer mass band 0.62R–1.00R, hollowed center recess,
   // 0.24R bearing hub); short teardrop armature pivoted just below flywheel midline (dy ≈ +0.24R);
-  // round magnet (~0.19R radius, diameter ≈ outer-band width) sweeps linearly at 8.5°/100 ticks
-  // from parked clear under the servo (2000) across the outer aluminum band to full overlap (800).
+  // round magnet (30 mm => 16 px radius; 17 mm => ~9.1 px radius) sweeps linearly at 8.5°/100 ticks
+  // from parked clear under the servo (2000) across the outer aluminum band to peak stop.
   const fwCx = 132;
   const fwCy = 116;
   const fwR = 82;
@@ -167,16 +171,17 @@ function MagnetDrumSchematic({
   const pivotX = 237;
   const pivotY = 136;
   const armLen = 40;
-  const magR = 16;
-  const cupR = 20;
+  const magR = magnetType === 'small' ? 9.1 : 16;
+  const cupR = magnetType === 'small' ? 12.5 : 20;
   const bossR = 11;
 
   // Linear servo sweep (deg, SVG coords where +y is down & angles increase clockwise):
   //   2000 =>  78° (parked straight down / slightly away under servo housing)
   //   1600 => 112° (just clear of outer flywheel rim, 0% overlap)
-  //   1100 => 154.5° (~60% overlap on rim, matching hardware photos & A(1100)/A(800))
-  //    800 => 180° (full overlap squarely across thick outer aluminum band)
-  const clampedServoPos = clamp(userServoPos, 800, 2000);
+  //   1100 => 154.5° (~60% overlap on rim)
+  //    900 => 171.5° (small 17 mm magnet peak stop)
+  //    800 => 180° (large 30 mm magnet full overlap across thick outer aluminum band)
+  const clampedServoPos = clamp(userServoPos, spec.maxResistancePos, 2000);
   const armAngleDeg = 180 - ((clampedServoPos - 800) / 100) * 8.5;
   const armAngleRad = (armAngleDeg * Math.PI) / 180;
   const magCx = pivotX + armLen * Math.cos(armAngleRad);
@@ -209,10 +214,11 @@ function MagnetDrumSchematic({
         <div>
           <h3 className="md-explorer-subhead">Inside the Resistance Unit</h3>
           <p className="md-muted" style={{ margin: '2px 0 0', fontSize: '0.82rem' }}>
-            Looking face-on at the machined aluminum flywheel: a short pivoting arm sweeps the round
-            magnet from parked off the rim (<code>2000 → 1600</code>) across the thick outer
-            aluminum band until it fully overlaps at <code>800</code>. The face-to-face air gap
-            stays fixed (tuned by <code>gap_offset</code>).
+            Looking face-on at the machined aluminum flywheel: a short pivoting arm sweeps the{' '}
+            <strong>{spec.diameterMm} mm</strong> round magnet from parked off the rim (
+            <code>2000 → 1600</code>) across the thick outer aluminum band to its peak stop at{' '}
+            <code>{spec.maxResistancePos}</code>. The face-to-face air gap stays fixed (tuned by{' '}
+            <code>gap_offset</code>).
           </p>
         </div>
         <span className={`md-chip ${isParked ? '' : 'primary'}`}>
@@ -371,7 +377,7 @@ function MagnetDrumSchematic({
           <circle cx="0" cy="0" r="4.5" fill="var(--md-sys-color-primary)" />
         </g>
 
-        {/* Sweep position markers (rendered above flywheel so 800 stays visible on the outer band) */}
+        {/* Sweep position markers (rendered above flywheel so peak stop stays visible on the outer band) */}
         <text
           x="188"
           y="109"
@@ -379,7 +385,7 @@ function MagnetDrumSchematic({
           fontFamily="var(--md-ref-typeface-mono)"
           fill="var(--md-sys-color-on-surface-variant)"
         >
-          800
+          {spec.maxResistancePos}
         </text>
         <text
           x="202"
@@ -673,6 +679,8 @@ function ExplorerCurveCharts({
   const plotH = height - padT - padB;
 
   const maxSpeedMph = 35;
+  const magnetType: MagnetType = settings.magnetType ?? 'large';
+  const spec = getMagnetSpec(magnetType);
 
   // Precompute Power vs Speed curves across 0..35 mph in 0.5 mph steps
   const speedPoints = useMemo(() => {
@@ -690,7 +698,15 @@ function ExplorerCurveCharts({
     for (let mph = 0; mph <= maxSpeedMph; mph += 0.5) {
       const mps = mph / MPS_TO_MPH;
       const baseW = baseResistanceWatts(mps, settings.drag, settings.rr);
-      const maxW = baseW + magnetResistanceWatts(mps, 800, settings.gapOffset, settings.drumDeltaTC);
+      const maxW =
+        baseW +
+        magnetResistanceWatts(
+          mps,
+          spec.maxResistancePos,
+          settings.gapOffset,
+          settings.drumDeltaTC,
+          magnetType,
+        );
       const op = evaluateOperatingPoint({
         mode,
         speedMps: mps,
@@ -711,7 +727,7 @@ function ExplorerCurveCharts({
       });
     }
     return pts;
-  }, [mode, userServoPos, ergWatts, gradePct, settings]);
+  }, [mode, userServoPos, ergWatts, gradePct, settings, magnetType, spec.maxResistancePos]);
 
   // Y-axis ceiling for Power vs Speed chart
   const maxChartWatts = useMemo(() => {
@@ -785,17 +801,25 @@ function ExplorerCurveCharts({
     // Standard level family curves in direct servo mode
     const levelCurves =
       mode === 'servo'
-        ? DEFAULT_STANDARD_LEVELS.filter((l) => l.userPos < 1600 && l.userPos > 800).map((lvl) => ({
-            ...lvl,
-            points: speedPoints
-              .map((p) => {
-                const w =
-                  p.baseW +
-                  magnetResistanceWatts(p.mps, lvl.userPos, settings.gapOffset, settings.drumDeltaTC);
-                return `${xAtMph(p.mph).toFixed(1)},${yAtW(w).toFixed(1)}`;
-              })
-              .join(' '),
-          }))
+        ? spec.standardLevels
+            .filter((l) => l.userPos < 1600 && l.userPos > spec.maxResistancePos)
+            .map((lvl) => ({
+              ...lvl,
+              points: speedPoints
+                .map((p) => {
+                  const w =
+                    p.baseW +
+                    magnetResistanceWatts(
+                      p.mps,
+                      lvl.userPos,
+                      settings.gapOffset,
+                      settings.drumDeltaTC,
+                      magnetType,
+                    );
+                  return `${xAtMph(p.mph).toFixed(1)},${yAtW(w).toFixed(1)}`;
+                })
+                .join(' '),
+            }))
         : [];
 
     const minSpeedMph = settings.minAdjustSpeedMps * MPS_TO_MPH;
@@ -818,7 +842,7 @@ function ExplorerCurveCharts({
               <i className="md-legend-line base" /> Base Drag Floor (Mag Off)
             </span>
             <span className="md-legend-item">
-              <i className="md-legend-line ceiling" /> Max Magnet Ceiling (800)
+              <i className="md-legend-line ceiling" /> Max Magnet Ceiling ({spec.maxResistancePos})
             </span>
             {mode !== 'servo' && (
               <span className="md-legend-item">
@@ -967,7 +991,7 @@ function ExplorerCurveCharts({
             />
           ))}
 
-          {/* Max Magnet Ceiling (800) */}
+          {/* Max Magnet Ceiling */}
           <polyline
             points={maxPolyline}
             fill="none"
@@ -1062,7 +1086,7 @@ function ExplorerCurveCharts({
   };
 
   const renderMagnetLutChart = () => {
-    const minPos = 800;
+    const minPos = spec.maxResistancePos;
     const maxPos = 2000;
     const xAtPos = (pos: number) => padL + ((pos - minPos) / (maxPos - minPos)) * plotW;
     const maxA = 650;
@@ -1071,7 +1095,7 @@ function ExplorerCurveCharts({
     // Sample curve every 10 ticks
     const lutSamples: { pos: number; a: number; scaledA: number }[] = [];
     for (let pos = minPos; pos <= maxPos; pos += 10) {
-      const a = eddyAOfX(pos);
+      const a = eddyAOfX(pos, magnetType);
       lutSamples.push({ pos, a, scaledA: a * currentOp.kGap });
     }
 
@@ -1083,17 +1107,23 @@ function ExplorerCurveCharts({
       .join(' ');
 
     const activeX = xAtPos(clamp(currentOp.userServoPos, minPos, maxPos));
-    const activeScaledA = eddyAOfX(currentOp.userServoPos) * currentOp.kGap;
+    const activeScaledA = eddyAOfX(currentOp.userServoPos, magnetType) * currentOp.kGap;
     const activeY = yAtA(activeScaledA);
 
     const actualPosClamped = clamp(currentOp.actualServoPos, minPos, maxPos);
     const actualX = xAtPos(actualPosClamped);
 
     const deadzoneX = xAtPos(1600);
-    const hoverA = hoverServo !== null ? eddyAOfX(hoverServo) * currentOp.kGap : null;
+    const hoverA = hoverServo !== null ? eddyAOfX(hoverServo, magnetType) * currentOp.kGap : null;
     const hoverMagW =
       hoverServo !== null
-        ? magnetResistanceWatts(speedMps, hoverServo, settings.gapOffset, settings.drumDeltaTC)
+        ? magnetResistanceWatts(
+            speedMps,
+            hoverServo,
+            settings.gapOffset,
+            settings.drumDeltaTC,
+            magnetType,
+          )
         : null;
 
     return (
@@ -1114,7 +1144,7 @@ function ExplorerCurveCharts({
           </div>
           {hoverServo !== null && hoverA !== null && hoverMagW !== null && (
             <span className="md-chip primary mono">
-              Servo {hoverServo} ({Math.round(basicPercentFromUserPos(hoverServo))}%) → A ={' '}
+              Servo {hoverServo} ({Math.round(basicPercentFromUserPos(hoverServo, magnetType))}%) → A ={' '}
               {hoverA.toFixed(1)} W · {Math.round(hoverMagW)} W @{formatSpeed(speedMps, speedUnit)}
             </span>
           )}
@@ -1167,7 +1197,7 @@ function ExplorerCurveCharts({
             fontWeight="600"
             fill="var(--md-sys-color-primary)"
           >
-            Active Eddy Engagement Zone (800–1600)
+            Active Eddy Engagement Zone ({spec.maxResistancePos}–1600)
           </text>
 
           {/* Grid lines */}
@@ -1197,7 +1227,7 @@ function ExplorerCurveCharts({
             );
           })}
 
-          {[800, 1000, 1200, 1400, 1600, 1800, 2000].map((pos) => {
+          {[spec.maxResistancePos, 1000, 1200, 1400, 1600, 1800, 2000].map((pos) => {
             const x = xAtPos(pos);
             return (
               <g key={pos}>
@@ -1253,9 +1283,9 @@ function ExplorerCurveCharts({
           />
 
           {/* Clickable standard level pins */}
-          {DEFAULT_STANDARD_LEVELS.map((lvl) => {
+          {spec.standardLevels.map((lvl) => {
             const lx = xAtPos(lvl.userPos);
-            const ly = yAtA(eddyAOfX(lvl.userPos) * currentOp.kGap);
+            const ly = yAtA(eddyAOfX(lvl.userPos, magnetType) * currentOp.kGap);
             const isSelected = Math.abs(currentOp.userServoPos - lvl.userPos) <= 8;
             return (
               <g
@@ -1335,7 +1365,7 @@ function ExplorerCurveCharts({
               {Math.abs(currentOp.kGap - 1) > 0.002 && (
                 <circle
                   cx={xAtPos(hoverServo)}
-                  cy={yAtA(eddyAOfX(hoverServo))}
+                  cy={yAtA(eddyAOfX(hoverServo, magnetType))}
                   r="4"
                   fill="var(--md-sys-color-secondary)"
                   stroke="var(--md-sys-color-surface)"
@@ -1371,21 +1401,26 @@ function ExplorerCurveCharts({
     const yAtPct = (pct: number) => padT + plotH - clamp(pct, 0, 1) * plotH;
 
     const coldCurve = speedPoints
-      .map((p) => `${xAtMph(p.mph).toFixed(1)},${yAtPct(eddySpeedFactor(p.mps, 0)).toFixed(1)}`)
+      .map(
+        (p) =>
+          `${xAtMph(p.mph).toFixed(1)},${yAtPct(
+            eddySpeedFactor(p.mps, 0, undefined, magnetType),
+          ).toFixed(1)}`,
+      )
       .join(' ');
     const hotCurve = speedPoints
       .map(
         (p) =>
           `${xAtMph(p.mph).toFixed(1)},${yAtPct(
-            eddySpeedFactor(p.mps, settings.drumDeltaTC),
+            eddySpeedFactor(p.mps, settings.drumDeltaTC, undefined, magnetType),
           ).toFixed(1)}`,
       )
       .join(' ');
 
-    const vPkColdMph = MODEL_CONSTANTS.MAG_V_PK0_MPS * MPS_TO_MPH;
-    const vPkHotMph = thermalVPkMps(settings.drumDeltaTC) * MPS_TO_MPH;
-    const curFactor = eddySpeedFactor(speedMps, settings.drumDeltaTC);
-    const coldFactor = eddySpeedFactor(speedMps, 0);
+    const vPkColdMph = spec.vPk0Mps * MPS_TO_MPH;
+    const vPkHotMph = thermalVPkMps(settings.drumDeltaTC, undefined, magnetType) * MPS_TO_MPH;
+    const curFactor = eddySpeedFactor(speedMps, settings.drumDeltaTC, undefined, magnetType);
+    const coldFactor = eddySpeedFactor(speedMps, 0, undefined, magnetType);
 
     const startMagW = warmupSeries[0]?.magWatts ?? 0;
     const endMagW = warmupSeries[warmupSeries.length - 1]?.magWatts ?? 0;
@@ -1393,8 +1428,12 @@ function ExplorerCurveCharts({
     const driftPct = startMagW > 1 ? ((endMagW - startMagW) / startMagW) * 100 : 0;
 
     const hoverMps = hoverThermalSpeedMph !== null ? hoverThermalSpeedMph / MPS_TO_MPH : null;
-    const hoverCurFactor = hoverMps !== null ? eddySpeedFactor(hoverMps, settings.drumDeltaTC) : null;
-    const hoverColdFactor = hoverMps !== null ? eddySpeedFactor(hoverMps, 0) : null;
+    const hoverCurFactor =
+      hoverMps !== null
+        ? eddySpeedFactor(hoverMps, settings.drumDeltaTC, undefined, magnetType)
+        : null;
+    const hoverColdFactor =
+      hoverMps !== null ? eddySpeedFactor(hoverMps, 0, undefined, magnetType) : null;
 
     return (
       <div className="md-explorer-thermal-stack">
@@ -1402,11 +1441,11 @@ function ExplorerCurveCharts({
           <div className="md-explorer-legend">
             <span className="md-legend-item">
               <i className="md-legend-line base" /> Cold Drum (ΔT = 0°C, v_pk ={' '}
-              {formatSpeed(MODEL_CONSTANTS.MAG_V_PK0_MPS, speedUnit)})
+              {formatSpeed(spec.vPk0Mps, speedUnit)})
             </span>
             <span className="md-legend-item">
               <i className="md-legend-line active" /> Current Drum (ΔT = +{settings.drumDeltaTC.toFixed(0)}°C, v_pk ={' '}
-              {formatSpeed(thermalVPkMps(settings.drumDeltaTC), speedUnit)})
+              {formatSpeed(thermalVPkMps(settings.drumDeltaTC, undefined, magnetType), speedUnit)})
             </span>
           </div>
           {hoverMps !== null && hoverCurFactor !== null && hoverColdFactor !== null ? (
@@ -1682,9 +1721,19 @@ export function ServoModelExplorerView({
   const [showLiveOverlay, setShowLiveOverlay] = useState<boolean>(true);
   const [loadedBanner, setLoadedBanner] = useState<string | null>(null);
 
+  const magnetType: MagnetType = settings.magnetType ?? 'large';
+  const spec = getMagnetSpec(magnetType);
+
   const hasConnectedSettings = Boolean(
     fecSettings || fecUserConfig || fecPowerAdjust || fecMagCal,
   );
+
+  const handleMagnetTypeChange = (nextType: MagnetType) => {
+    const nextSpec = getMagnetSpec(nextType);
+    setSettings((prev) => ({ ...prev, magnetType: nextType }));
+    setServoPos((prev) => (prev < nextSpec.maxResistancePos ? nextSpec.maxResistancePos : prev));
+    setLoadedBanner(null);
+  };
 
   const handleLoadConnectedSettings = () => {
     let clampedOffsetWarning: string | null = null;
@@ -1710,9 +1759,16 @@ export function ServoModelExplorerView({
       }
       if (fecMagCal) {
         next.gapOffset = fecMagCal.uninitialized ? 0 : fecMagCal.gapOffset;
+        if (fecMagCal.magnetType !== undefined) {
+          next.magnetType = fecMagCal.magnetType;
+        }
       }
       return next;
     });
+    if (fecMagCal?.magnetType !== undefined) {
+      const nextSpec = getMagnetSpec(fecMagCal.magnetType);
+      setServoPos((prev) => (prev < nextSpec.maxResistancePos ? nextSpec.maxResistancePos : prev));
+    }
     setLoadedBanner(
       `Loaded calibration & profile values from the connected roller.${clampedOffsetWarning ?? ''}`,
     );
@@ -1726,7 +1782,9 @@ export function ServoModelExplorerView({
   const applyPreset = (preset: ExplorerPreset) => {
     setMode(preset.mode);
     setSpeedMps(preset.speedMps);
-    if (preset.servoPos !== undefined) setServoPos(preset.servoPos);
+    if (preset.servoPos !== undefined) {
+      setServoPos(Math.max(spec.maxResistancePos, preset.servoPos));
+    }
     if (preset.ergWatts !== undefined) setErgWatts(preset.ergWatts);
     if (preset.gradePct !== undefined) setGradePct(preset.gradePct);
     if (preset.drumDeltaTC !== undefined) {
@@ -1771,7 +1829,7 @@ export function ServoModelExplorerView({
     if (op.status === 'speed_too_low') {
       return {
         cls: 'warn',
-        text: `Speed Too Low for ${Math.round(op.targetWatts ?? 0)} W — Magnet Maxed at 800`,
+        text: `Speed Too Low for ${Math.round(op.targetWatts ?? 0)} W — Magnet Maxed at ${spec.maxResistancePos}`,
       };
     }
     if (op.status === 'speed_too_high') {
@@ -1784,7 +1842,7 @@ export function ServoModelExplorerView({
       cls: 'ok',
       text: `On Target (${Math.round(op.targetWatts ?? 0)} W) → Servo ${op.userServoPos}`,
     };
-  }, [mode, op, settings.minAdjustSpeedMps, speedUnit]);
+  }, [mode, op, settings.minAdjustSpeedMps, speedUnit, spec.maxResistancePos]);
 
   const liveSpeedMps =
     showLiveOverlay && activeDevice && telemetry.speedMps !== undefined ? telemetry.speedMps : null;
@@ -1819,6 +1877,19 @@ export function ServoModelExplorerView({
           </div>
 
           <div className="md-row">
+            <div className="md-segmented" role="group" aria-label="Magnet size">
+              {(['large', 'small'] as const).map((mt) => (
+                <button
+                  key={mt}
+                  type="button"
+                  className={`md-segmented-btn ${magnetType === mt ? 'selected' : ''}`}
+                  aria-pressed={magnetType === mt}
+                  onClick={() => handleMagnetTypeChange(mt)}
+                >
+                  {mt === 'large' ? 'Large 30 mm' : 'Small 17 mm'}
+                </button>
+              ))}
+            </div>
             <div className="md-segmented" role="group" aria-label="Speed units">
               {(['mph', 'kph'] as const).map((u) => (
                 <button
@@ -1904,7 +1975,9 @@ export function ServoModelExplorerView({
                 title={preset.caption}
                 onClick={() => applyPreset(preset)}
               >
-                {preset.label}
+                {preset.id === 'max_sprint'
+                  ? `Max Sprint (Servo ${spec.maxResistancePos})`
+                  : preset.label}
               </button>
             ))}
           </div>
@@ -1925,6 +1998,7 @@ export function ServoModelExplorerView({
             totalWatts={op.totalWatts}
             kGap={op.kGap}
             drumDeltaTC={settings.drumDeltaTC}
+            magnetType={magnetType}
           />
 
           <div className="md-metrics">
@@ -2029,24 +2103,24 @@ export function ServoModelExplorerView({
             <div className="md-field-group">
               <div className="md-explorer-slider-head">
                 <span className="md-field-label">
-                  3. Magnet Servo Position (800 Full Face Overlap ↔ 2000 Parked Off Edge)
+                  3. Magnet Servo Position ({spec.maxResistancePos} Peak Stop ↔ 2000 Parked Off Edge)
                 </span>
                 <span className="mono" style={{ fontWeight: 700 }}>
-                  {servoPos} ({Math.round(basicPercentFromUserPos(servoPos))}%)
+                  {servoPos} ({Math.round(basicPercentFromUserPos(servoPos, magnetType))}%)
                 </span>
               </div>
               <input
                 type="range"
                 className="md-slider"
-                min={MODEL_CONSTANTS.SERVO_MAX_RESISTANCE}
+                min={spec.maxResistancePos}
                 max={MODEL_CONSTANTS.SERVO_PARKED_OFF}
                 step={10}
-                value={servoPos}
+                value={clamp(servoPos, spec.maxResistancePos, MODEL_CONSTANTS.SERVO_PARKED_OFF)}
                 onChange={(e) => setServoPos(Number(e.target.value))}
                 aria-label="Servo position"
               />
               <div className="md-row">
-                {DEFAULT_STANDARD_LEVELS.map((lvl) => (
+                {spec.standardLevels.map((lvl) => (
                   <button
                     key={lvl.level}
                     type="button"
@@ -2068,8 +2142,15 @@ export function ServoModelExplorerView({
                   min={0}
                   max={100}
                   step={5}
-                  value={Math.round(basicPercentFromUserPos(servoPos))}
-                  onChange={(e) => setServoPos(userPosFromBasicPercent(clamp(Number(e.target.value) || 0, 0, 100)))}
+                  value={Math.round(basicPercentFromUserPos(servoPos, magnetType))}
+                  onChange={(e) =>
+                    setServoPos(
+                      userPosFromBasicPercent(
+                        clamp(Number(e.target.value) || 0, 0, 100),
+                        magnetType,
+                      ),
+                    )
+                  }
                   style={{ width: 92 }}
                 />
               </div>
@@ -2504,10 +2585,10 @@ export function ServoModelExplorerView({
             <h3>Face-Sweep Curve A(x)</h3>
             <p>
               At a fixed face-to-face (axial) gap behind the flywheel, moving the servo from{' '}
-              <code>1600</code> down toward <code>800</code> sweeps the round magnet disc inward
-              across the spinning outer aluminum band. As overlap area grows, the 33-point lookup
-              table <code>A(x)</code> ramps smoothly — scaled by <code>gap_offset</code> for that
-              fixed air gap.
+              <code>1600</code> down toward <code>{spec.maxResistancePos}</code> sweeps the round{' '}
+              {spec.diameterMm} mm magnet disc inward across the spinning outer aluminum band. As
+              overlap area grows, the {spec.lutA10.length}-point lookup table <code>A(x)</code>{' '}
+              ramps smoothly — scaled by <code>gap_offset</code> for that fixed air gap.
             </p>
           </article>
 
@@ -2515,10 +2596,11 @@ export function ServoModelExplorerView({
             <span className="md-step-num">3</span>
             <h3>Speed &amp; Drum Warmth</h3>
             <p>
-              Eddy-current braking needs motion: it rises steeply from 0 to ~16 mph (
-              <code>v_pk0 = 7.195 m/s</code>) and levels out at high speeds. As the drum warms up
-              during hard efforts, aluminum resistance rises slightly, shifting <code>v_pk</code>{' '}
-              to keep watts accurate.
+              Eddy-current braking needs motion: it rises steeply from 0 to ~
+              {(spec.vPk0Mps * MPS_TO_MPH).toFixed(0)} mph (
+              <code>v_pk0 = {spec.vPk0Mps.toFixed(3)} m/s</code>) and levels out at high speeds. As
+              the drum warms up during hard efforts, aluminum resistance rises slightly, shifting{' '}
+              <code>v_pk</code> to keep watts accurate.
             </p>
           </article>
 
@@ -2527,9 +2609,9 @@ export function ServoModelExplorerView({
             <h3>Smart ERG &amp; Hill Control</h3>
             <p>
               In ERG or Hill Sim mode, the trainer asks:{' '}
-              <em>&ldquo;How many watts do we need beyond Base Drag?&rdquo;</em> It reverses the
-              33-point curve in microseconds to find the exact servo position — and if an external
-              power meter is paired, fine-tunes continuously to match it.
+              <em>&ldquo;How many watts do we need beyond Base Drag?&rdquo;</em> It reverses the{' '}
+              {spec.lutA10.length}-point curve in microseconds to find the exact servo position —
+              and if an external power meter is paired, fine-tunes continuously to match it.
             </p>
           </article>
         </div>
@@ -2616,7 +2698,7 @@ export function ServoModelExplorerView({
                 </span>
                 (Δ<span className="md-math-var">T</span>)
                 <span className="md-math-op">=</span>
-                <span>7.195</span>
+                <span>{spec.vPk0Mps.toFixed(3)}</span>
                 <span className="md-math-op">·</span>
                 <span>(1</span>
                 <span className="md-math-op">+</span>
@@ -2629,7 +2711,8 @@ export function ServoModelExplorerView({
               <p className="md-eq-desc">
                 As eddy currents warm the aluminum drum by <code>ΔT</code> (°C), its electrical
                 resistivity rises by 0.4%/°C, shifting the 50% half-peak speed{' '}
-                <code>v_pk</code> upward from 7.195 m/s (~16.1 mph).
+                <code>v_pk</code> upward from {spec.vPk0Mps.toFixed(3)} m/s (~
+                {(spec.vPk0Mps * MPS_TO_MPH).toFixed(1)} mph).
               </p>
             </div>
 
@@ -2671,9 +2754,9 @@ export function ServoModelExplorerView({
                 </span>
               </div>
               <p className="md-eq-desc">
-                Smythe eddy-current braking curve: combines the 33-point magnet lookup table{' '}
-                <code>A(x) = {op.amplitudeW.toFixed(1)} W</code> with the speed saturation factor (
-                <code>{(op.speedFactor * 100).toFixed(1)}%</code> right now).
+                Smythe eddy-current braking curve: combines the {spec.lutA10.length}-point magnet
+                lookup table <code>A(x) = {op.amplitudeW.toFixed(1)} W</code> with the speed
+                saturation factor (<code>{(op.speedFactor * 100).toFixed(1)}%</code> right now).
               </p>
             </div>
 

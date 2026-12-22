@@ -140,6 +140,22 @@ void ble_irt_admin_decode_cmd(const uint8_t *           p_data,
                             }
                             break;
 
+                        case BLE_IRT_ADMIN_SUBPAGE_MAGNET_TYPE:
+                            if (cal_active)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL;
+                            }
+                            else if (p_data[3] > 1u)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM;
+                            }
+                            else
+                            {
+                                p_out->action = BLE_IRT_ADMIN_ACTION_SET_PARAM_MAGNET_TYPE;
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ACK_OK;
+                            }
+                            break;
+
                         default:
                             p_out->status = BLE_IRT_ADMIN_STATUS_ERR_UNSUPPORTED;
                             break;

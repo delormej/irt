@@ -4,15 +4,24 @@ import {
   baseResistanceWatts,
   basicPercentFromUserPos,
   DEFAULT_MODEL_SETTINGS,
+  DEFAULT_STANDARD_LEVELS,
   eddyAOfX,
   eddySpeedFactor,
   evaluateOperatingPoint,
+  getMagnetSpec,
   kGapFromOffset,
+  MAG_LUT_SMALL_A10,
+  MAG_SMALL_MAX_RESISTANCE,
+  MAG_SMALL_TARGET_TIME_MAG_ON_MS,
+  MAG_SMALL_V_PK0_MPS,
+  MAGNET_SPECS,
   magnetResistanceWatts,
   MODEL_CONSTANTS,
   simulateThermalWarmup,
   simulationTargetWatts,
+  SMALL_MAGNET_STANDARD_LEVELS,
   solveServoForMagWatts,
+  thermalVPkMps,
   userPosFromBasicPercent,
 } from './magnetServoModel';
 
@@ -130,5 +139,109 @@ describe('magnetServoModel', () => {
     expect(first.deltaTC).toBe(0);
     expect(last.deltaTC).toBeGreaterThan(10);
     expect(last.magWatts).toBeLessThan(first.magWatts);
+  });
+
+  it('supports legacy small 17x10 mm magnet spec, saturation, round-trip, and presets', () => {
+    expect(DEFAULT_MODEL_SETTINGS.magnetType).toBe('large');
+    expect(MAG_SMALL_MAX_RESISTANCE).toBe(900);
+    expect(MAG_SMALL_V_PK0_MPS).toBe(8.458);
+    expect(MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(2230);
+    expect(MAG_LUT_SMALL_A10).toHaveLength(29);
+    expect(MAG_LUT_SMALL_A10[0]).toBe(4000);
+    expect(MAG_LUT_SMALL_A10[28]).toBe(0);
+    for (let i = 0; i < MAG_LUT_SMALL_A10.length - 1; i += 1) {
+      expect(MAG_LUT_SMALL_A10[i]).toBeGreaterThan(MAG_LUT_SMALL_A10[i + 1]);
+    }
+
+    const largeSpec = getMagnetSpec('large');
+    const defaultSpec = getMagnetSpec(undefined);
+    const smallSpec = getMagnetSpec('small');
+    expect(defaultSpec).toBe(largeSpec);
+    expect(largeSpec.maxResistancePos).toBe(800);
+    expect(largeSpec.vPk0Mps).toBe(7.195);
+    expect(largeSpec.targetTimeMagOnMs).toBe(1830);
+    expect(smallSpec).toBe(MAGNET_SPECS.small);
+    expect(smallSpec.maxResistancePos).toBe(900);
+    expect(smallSpec.vPk0Mps).toBe(8.458);
+    expect(smallSpec.targetTimeMagOnMs).toBe(2230);
+
+    // Preset matches DEFAULT_STANDARD_LEVELS count (7) spanning 2000 + 1400..900
+    expect(SMALL_MAGNET_STANDARD_LEVELS).toHaveLength(DEFAULT_STANDARD_LEVELS.length);
+    expect(SMALL_MAGNET_STANDARD_LEVELS.map((l) => l.userPos)).toEqual([
+      2000, 1400, 1300, 1200, 1100, 1000, 900,
+    ]);
+
+    // eddyAOfX saturates flat over 800..900 and hits 0 at 1600+
+    expect(eddyAOfX(800, 'small')).toBeCloseTo(400.0, 3);
+    expect(eddyAOfX(850, 'small')).toBeCloseTo(400.0, 3);
+    expect(eddyAOfX(900, 'small')).toBeCloseTo(400.0, 3);
+    expect(eddyAOfX(912.5, 'small')).toBeCloseTo((400.0 + 394.7) / 2, 2);
+    expect(eddyAOfX(1600, 'small')).toBe(0);
+    expect(eddyAOfX(2000, 'small')).toBe(0);
+
+    // Speed factor & thermal v_pk use small vPk0 = 8.458 m/s
+    expect(thermalVPkMps(0, undefined, 'small')).toBeCloseTo(8.458, 6);
+    expect(eddySpeedFactor(8.458, 0, undefined, 'small')).toBeCloseTo(0.5, 6);
+    expect(eddySpeedFactor(8.458, 0, undefined, 'large')).toBeGreaterThan(0.5);
+
+    // Round-trip inverse solver across 900..1575
+    const speedMps = 8.94;
+    for (let x = 900; x <= 1575; x += 25) {
+      const magW = magnetResistanceWatts(speedMps, x, 15, 10, 'small');
+      const solved = solveServoForMagWatts(speedMps, magW, 15, 10, 'small');
+      expect(solved.status).toBe('at_power');
+      expect(Math.abs(solved.userPos - x)).toBeLessThanOrEqual(1);
+    }
+
+    // Unreachable power clamps to 900 for small magnet
+    const tooLowSmall = solveServoForMagWatts(3.0, 400, 0, 0, 'small');
+    expect(tooLowSmall.status).toBe('speed_too_low');
+    expect(tooLowSmall.userPos).toBe(900);
+
+    // actualServoPosition clamps lower bound to 900 for small magnet
+    expect(actualServoPosition(800, 0, 'small')).toBe(900);
+    expect(actualServoPosition(800, 50, 'small')).toBe(950);
+    expect(actualServoPosition(2000, -150, 'small')).toBe(2000);
+
+    // Basic Resistance % spans 1600..900 for small magnet
+    expect(basicPercentFromUserPos(2000, 'small')).toBe(0);
+    expect(basicPercentFromUserPos(1600, 'small')).toBe(0);
+    expect(basicPercentFromUserPos(1250, 'small')).toBeCloseTo(50, 4);
+    expect(basicPercentFromUserPos(900, 'small')).toBe(100);
+    expect(basicPercentFromUserPos(800, 'small')).toBe(100);
+    expect(userPosFromBasicPercent(0, 'small')).toBe(2000);
+    expect(userPosFromBasicPercent(50, 'small')).toBe(1250);
+    expect(userPosFromBasicPercent(100, 'small')).toBe(900);
+    expect(userPosFromBasicPercent(99.9, 'large')).toBe(801);
+    expect(userPosFromBasicPercent(100, 'large')).toBe(800);
+
+    // evaluateOperatingPoint threads small magnetType
+    const smallOp = evaluateOperatingPoint({
+      mode: 'servo',
+      speedMps: 8.458,
+      servoPos: 800,
+      ergWatts: 200,
+      gradePct: 0,
+      settings: { ...DEFAULT_MODEL_SETTINGS, magnetType: 'small' },
+    });
+    expect(smallOp.userServoPos).toBe(900);
+    expect(smallOp.actualServoPos).toBe(900);
+    expect(smallOp.basicPct).toBe(100);
+    expect(smallOp.amplitudeW).toBeCloseTo(400.0, 3);
+    expect(smallOp.vPkMps).toBeCloseTo(8.458, 5);
+    expect(smallOp.speedFactor).toBeCloseTo(0.5, 5);
+    expect(smallOp.magnetWatts).toBeCloseTo(200.0, 2);
+
+    // simulateThermalWarmup threads small magnetType
+    const smallWarmup = simulateThermalWarmup(
+      8.458,
+      900,
+      { gapOffset: 0, magnetType: 'small' },
+      10,
+      10,
+    );
+    expect(smallWarmup[0].vPkMps).toBeCloseTo(8.458, 5);
+    expect(smallWarmup[0].magWatts).toBeCloseTo(200.0, 2);
+    expect(smallWarmup[smallWarmup.length - 1].deltaTC).toBeGreaterThan(5);
   });
 });

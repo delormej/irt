@@ -120,11 +120,19 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
   }
   const m = backup.fec.magCal;
   if (m) {
+    const magnetLabel =
+      m.magnetType === 'small'
+        ? ', magnet=Small (17 mm)'
+        : m.magnetType === 'large'
+          ? ', magnet=Large (30 mm)'
+          : '';
     if (m.uninitialized) {
-      lines.push('Mag Cal (0xF5): Uncalibrated (k_gap=1.000)');
+      lines.push(`Mag Cal (0xF5): Uncalibrated (k_gap=1.000)${magnetLabel}`);
     } else {
       const sign = m.gapOffset > 0 ? '+' : '';
-      lines.push(`Mag Cal (0xF5): gap_offset=${sign}${m.gapOffset} (k_gap=${m.kGap.toFixed(3)})`);
+      lines.push(
+        `Mag Cal (0xF5): gap_offset=${sign}${m.gapOffset} (k_gap=${m.kGap.toFixed(3)})${magnetLabel}`,
+      );
     }
   }
 
