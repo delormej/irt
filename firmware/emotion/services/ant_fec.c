@@ -643,7 +643,14 @@ static void HandleResistancePages(uint8_t* buffer)
     };
 
     m_last_command.LastReceivedCommandID = resistance_evt.operation;
-    m_last_command.Sequence++;
+    if (m_last_command.Sequence >= 0xFEu)
+    {
+        m_last_command.Sequence = 0u;
+    }
+    else
+    {
+        m_last_command.Sequence++;
+    }
     m_last_command.CommandStatus = FE_COMMAND_PENDING;
                 
     mp_evt_handlers->on_set_resistance(resistance_evt);
@@ -1050,6 +1057,16 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
     
     err_code = sd_ant_channel_period_set(ANT_FEC_TX_CHANNEL, ANT_FEC_MSG_PERIOD);
     APP_ERROR_CHECK(err_code);
+
+    // Prioritize ANT+ FE-C over normal-priority BLE connection events on S310
+    // (priority = 2 [high]; leaves BLE supervision-timeout recovery [3] intact).
+    // Best-effort only: never APP_ERROR_CHECK so an unexpected S310 rejection cannot reboot-loop.
+    uint8_t adv_coex[8] = { 0x01u, 0x02u, 0u, 0u, 0u, 0u, 0u, 0u };
+    err_code = sd_ant_coex_config_set(ANT_FEC_TX_CHANNEL, NULL, adv_coex);
+    if (err_code != NRF_SUCCESS)
+    {
+        FE_LOG("[FE] sd_ant_coex_config_set err: 0x%lx\r\n", (unsigned long)err_code);
+    }
 }
 
 /**@brief   Queues a message to send the Power Meter adjust page

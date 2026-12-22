@@ -28,12 +28,20 @@ static uint32_t s_store_calls = 0u;
 static uint8_t s_last_tx[8];
 static uint32_t s_tx_calls = 0u;
 static uint32_t s_f5_tx_calls = 0u;
+static uint32_t s_app_error_calls = 0u;
+static uint32_t s_coex_set_calls = 0u;
+static uint8_t s_coex_channel = 0xFFu;
+static bool s_coex_std_was_null = false;
+static bool s_coex_adv_was_null = false;
+static uint8_t s_coex_adv[8];
+static uint32_t s_coex_ret = NRF_SUCCESS;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
     (void)error_code;
     (void)line_num;
     (void)p_file_name;
+    s_app_error_calls++;
 }
 
 user_profile_t* user_profile_get(void)
@@ -69,6 +77,23 @@ uint32_t sd_ant_channel_period_set(uint8_t ucChannel, uint16_t usPeriod)
 {
     (void)ucChannel; (void)usPeriod;
     return NRF_SUCCESS;
+}
+
+uint32_t sd_ant_coex_config_set(uint8_t ucChannel, uint8_t *aucCoexConfig, uint8_t *aucAdvCoexConfig)
+{
+    s_coex_set_calls++;
+    s_coex_channel = ucChannel;
+    s_coex_std_was_null = (aucCoexConfig == NULL);
+    s_coex_adv_was_null = (aucAdvCoexConfig == NULL);
+    if (aucAdvCoexConfig != NULL)
+    {
+        memcpy(s_coex_adv, aucAdvCoexConfig, 8u);
+    }
+    else
+    {
+        memset(s_coex_adv, 0xFF, 8u);
+    }
+    return s_coex_ret;
 }
 
 uint32_t sd_ant_channel_open(uint8_t ucChannel)
@@ -813,6 +838,103 @@ static void test_encode_page_and_apply_set_servo(CuTest* tc)
     CuAssertIntEquals(tc, 0x04, (int)s_last_rc_evt.pBuffer[1]);
 }
 
+static void test_ant_fec_coex_priority_config_and_fault_tolerance(CuTest* tc)
+{
+    ant_ble_evt_handlers_t handlers;
+    memset(&handlers, 0, sizeof(handlers));
+
+    s_app_error_calls = 0u;
+    s_coex_set_calls = 0u;
+    s_coex_channel = 0xFFu;
+    s_coex_std_was_null = false;
+    s_coex_adv_was_null = true;
+    memset(s_coex_adv, 0xAA, sizeof(s_coex_adv));
+    s_coex_ret = NRF_SUCCESS;
+
+    ant_fec_tx_init(&handlers);
+
+    CuAssertIntEquals(tc, 1, (int)s_coex_set_calls);
+    CuAssertIntEquals(tc, ANT_FEC_TX_CHANNEL, (int)s_coex_channel);
+    CuAssertTrue(tc, s_coex_std_was_null);
+    CuAssertTrue(tc, !s_coex_adv_was_null);
+    CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[0]);
+    CuAssertIntEquals(tc, 0x02, (int)s_coex_adv[1]);
+    for (int i = 2; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, 0x00, (int)s_coex_adv[i]);
+    }
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+
+    /* Non-NRF_SUCCESS from sd_ant_coex_config_set must never call APP_ERROR_CHECK */
+    s_coex_ret = NRF_ERROR_INVALID_PARAM;
+    ant_fec_tx_init(&handlers);
+    CuAssertIntEquals(tc, 2, (int)s_coex_set_calls);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+    s_coex_ret = NRF_SUCCESS;
+}
+
+static void test_page_71_sequence_skips_0xff_on_wrap(CuTest* tc)
+{
+    ant_ble_evt_handlers_t handlers;
+    memset(&handlers, 0, sizeof(handlers));
+    handlers.on_set_resistance = stub_on_set_resistance;
+    s_rc_evt_calls = 0u;
+    s_tx_calls = 0u;
+    ant_fec_tx_init(&handlers);
+
+    /* First Target Power command (200 W = 800 = 0x0320): 0xFF -> 0x00 */
+    ant_evt_t rx;
+    memset(&rx, 0, sizeof(rx));
+    rx.event = EVENT_RX;
+    ANT_MESSAGE* p_mesg = (ANT_MESSAGE*)rx.evt_buffer;
+    uint8_t p49[8] = { TARGET_POWER_PAGE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x20, 0x03 };
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, p49, 8u);
+    ant_fec_rx_handle(&rx);
+
+    /* Request Page 71 and verify sequence == 0 */
+    uint8_t req71[8] = { ANT_PAGE_REQUEST_DATA, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, COMMAND_STATUS_PAGE, 0x01 };
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, req71, 8u);
+    ant_fec_rx_handle(&rx);
+    irt_context_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    memset(s_last_tx, 0, sizeof(s_last_tx));
+    for (int i = 0; i < 6 && s_last_tx[0] != COMMAND_STATUS_PAGE; i++)
+    {
+        ant_fec_tx_send(&ctx);
+    }
+    CuAssertIntEquals(tc, COMMAND_STATUS_PAGE, (int)s_last_tx[0]);
+    CuAssertIntEquals(tc, 0x00, (int)s_last_tx[2]);
+
+    /* Send 254 more commands: sequence should reach 0xFE (254) */
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, p49, 8u);
+    for (int i = 0; i < 254; i++)
+    {
+        ant_fec_rx_handle(&rx);
+    }
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, req71, 8u);
+    ant_fec_rx_handle(&rx);
+    memset(s_last_tx, 0, sizeof(s_last_tx));
+    for (int i = 0; i < 6 && s_last_tx[0] != COMMAND_STATUS_PAGE; i++)
+    {
+        ant_fec_tx_send(&ctx);
+    }
+    CuAssertIntEquals(tc, COMMAND_STATUS_PAGE, (int)s_last_tx[0]);
+    CuAssertIntEquals(tc, 0xFE, (int)s_last_tx[2]);
+
+    /* One more command: must wrap 0xFE -> 0x00 (never 0xFF) */
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, p49, 8u);
+    ant_fec_rx_handle(&rx);
+    memcpy(p_mesg->ANT_MESSAGE_aucPayload, req71, 8u);
+    ant_fec_rx_handle(&rx);
+    memset(s_last_tx, 0, sizeof(s_last_tx));
+    for (int i = 0; i < 6 && s_last_tx[0] != COMMAND_STATUS_PAGE; i++)
+    {
+        ant_fec_tx_send(&ctx);
+    }
+    CuAssertIntEquals(tc, COMMAND_STATUS_PAGE, (int)s_last_tx[0]);
+    CuAssertIntEquals(tc, 0x00, (int)s_last_tx[2]);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -830,6 +952,8 @@ int main(void)
     SUITE_ADD_TEST(suite, test_page_f2_negative_servo_offset_rx_and_tx);
     SUITE_ADD_TEST(suite, test_page_f3_sentinel_checks_and_recovery);
     SUITE_ADD_TEST(suite, test_encode_page_and_apply_set_servo);
+    SUITE_ADD_TEST(suite, test_ant_fec_coex_priority_config_and_fault_tolerance);
+    SUITE_ADD_TEST(suite, test_page_71_sequence_skips_0xff_on_wrap);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

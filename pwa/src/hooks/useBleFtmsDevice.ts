@@ -47,6 +47,7 @@ import {
   encodeSetDfuMode,
   encodeToggleBgScan,
   encodeToggleCharger,
+  resistanceModeToTrainerMode,
 } from '../ant/irtProtocol';
 import {
   CyclingPowerMeasurement,
@@ -283,6 +284,61 @@ export function applyFtmsStatusEvent(
         statusMessage: null,
       };
   }
+}
+
+export const EXTRA_INFO_SYNC_GUARD_MS = 1500;
+
+export interface ExtraInfoSyncResult {
+  changed: boolean;
+  trainerMode: TrainerMode | null;
+  ergTargetW: number | null;
+}
+
+/**
+ * Reconcile BLE `trainerMode` and `ergTargetW` from 1 Hz Admin Extra Info (0xF1)
+ * so external ANT+ head-unit mode/ERG changes (or missed 0x2ADA notifications)
+ * stay synchronized on Live Ride without racing local BLE control commands.
+ */
+export function syncBleStateFromExtraInfo(
+  current: { trainerMode: TrainerMode | null; ergTargetW: number | null },
+  extraInfo: Pick<IrtExtraInfo, 'resistanceMode' | 'target'>,
+  opts: { nowMs: number; lastLocalControlWriteMs: number; inFlightCommands: number },
+): ExtraInfoSyncResult {
+  if (
+    opts.inFlightCommands > 0 ||
+    (opts.lastLocalControlWriteMs > 0 &&
+      opts.nowMs - opts.lastLocalControlWriteMs < EXTRA_INFO_SYNC_GUARD_MS)
+  ) {
+    return {
+      changed: false,
+      trainerMode: current.trainerMode,
+      ergTargetW: current.ergTargetW,
+    };
+  }
+
+  const nextMode = resistanceModeToTrainerMode(extraInfo.resistanceMode);
+  if (nextMode === null) {
+    return {
+      changed: false,
+      trainerMode: current.trainerMode,
+      ergTargetW: current.ergTargetW,
+    };
+  }
+
+  const nextErg = nextMode === 'erg' ? extraInfo.target : null;
+  if (nextMode === current.trainerMode && nextErg === current.ergTargetW) {
+    return {
+      changed: false,
+      trainerMode: current.trainerMode,
+      ergTargetW: current.ergTargetW,
+    };
+  }
+
+  return {
+    changed: true,
+    trainerMode: nextMode,
+    ergTargetW: nextErg,
+  };
 }
 
 export function isBlePickerCancelledError(err: unknown): boolean {
@@ -529,6 +585,7 @@ export function useBleFtmsDevice() {
   const trainerPausedRef = useRef(false);
   const trainerModeRef = useRef<TrainerMode | null>(null);
   const ergTargetWRef = useRef<number | null>(null);
+  const lastLocalControlWriteMsRef = useRef<number>(0);
   const lastSimParamsRef = useRef<FtmsSimulationParams>({ ...DEFAULT_BLE_SIM_PARAMS });
   const wheelCircumferenceMmRef = useRef<number | null>(null);
   const resistanceRangeRef = useRef<FtmsResistanceRange | null>(null);
@@ -673,6 +730,7 @@ export function useBleFtmsDevice() {
     trainerPausedRef.current = false;
     trainerModeRef.current = null;
     ergTargetWRef.current = null;
+    lastLocalControlWriteMsRef.current = 0;
     lastSimParamsRef.current = { ...DEFAULT_BLE_SIM_PARAMS };
     wheelCircumferenceMmRef.current = null;
     resistanceRangeRef.current = null;
@@ -845,6 +903,24 @@ export function useBleFtmsDevice() {
           const now = Date.now();
           latestExtraRef.current = decoded;
           setExtraInfo(decoded);
+          const synced = syncBleStateFromExtraInfo(
+            {
+              trainerMode: trainerModeRef.current,
+              ergTargetW: ergTargetWRef.current,
+            },
+            decoded,
+            {
+              nowMs: now,
+              lastLocalControlWriteMs: lastLocalControlWriteMsRef.current,
+              inFlightCommands: inFlightCommandsRef.current,
+            },
+          );
+          if (synced.changed) {
+            trainerModeRef.current = synced.trainerMode;
+            ergTargetWRef.current = synced.ergTargetW;
+            setTrainerMode(synced.trainerMode);
+            setErgTargetW(synced.ergTargetW);
+          }
           const nextWarmup = advanceWarmupTracker(warmupTrackerRef.current, decoded.flywheelRevs, now);
           warmupTrackerRef.current = nextWarmup;
           setWarmupTicks(Math.round(nextWarmup.warmupTicks));
@@ -1371,6 +1447,7 @@ export function useBleFtmsDevice() {
   const resetTrainer = useCallback(async () => {
     await runCommand('Reset Trainer', async (client) => {
       await client.reset();
+      lastLocalControlWriteMsRef.current = Date.now();
       trainerModeRef.current = 'standard';
       ergTargetWRef.current = null;
       trainerPausedRef.current = false;
@@ -1390,6 +1467,7 @@ export function useBleFtmsDevice() {
         const level = scaleTargetResistanceLevel(pct, range);
         const format = resolveTargetResistanceFormat(range);
         await client.setTargetResistance(level, format);
+        lastLocalControlWriteMsRef.current = Date.now();
         trainerModeRef.current = 'resistance';
         ergTargetWRef.current = null;
         trainerPausedRef.current = false;
@@ -1406,6 +1484,7 @@ export function useBleFtmsDevice() {
     async (watts: number) => {
       await runCommand(`Target Power ${watts} W`, async (client) => {
         await client.setTargetPower(watts);
+        lastLocalControlWriteMsRef.current = Date.now();
         if (watts === 0) {
           trainerModeRef.current = 'standard';
           ergTargetWRef.current = null;
@@ -1433,6 +1512,7 @@ export function useBleFtmsDevice() {
       await runCommand(`Track Grade ${gradePct}%`, async (client) => {
         const nextParams = mergeTrackIntoSimParams(lastSimParamsRef.current, gradePct, crr);
         await client.setSimulationParams(nextParams);
+        lastLocalControlWriteMsRef.current = Date.now();
         lastSimParamsRef.current = nextParams;
         trainerModeRef.current = 'simulation';
         ergTargetWRef.current = null;
@@ -1454,6 +1534,7 @@ export function useBleFtmsDevice() {
       await runCommand(`Simulation ${opts.gradePct}%`, async (client) => {
         const nextParams = buildBleSimulationParams(opts);
         await client.setSimulationParams(nextParams);
+        lastLocalControlWriteMsRef.current = Date.now();
         lastSimParamsRef.current = nextParams;
         trainerModeRef.current = 'simulation';
         ergTargetWRef.current = null;
@@ -1491,6 +1572,7 @@ export function useBleFtmsDevice() {
   const stopTrainer = useCallback(async () => {
     await runCommand('Stop Trainer', async (client) => {
       await client.stopOrPause('stop');
+      lastLocalControlWriteMsRef.current = Date.now();
       trainerModeRef.current = 'standard';
       ergTargetWRef.current = null;
       trainerPausedRef.current = true;
@@ -1605,6 +1687,7 @@ export function useBleFtmsDevice() {
           setTargetResistance: (level, format) => client.setTargetResistance(level, format),
           sendAdminPage: (payload) => client.sendAdminPage(payload),
         });
+        lastLocalControlWriteMsRef.current = Date.now();
         setStatusMessage(`BLE Admin: Set Servo ${position}.`);
       });
     },

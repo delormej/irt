@@ -58,17 +58,17 @@ STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 #define IS_SRVC_CHANGED_CHARACT_PRESENT 0                                            /**< Whether or not to include the service_changed characteristic. If not enabled, the server's database cannot be changed for the lifetime of the device */
 #endif
 
-#define APP_ADV_INTERVAL                40                                           /**< The advertising interval (in units of 0.625 ms. This value corresponds to 25 ms). */
+#define APP_ADV_INTERVAL                244                                          /**< The advertising interval (in units of 0.625 ms. This value corresponds to 152.5 ms). */
 #define APP_ADV_TIMEOUT_IN_SECONDS      180                                          // BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED /**< The advertising timeout in units of seconds. */
 
 #define SECOND_10_MS_UNITS              100                                          /**< Definition of 1 second, when 1 unit is 10 ms. */
-#define MIN_CONN_INTERVAL               MSEC_TO_UNITS(30, UNIT_1_25_MS)              /**< Minimum acceptable connection interval (30 ms), Connection interval uses 1.25 ms units. */
-#define MAX_CONN_INTERVAL               MSEC_TO_UNITS(75, UNIT_1_25_MS)              /**< Maximum acceptable connection interval (75 ms), Connection interval uses 1.25 ms units. */
-#define SLAVE_LATENCY                   0                                            /**< Slave latency. */
+#define MIN_CONN_INTERVAL               MSEC_TO_UNITS(105, UNIT_1_25_MS)             /**< Minimum acceptable connection interval (105 ms), avoids 250 ms ANT+ FE-C harmonics. */
+#define MAX_CONN_INTERVAL               MSEC_TO_UNITS(120, UNIT_1_25_MS)             /**< Maximum acceptable connection interval (120 ms), Apple ADG compliant & harmonic-free. */
+#define SLAVE_LATENCY                   2                                            /**< Slave latency (allows skipping up to 2 idle BLE events; <= 360 ms central write latency). */
 #define CONN_SUP_TIMEOUT                (4 * SECOND_10_MS_UNITS)                     /**< Connection supervisory timeout (4 seconds), Supervision Timeout uses 10 ms units. */
 
 #define FIRST_CONN_PARAMS_UPDATE_DELAY  APP_TIMER_TICKS(5000, APP_TIMER_PRESCALER)   /**< Time from initiating event (connect or start of notification) to first time sd_ble_gap_conn_param_update is called (5 seconds). */
-#define NEXT_CONN_PARAMS_UPDATE_DELAY   APP_TIMER_TICKS(5000, APP_TIMER_PRESCALER)   /**< Time between each call to sd_ble_gap_conn_param_update after the first (30 seconds). */
+#define NEXT_CONN_PARAMS_UPDATE_DELAY   APP_TIMER_TICKS(30000, APP_TIMER_PRESCALER)  /**< Time between each call to sd_ble_gap_conn_param_update after the first (30 seconds). */
 #define MAX_CONN_PARAMS_UPDATE_COUNT    3                                            /**< Number of attempts before giving up the connection parameter negotiation. */
 
 #define SEC_PARAM_TIMEOUT               30                                           /**< Timeout for Pairing Request or Security Request (in seconds). */
@@ -124,6 +124,7 @@ static void uart_data_handler(ble_nus_t * p_nus, uint8_t * data, uint16_t length
 #define BLE_ERROR_AS_WARN(ERR) \
 		(ERR ==  NRF_ERROR_INVALID_STATE || \
 			ERR == BLE_ERROR_NO_TX_BUFFERS || \
+			ERR == BLE_ERROR_INVALID_CONN_HANDLE || \
 			ERR == NRF_ERROR_BUSY)
 
 /**@brief	Combined with above macro, checks the BLE error to see if we can resolve.
@@ -166,8 +167,16 @@ void assert_nrf_callback(uint16_t line_num, const uint8_t * p_file_name) {
  */
 static void sys_attr_missing_set()
 {
+	if (m_conn_handle == BLE_CONN_HANDLE_INVALID)
+	{
+		return;
+	}
 	BA_LOG("[BA]:cycling_power_send sd_ble_gatts_sys_attr_set\r\n");
-	APP_ERROR_CHECK(sd_ble_gatts_sys_attr_set(m_conn_handle, NULL, 0));
+	uint32_t err_code = sd_ble_gatts_sys_attr_set(m_conn_handle, NULL, 0);
+	if (err_code != NRF_SUCCESS && !BLE_ERROR_AS_WARN(err_code))
+	{
+		APP_ERROR_CHECK(err_code);
+	}
 }
 
 /**@brief GAP initialization.
@@ -366,9 +375,9 @@ static void admin_move_servo(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
 
 static void admin_enter_dfu(void)
 {
-	/* Wait 2 ticks (~250..500 ms on 4 Hz timer) so ACK_OK flushes before reset. */
+	/* Wait 4 ticks (750..1000 ms on 4 Hz timer) so ACK_OK flushes at 105-120 ms conn interval before reset. */
 	m_pending_sleep_ticks = 0u;
-	m_pending_dfu_ticks = 2u;
+	m_pending_dfu_ticks = 4u;
 	__asm__ volatile("" ::: "memory");
 }
 
@@ -392,8 +401,8 @@ static void admin_set_parameter(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
 {
 	if (page != NULL && page[IRT_MSG_PAGE2_SUBPAGE_INDEX] == IRT_MSG_SUBPAGE_SLEEP)
 	{
-		/* Wait 2 ticks (~250..500 ms on 4 Hz timer) so ACK_OK flushes before SYSTEMOFF. */
-		m_pending_sleep_ticks = 2u;
+		/* Wait 4 ticks (750..1000 ms on 4 Hz timer) so ACK_OK flushes at 105-120 ms conn interval before SYSTEMOFF. */
+		m_pending_sleep_ticks = 4u;
 		__asm__ volatile("" ::: "memory");
 		return;
 	}
@@ -570,24 +579,23 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 	switch (p_ble_evt->header.evt_id)
 	{
 		case BLE_GAP_EVT_CONNECTED:
+			m_conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
 			irt_ble_ant_state = CONNECTED;
 			m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
 			m_ftms_cal_terminal_sent = false;
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
 			mp_ant_ble_evt_handlers->on_ble_connected();
-			m_conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
 			break;
 
 		case BLE_GAP_EVT_DISCONNECTED:
+			m_conn_handle = BLE_CONN_HANDLE_INVALID;
 			irt_ble_ant_state = DISCONNECTED;
 			m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
 			m_ftms_cal_terminal_sent = false;
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
 			mp_ant_ble_evt_handlers->on_ble_disconnected();
-			m_conn_handle = BLE_CONN_HANDLE_INVALID;
-
 			break;
 
 		case BLE_GAP_EVT_SEC_PARAMS_REQUEST:

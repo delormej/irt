@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_BLE_SIM_PARAMS,
+  EXTRA_INFO_SYNC_GUARD_MS,
   applyFtmsStatusEvent,
   buildBleSimulationParams,
   classifyBleDisconnectOutcome,
@@ -13,6 +14,7 @@ import {
   resolveTargetResistanceFormat,
   scaleTargetResistanceLevel,
   shouldResetRideOnBleConnect,
+  syncBleStateFromExtraInfo,
 } from './useBleFtmsDevice';
 import {
   TRANSPORT_STORAGE_KEY,
@@ -863,5 +865,74 @@ describe('selectWriteFecMagnetType', () => {
       bleWrite,
     });
     await expect(disabledBle('small')).rejects.toThrow(/IRT Admin BLE/i);
+  });
+});
+
+describe('syncBleStateFromExtraInfo', () => {
+  it('syncs external ANT+ ERG target and clears ergTargetW for non-ERG modes', () => {
+    const erg = syncBleStateFromExtraInfo(
+      { trainerMode: null, ergTargetW: null },
+      { resistanceMode: 2, target: 238 },
+      { nowMs: 5000, lastLocalControlWriteMs: 0, inFlightCommands: 0 },
+    );
+    expect(erg).toEqual({ changed: true, trainerMode: 'erg', ergTargetW: 238 });
+
+    // Identical state does not trigger redundant React updates
+    const same = syncBleStateFromExtraInfo(
+      { trainerMode: 'erg', ergTargetW: 238 },
+      { resistanceMode: 2, target: 238 },
+      { nowMs: 6000, lastLocalControlWriteMs: 0, inFlightCommands: 0 },
+    );
+    expect(same).toEqual({ changed: false, trainerMode: 'erg', ergTargetW: 238 });
+
+    // Standard mode target (level 0..9) must not leak into ergTargetW
+    const std = syncBleStateFromExtraInfo(
+      { trainerMode: 'erg', ergTargetW: 238 },
+      { resistanceMode: 1, target: 3 },
+      { nowMs: 7000, lastLocalControlWriteMs: 0, inFlightCommands: 0 },
+    );
+    expect(std).toEqual({ changed: true, trainerMode: 'standard', ergTargetW: null });
+
+    // Simulation mode clears ergTargetW
+    const sim = syncBleStateFromExtraInfo(
+      { trainerMode: 'standard', ergTargetW: null },
+      { resistanceMode: 3, target: 0 },
+      { nowMs: 8000, lastLocalControlWriteMs: 0, inFlightCommands: 0 },
+    );
+    expect(sim).toEqual({ changed: true, trainerMode: 'simulation', ergTargetW: null });
+  });
+
+  it('guards against stale in-flight 0xF1 frames during/right after local BLE control writes', () => {
+    const duringFlight = syncBleStateFromExtraInfo(
+      { trainerMode: 'erg', ergTargetW: 250 },
+      { resistanceMode: 2, target: 150 },
+      { nowMs: 10_000, lastLocalControlWriteMs: 0, inFlightCommands: 1 },
+    );
+    expect(duringFlight.changed).toBe(false);
+    expect(duringFlight.ergTargetW).toBe(250);
+
+    const rightAfterWrite = syncBleStateFromExtraInfo(
+      { trainerMode: 'erg', ergTargetW: 250 },
+      { resistanceMode: 2, target: 150 },
+      {
+        nowMs: 10_000 + EXTRA_INFO_SYNC_GUARD_MS - 1,
+        lastLocalControlWriteMs: 10_000,
+        inFlightCommands: 0,
+      },
+    );
+    expect(rightAfterWrite.changed).toBe(false);
+    expect(rightAfterWrite.ergTargetW).toBe(250);
+
+    // Reconciles once guard window expires
+    const afterGuard = syncBleStateFromExtraInfo(
+      { trainerMode: 'erg', ergTargetW: 250 },
+      { resistanceMode: 2, target: 150 },
+      {
+        nowMs: 10_000 + EXTRA_INFO_SYNC_GUARD_MS,
+        lastLocalControlWriteMs: 10_000,
+        inFlightCommands: 0,
+      },
+    );
+    expect(afterGuard).toEqual({ changed: true, trainerMode: 'erg', ergTargetW: 150 });
   });
 });

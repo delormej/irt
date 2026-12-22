@@ -4,7 +4,9 @@
 #ifndef ANT_BIKE_SPEED_H__
 #define ANT_BIKE_SPEED_H__
 
-#define ANT_SP_CHANNEL_TYPE          0x10                                       /**< Channel Type TX. */
+#include "ant_parameters.h"
+
+#define ANT_SP_CHANNEL_TYPE          CHANNEL_TYPE_MASTER_TX_ONLY                /**< Channel Type TX-only (0x50). */
 #define ANT_SP_DEVICE_TYPE           0x7B                                       /**< Channel ID device type. */
 #define ANT_SP_TRANS_TYPE            0x01 										/**< Transmission Type. */
 #define ANT_SP_MSG_PERIOD            0x1FB6                                     /**< Message Periods, decimal 8118  */

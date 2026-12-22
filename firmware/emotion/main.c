@@ -118,6 +118,7 @@ static uint16_t							m_ant_ctrl_remote_ser_no; 					// Serial number of remote 
 
 static uint32_t 						m_battery_start_ticks __attribute__ ((section (".NoInit")));			// Time (in ticks) when we started running on battery.
 static bool m_forced_pause = false;
+static bool m_ble_forced_pause = false;
 static void on_enable_dfu_mode();
 static void on_resistance_off();
 static void on_request_calibration(uint8_t action, bool skip_warmup);
@@ -346,8 +347,12 @@ static void update_resistance_state()
         case FE_FINISHED_PAUSED:		
 			if (!m_forced_pause && m_current_state.instant_speed_mps > 1.0f)
             {
-                // Transition to in use.
-                m_current_state.fe_state = FE_IN_USE;                
+                // Transition to in use before resuming ERG/SIM timer so resistance_adjust() does not early-return.
+                m_current_state.fe_state = FE_IN_USE;
+                if (!calibration_is_active())
+                {
+                    resistance_resume();
+                }
             }
 			break;
         case FE_IN_USE:
@@ -415,6 +420,7 @@ static void toggle_resistance_mode()
 	{
 		m_current_state.fe_state = FE_READY;
 		m_forced_pause = false;
+		m_ble_forced_pause = false;
 	}
 
 	if (mp_resistance_state->mode == RESISTANCE_SET_STANDARD)
@@ -439,6 +445,7 @@ static void toggle_resistance_mode()
 		on_resistance_off();
 		// Put device into PAUSED mode, where no other resistance commands will be accepted until unpaused.
 		m_forced_pause = true;
+		m_ble_forced_pause = false;
 		m_current_state.fe_state = FE_FINISHED_PAUSED;
 		ble_ant_ftms_notify_stop_pause(BLE_FTMS_STOP_PAUSE_PAUSE);
 	}
@@ -918,6 +925,22 @@ static void on_ble_disconnected(void)
 	led_set(LED_BLE_DISCONNECTED);
 	LOG("[MAIN]:on_ble_disconnected\r\n");
 
+	// Release a BLE-initiated pause so ANT+ FE-C is not permanently locked out after disconnect,
+	// without disturbing an ANT+ remote control pause.
+	if (m_ble_forced_pause)
+	{
+		m_ble_forced_pause = false;
+		m_forced_pause = false;
+		if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+		{
+			m_current_state.fe_state = FE_READY;
+		}
+		if (!calibration_is_active())
+		{
+			resistance_resume();
+		}
+	}
+
 	// Restart advertising.
 	ble_advertising_start();
 }
@@ -962,27 +985,41 @@ static void on_set_resistance(rc_evt_t rc_evt)
 			(uint8_t)rc_evt.operation, value);
 	// 
 	// Parse the messages and set state or resistance as appropriate.
+	// Snapshot resistance state before applying so repeated identical ANT+ FE-C
+	// commands do not emit redundant BLE 0x2ADA notifications.
 	//
 	bool notify_ftms = false;
+	resistance_mode_t prev_mode    = mp_resistance_state->mode;
+	uint8_t           prev_level   = mp_resistance_state->level;
+	uint16_t          prev_erg     = mp_resistance_state->erg_watts;
+	uint8_t           prev_res_pct = resistance_pct_get(resistance_servo_position());
+	float             prev_wind    = mp_resistance_state->wind_speed_mps;
+	float             prev_grade   = mp_resistance_state->grade;
+	float             prev_crr     = mp_resistance_state->crr;
+	float             prev_c       = mp_resistance_state->c;
 
 	switch (rc_evt.operation)
 	{
 		case RESISTANCE_SET_STANDARD:
 			value = (uint8_t)value;
 			resistance_level_set(value);
-			notify_ftms = true;
+			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+			              (mp_resistance_state->level != prev_level) ||
+			              (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
 			break;
 			
 		case RESISTANCE_SET_PERCENT:
 			// Parse the buffer for percentage.
 			resistance_pct_set(wahoo_resistance_pct_decode(value));
-			notify_ftms = true;
+			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+			              (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
 			break;
 
 		case RESISTANCE_SET_ERG:
 			// Assign target watt level.
 			resistance_erg_set(value);
-			notify_ftms = true;
+			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+			              (mp_resistance_state->erg_watts != prev_erg);
 			break;
 
 		// This message never seems to come via the apps?
@@ -1024,12 +1061,14 @@ static void on_set_resistance(rc_evt_t rc_evt)
 
 		case RESISTANCE_SET_BASIC:
             resistance_pct_set(rc_evt.total_resistance);
-            notify_ftms = true;
+            notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+                          (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
             break;
             
         case RESISTANCE_SET_TARGET_POWER:
              resistance_erg_set(rc_evt.target_power);
-             notify_ftms = true;
+             notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+                           (mp_resistance_state->erg_watts != prev_erg);
             break;
                     
         case RESISTANCE_SET_FE_WIND:
@@ -1039,13 +1078,17 @@ static void on_set_resistance(rc_evt_t rc_evt)
             resistance_windspeed_set(rc_evt.wind.wind_speed_km * 0.277778f);
             // Set drafting factor.
             resistance_drafting_set(rc_evt.wind.drafting_factor);
-            notify_ftms = true;
+            notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+                          (mp_resistance_state->wind_speed_mps != prev_wind) ||
+                          (mp_resistance_state->c != prev_c);
 			break;
 			
         case RESISTANCE_SET_TRACK:
         	resistance_grade_set(rc_evt.track.grade);
 			resistance_crr_set(rc_evt.track.crr);
-			notify_ftms = true;
+			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
+			              (mp_resistance_state->grade != prev_grade) ||
+			              (mp_resistance_state->crr != prev_crr);
 			break;
 
 		default:
@@ -1088,6 +1131,7 @@ static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 	{
 		case BLE_FTMS_OP_RESET:
 			m_forced_pause = false;
+			m_ble_forced_pause = false;
 			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
 			{
 				m_current_state.fe_state = FE_READY;
@@ -1112,6 +1156,7 @@ static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 
 		case BLE_FTMS_OP_START_OR_RESUME:
 			m_forced_pause = false;
+			m_ble_forced_pause = false;
 			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
 			{
 				m_current_state.fe_state = FE_READY;
@@ -1121,6 +1166,7 @@ static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 
 		case BLE_FTMS_OP_STOP_OR_PAUSE:
 			m_forced_pause = true;
+			m_ble_forced_pause = true;
 			m_current_state.fe_state = FE_FINISHED_PAUSED;
 			if (p_cmd->params.stop_pause_param == BLE_FTMS_STOP_PAUSE_STOP)
 			{

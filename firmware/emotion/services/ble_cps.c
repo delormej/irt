@@ -46,7 +46,8 @@
  */
 static void on_connect(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 {
-    p_cps->conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
+    p_cps->conn_handle        = p_ble_evt->evt.gap_evt.conn_handle;
+    p_cps->cpm_notify_enabled = false;
 }
 
 
@@ -58,7 +59,8 @@ static void on_connect(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 static void on_disconnect(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 {
     UNUSED_PARAMETER(p_ble_evt);
-    p_cps->conn_handle = BLE_CONN_HANDLE_INVALID;
+    p_cps->conn_handle        = BLE_CONN_HANDLE_INVALID;
+    p_cps->cpm_notify_enabled = false;
 }
 
 /**@brief Function for handling the Write event.
@@ -70,7 +72,14 @@ static void on_write(ble_cps_t * p_cps, ble_evt_t * p_ble_evt)
 {
 	ble_gatts_evt_write_t * p_evt_write = &p_ble_evt->evt.gatts_evt.params.write;
 
-	if (p_evt_write->handle == p_cps->cpcp_handles.value_handle)
+	if (p_evt_write->handle == p_cps->cpm_handles.cccd_handle)
+	{
+		if (p_evt_write->len == BLE_CCCD_VALUE_LEN)
+		{
+			p_cps->cpm_notify_enabled = ble_srv_is_notification_enabled(p_evt_write->data);
+		}
+	}
+	else if (p_evt_write->handle == p_cps->cpcp_handles.value_handle)
 	{
 		// Cycling Power Control Point
 		CPS_LOG("[CPS]:on_write Got CPCP Write\r\n");
@@ -366,7 +375,8 @@ uint32_t ble_cps_init(ble_cps_t * p_cps, const ble_cps_init_t * p_cps_init)
     ble_uuid_t ble_uuid;
 
     // Initialize service structure
-    p_cps->conn_handle = BLE_CONN_HANDLE_INVALID;
+    p_cps->conn_handle        = BLE_CONN_HANDLE_INVALID;
+    p_cps->cpm_notify_enabled = false;
 	p_cps->feature = p_cps_init->feature;
     
     // Add service
@@ -411,9 +421,13 @@ uint32_t ble_cps_init(ble_cps_t * p_cps, const ble_cps_init_t * p_cps_init)
 uint32_t ble_cps_cycling_power_measurement_send(ble_cps_t * p_cps, irt_context_t * p_cps_meas)
 {
     uint32_t err_code;
-    
+
+    if (p_cps->conn_handle == BLE_CONN_HANDLE_INVALID || !p_cps->cpm_notify_enabled)
+    {
+        return NRF_SUCCESS;
+    }
+
     // Send value if connected and notifying
-    if (p_cps->conn_handle != BLE_CONN_HANDLE_INVALID)
     {
         uint8_t					encoded_cpm[MAX_CPM_LEN];
         uint16_t               	len;
@@ -443,11 +457,6 @@ uint32_t ble_cps_cycling_power_measurement_send(ble_cps_t * p_cps, irt_context_t
         {
         	CPS_LOG("[CPS]:ble_cps_cycling_power_measurement_send returned %lu\r\n", err_code);
         }
-    }
-    else
-    {
-    	CPS_LOG("[CPS]:ble_cps_cycling_power_measurement_send Can't send, no ble connection.\r\n");
-        err_code = NRF_ERROR_INVALID_STATE;
     }
 
     return err_code;

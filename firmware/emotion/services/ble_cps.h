@@ -130,6 +130,7 @@ typedef struct ble_cps_s
 	ble_gatts_char_handles_t    cpcp_handles;                                        /**< Handles related to the Cycling Power Control Point characteristic. */
 	ble_gatts_char_handles_t    cpv_handles;                                         /**< Handles related to the Cycling Power Vector characteristic. */
 	uint16_t                    conn_handle;                                         /**< Handle of the current connection (as provided by the BLE stack, is BLE_CONN_HANDLE_INVALID if not in a connection). */
+	bool                        cpm_notify_enabled;                                  /**< True when client has enabled Cycling Power Measurement notifications via CCCD. */
 } ble_cps_t;
 
 /**@brief Function for initializing the Cycling Power Service.

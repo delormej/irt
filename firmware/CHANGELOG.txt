@@ -1,9 +1,65 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.4.0 down to 1.15.6 (newest first)
+Releases covered: 2.4.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.4.1  (2026-12-22)  [BLE/ANT+ Coexistence Fix & Control-Path Hardening]
+--------------------------------------------------------------------------------
+Fixed
+  - BLE/ANT+ S310 radio coexistence regression introduced in v2.2.0 where
+    30–75 ms / SLAVE_LATENCY=0 BLE connection events preempted ANT+ FE-C
+    reverse-direction Acknowledged Data (Garmin ERG Page 49 transitions) when
+    ANT+ Bike Power or Bike Speed fired in the pre-slot deferral window:
+      * Prioritized `ANT_FEC_TX_CHANNEL` over normal BLE connection events via
+        best-effort `sd_ant_coex_config_set(ANT_FEC_TX_CHANNEL, NULL,
+        {0x01, 0x02, 0..0})` (`high` priority override = `2`, preserving BLE
+        supervision-timeout critical recovery `3`, without `APP_ERROR_CHECK`).
+      * Retuned BLE preferred connection parameters in `ble_ant.c` from
+        `30–75 ms, LAT=0` to Apple ADG / S310 compliant, 250 ms harmonic-free
+        `105–120 ms, LAT=2, SUP=4000 ms`, `NEXT_CONN_PARAMS_UPDATE_DELAY =
+        30000 ms`, and `APP_ADV_INTERVAL = 244` (`152.5 ms`); kept 1 Hz
+        notifications bursted so `SLAVE_LATENCY` is preserved.
+      * Increased deferred Admin DFU (`0xF0:0x64`) and Sleep (`0xF0:0x67:0x1B`)
+        flush windows (`m_pending_dfu_ticks`, `m_pending_sleep_ticks`) from `2`
+        to `4` ticks (`750–1000 ms`) so `ACK_OK` flushes reliably at `105–120 ms`.
+      * Switched `ANT_SP_TX_CHANNEL` (`ant_bike_speed.h`) from `0x10`
+        bidirectional master to spec-standard `CHANNEL_TYPE_MASTER_TX_ONLY`
+        (`0x50`), eliminating unused reverse-RX windows every `247.74 ms`.
+  - Control-path & BLE disconnect hardening:
+      * Deduplicated BLE FTMS `0x2ADA` status notifications in
+        `on_set_resistance()` (`main.c`) via before/after `mp_resistance_state`
+        snapshots so repeated identical ANT+ FE-C commands do not emit spurious
+        BLE notifications.
+      * Resumed single-shot ERG/SIM `m_adjust_timer_id` via
+        `resistance_resume()` (guarded by `!calibration_is_active()`) when
+        `update_resistance_state()` transitions `FE_READY` / `FE_FINISHED_PAUSED`
+        -> `FE_IN_USE`.
+      * Tracked `m_ble_forced_pause` separately in `main.c` so BLE disconnect
+        releases a BLE-initiated pause without unpausing an ANT+ remote pause.
+      * Added `BLE_ERROR_INVALID_CONN_HANDLE` to `BLE_ERROR_AS_WARN`, guarded
+        `sys_attr_missing_set()`, updated `m_conn_handle` before connect /
+        disconnect callbacks (`ble_ant.c`), and added `cpm_notify_enabled` CCCD
+        gating to `ble_cps_t` (`0 B` net RAM delta) to eliminate disconnect-race
+        reboots and wasted 1 Hz CPS SVCs.
+      * Fixed ANT+ FE-C Page 71 `Sequence` rollover (`ant_fec.c`) to wrap
+        `0xFE -> 0x00` (skipping `0xFF` Uninitialized per ANT+ FE-C spec).
+
+Verification & Artifacts
+  - Release `.bin`: `49,484 B` (`+452 B` vs `2.4.0`'s `49,032 B`; `.zip`:
+    `49,987 B`; `72,372 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `768 B` (`0 B` delta vs `2.4.0`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `152/152` CuTest passing (`test_ant_fec`: `14/14` incl. coex
+    priority + Page 71 wrap tests); debug build clean (release restored).
+  - Live hardware smoke test (`#5680`, `CE:77:86:CE:D0:FD`): BEFORE vs. AFTER
+    `test_ant_ble_coex.py` reduced BLE-ON `d075` `16.66 -> 7.33/min`, `peak_10s`
+    `50.0% -> 37.5%`, `gaps >= 1.5 s` `2 -> 0`, duplicate Page 49 `0x2ADA`
+    `1 -> 0`, and showed zero measurable passive BLE penalty (`32.5%` OFF vs
+    `27.14%` ON); all 29/29 `smoke_test_roller.py --test-dfu-trigger` checks
+    passed (`0xF0:0x64` `ACK_OK` flushed in `179 ms`, post-reflash `0xF4`
+    `last_err = 0x0000`).
 
 --------------------------------------------------------------------------------
 Version 2.4.0  (2026-12-21)  [Phase 13A: Legacy Small Magnet Provisional Support]
