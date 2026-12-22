@@ -6,6 +6,7 @@ import {
   formatCalibrationHeroTargetLabel,
   getCalibrationBleReadiness,
   protocolUsesServo,
+  resolveNoServoAutoSwitch,
 } from './CalibrationLabView';
 import { buildErgTargetPath } from './LiveRideChart';
 import {
@@ -328,6 +329,122 @@ describe('protocolUsesServo', () => {
         ],
       }),
     ).toBe(true);
+  });
+});
+
+describe('resolveNoServoAutoSwitch', () => {
+  const servoProto: CalibrationProtocol = {
+    id: 'full_suite',
+    name: 'Full Suite',
+    shortName: 'Full Suite',
+    estimatedMinutes: 30,
+    description: '',
+    purpose: '',
+    steps: [
+      {
+        id: 's1',
+        phase: 'hold',
+        title: 'Servo step',
+        instruction: 'Hold 1200',
+        targetServo: 1200,
+        durationSec: 60,
+      },
+    ],
+  };
+
+  const ergProto: CalibrationProtocol = {
+    id: 'erg_pm_paired_check',
+    name: 'ERG PM Check',
+    shortName: 'ERG PM Check',
+    estimatedMinutes: 6,
+    description: '',
+    purpose: '',
+    steps: [
+      {
+        id: 'e1',
+        phase: 'hold',
+        title: 'ERG step',
+        instruction: 'Hold 150 W',
+        targetPowerW: 150,
+        durationSec: 60,
+      },
+    ],
+  };
+
+  const allProtocols = [servoProto, ergProto];
+
+  it('auto-switches once from a servo protocol when entering non-servo mode', () => {
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: false,
+        didAutoSwitchForNoServo: false,
+        isUiLocked: false,
+        loadingShipped: false,
+        allProtocols,
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: true, nextProtocol: ergProto });
+  });
+
+  it('does not override subsequent manual selection of servo protocols to browse steps', () => {
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: false,
+        didAutoSwitchForNoServo: true,
+        isUiLocked: false,
+        loadingShipped: false,
+        allProtocols,
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: true, nextProtocol: null });
+  });
+
+  it('waits until shipped workouts finish loading and UI is unlocked before auto-switching', () => {
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: false,
+        didAutoSwitchForNoServo: false,
+        isUiLocked: false,
+        loadingShipped: true,
+        allProtocols: [],
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: false, nextProtocol: null });
+
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: false,
+        didAutoSwitchForNoServo: false,
+        isUiLocked: true,
+        loadingShipped: false,
+        allProtocols,
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: false, nextProtocol: null });
+  });
+
+  it('resets the one-shot flag when servo control becomes available again', () => {
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: true,
+        didAutoSwitchForNoServo: true,
+        isUiLocked: false,
+        loadingShipped: false,
+        allProtocols,
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: false, nextProtocol: null });
+
+    expect(
+      resolveNoServoAutoSwitch({
+        canMoveServo: false,
+        didAutoSwitchForNoServo: false,
+        isUiLocked: false,
+        loadingShipped: false,
+        allProtocols,
+        selectedProtocolId: 'full_suite',
+      }),
+    ).toEqual({ nextDidAutoSwitch: true, nextProtocol: ergProto });
   });
 });
 

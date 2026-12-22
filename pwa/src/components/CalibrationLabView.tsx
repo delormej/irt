@@ -149,6 +149,36 @@ export function protocolUsesServo(p: CalibrationProtocol): boolean {
   );
 }
 
+export function resolveNoServoAutoSwitch(params: {
+  canMoveServo: boolean;
+  didAutoSwitchForNoServo: boolean;
+  isUiLocked: boolean;
+  loadingShipped: boolean;
+  allProtocols: CalibrationProtocol[];
+  selectedProtocolId: CalibrationProtocolId;
+}): { nextDidAutoSwitch: boolean; nextProtocol: CalibrationProtocol | null } {
+  if (params.canMoveServo) {
+    return { nextDidAutoSwitch: false, nextProtocol: null };
+  }
+  if (
+    params.didAutoSwitchForNoServo ||
+    params.isUiLocked ||
+    params.loadingShipped ||
+    params.allProtocols.length === 0
+  ) {
+    return { nextDidAutoSwitch: params.didAutoSwitchForNoServo, nextProtocol: null };
+  }
+  const current = params.allProtocols.find((p) => p.id === params.selectedProtocolId);
+  if (!current || !protocolUsesServo(current)) {
+    return { nextDidAutoSwitch: true, nextProtocol: null };
+  }
+  const nextProtocol =
+    params.allProtocols.find((p) => p.id === 'erg_pm_paired_check' && !protocolUsesServo(p)) ??
+    params.allProtocols.find((p) => !protocolUsesServo(p)) ??
+    null;
+  return { nextDidAutoSwitch: true, nextProtocol };
+}
+
 export function formatCalibrationHeroTargetLabel(params: {
   step: CalibrationStep | null;
   canMoveServo: boolean;
@@ -412,18 +442,23 @@ export function CalibrationLabView({
   const isSessionActive = session.status === 'running' || session.status === 'paused';
   const isUiLocked = isSessionActive || preparingSession;
 
-  // When entering BLE mode while idle, automatically switch away from servo-only protocols
+  const didAutoSwitchForNoServoRef = useRef(false);
+
+  // When entering non-servo mode (initial load or ANT+ -> BLE transition) while idle,
+  // auto-select a BLE-compatible workout once without preventing manual browsing afterward.
   useEffect(() => {
-    if (canMoveServo || isUiLocked || loadingShipped || allProtocols.length === 0) return;
-    const current = allProtocols.find((p) => p.id === selectedProtocolId);
-    if (current && protocolUsesServo(current)) {
-      const firstBleCompatible =
-        allProtocols.find((p) => p.id === 'erg_pm_paired_check' && !protocolUsesServo(p)) ??
-        allProtocols.find((p) => !protocolUsesServo(p));
-      if (firstBleCompatible) {
-        setSelectedProtocolId(firstBleCompatible.id);
-        applyProtocolDefaults(firstBleCompatible);
-      }
+    const { nextDidAutoSwitch, nextProtocol } = resolveNoServoAutoSwitch({
+      canMoveServo,
+      didAutoSwitchForNoServo: didAutoSwitchForNoServoRef.current,
+      isUiLocked,
+      loadingShipped,
+      allProtocols,
+      selectedProtocolId,
+    });
+    didAutoSwitchForNoServoRef.current = nextDidAutoSwitch;
+    if (nextProtocol) {
+      setSelectedProtocolId(nextProtocol.id);
+      applyProtocolDefaults(nextProtocol);
     }
   }, [
     canMoveServo,
