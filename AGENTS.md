@@ -14,9 +14,11 @@ See [firmware/AGENTS.md](firmware/AGENTS.md) for nRF51 hardware, RAM, LTO, and e
 
 ## Firmware Release Checklist
 
+Follow the [irt-firmware-release](.agents/skills/irt-firmware-release/SKILL.md) skill for the full end-to-end procedure (including exact verification commands, fast-path checks for partially completed releases, and GitHub Pages sync troubleshooting). Summary:
+
 1. **Bump version** in `firmware/emotion/Makefile` (`SW_REVISION_MAJ`/`MIN`/`BLD`).
 2. **Test & clean-build** in Docker: run `./docker-build.sh test`, clean release build, and debug build (then restore release). Verify zero `__aeabi_d*` symbols in `emotion/_build/*.Map`, free RAM (`__StackLimit - __HeapLimit`), and `.bin` size under the `121,856 B` DFU ceiling.
-3. **Update `firmware/CHANGELOG.txt`** with changes, artifact sizes/deltas, flash/RAM headroom, and test counts.
-4. **Tag & publish GitHub Release** (e.g., `2.1.3`) with `IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip` attached.
-5. **PWA sync (automatic):** Publishing the GitHub Release triggers `.github/workflows/sync-pages-on-release.yml`, which dispatches `deploy-pages.yml` on `master` to mirror `.zip` assets into `pwa/public/firmware/` and deploy GitHub Pages.
-6. **Docs:** Update OTA example `.zip` filenames (`docs/bootloader-ota-update.md`, `cli/README.md`, `.agents/skills/irt-bootloader-ota/SKILL.md`) once the release is published.
+3. **Hardware smoke test** (recommended before tagging): run the [irt-release-smoke-test](.agents/skills/irt-release-smoke-test/SKILL.md) skill.
+4. **Update `firmware/CHANGELOG.txt`** with changes, artifact sizes/deltas, flash/RAM headroom, test counts, and smoke-test results; commit and push `master`.
+5. **Tag & publish GitHub Release** (bare semver `<X.Y.Z>`, no `v` prefix) with `IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip` attached.
+6. **Verify PWA sync:** Confirm `.github/workflows/sync-pages-on-release.yml` triggered and `.github/workflows/deploy-pages.yml` succeeded on `master` (mirroring `.zip` assets into `pwa/public/firmware/` and deploying GitHub Pages).

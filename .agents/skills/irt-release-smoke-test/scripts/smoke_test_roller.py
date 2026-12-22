@@ -8,7 +8,7 @@ and optionally buttonless Admin BLE DFU reboot (0xF0:0x64).
 Run with:
     ./cli/.venv/bin/python \\
       .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \\
-      --expect-fw 2.3.0
+      --expect-fw <X.Y.Z>
 """
 
 from __future__ import annotations
@@ -365,7 +365,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--address", default=None, help="Optional BLE MAC address")
     p.add_argument("--flash", type=Path, default=None, help="DFU .zip to flash before testing")
     p.add_argument("--reflash", type=Path, default=None, help="DFU .zip to flash back after --test-dfu-trigger (defaults to --flash)")
-    p.add_argument("--expect-fw", default=None, help="Expected FW version string, e.g. 2.3.0")
+    p.add_argument("--expect-fw", default=None, help="Expected FW version string, e.g. X.Y.Z")
     p.add_argument("--test-dfu-trigger", action="store_true", help="Also test Admin BLE 0xF0:0x64 DFU reboot (requires --flash or --reflash)")
     p.add_argument("--skip-cache-clear", action="store_true", help="Skip BlueZ bluetoothctl remove <MAC>")
     p.add_argument("--no-ant", action="store_true", help="Skip ANT+ baseline and coexistence checks")

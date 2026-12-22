@@ -33,13 +33,13 @@ Run from the repo root:
 # Non-destructive smoke test against an already-flashed roller (first roller found)
 ./cli/.venv/bin/python \
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
-  --expect-fw 2.3.0
+  --expect-fw <X.Y.Z>
 
 # Flash a release .zip first, run the full suite, AND verify buttonless Admin BLE DFU
 ./cli/.venv/bin/python \
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
-  --flash firmware/emotion/_build/IRT_V2_REV_A1_C_2_3_0.zip \
-  --expect-fw 2.3.0 \
+  --flash firmware/emotion/_build/IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip \
+  --expect-fw <X.Y.Z> \
   --test-dfu-trigger
 
 # Target a specific roller by ANT+ ID or BLE MAC when multiple are nearby
@@ -47,13 +47,13 @@ Run from the repo root:
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
   --device-id <ID> \
   --address <MAC> \
-  --expect-fw 2.3.0
+  --expect-fw <X.Y.Z>
 
 # BLE-only mode (no ANT+ USB stick required)
 ./cli/.venv/bin/python \
   .agents/skills/irt-release-smoke-test/scripts/smoke_test_roller.py \
   --no-ant \
-  --expect-fw 2.3.0
+  --expect-fw <X.Y.Z>
 ```
 
 ### Flags

@@ -99,14 +99,14 @@ The roller is now running bootloader **v1.3.1** and advertising the custom Web B
 
 ## Step 5: Re-Flash the Application Firmware
 
-Flash the latest application `.zip` (e.g. `IRT_V2_REV_A1_C_2_3_0.zip`) back into Bank 0:
+Flash the latest application `.zip` (`IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip`) back into Bank 0:
 
 - **Via `irt` CLI:**
   ```bash
   cd cli
-  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_2_3_0.zip
+  uv run irt dfu ../firmware/emotion/_build/IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip
   ```
-- **Or via PWA (Chrome/Chromium):** open the PWA, select `IRT_V2_REV_A1_C_2_3_0.zip`, and click **Connect BLE & Flash** → choose the roller (`IRT DFU` / `E-Motion`).
+- **Or via PWA (Chrome/Chromium):** open the PWA, select the latest `IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip`, and click **Connect BLE & Flash** → choose the roller (`IRT DFU` / `E-Motion`).
 
 Once flashing completes, the roller reboots automatically into normal application mode (**green power LED**).
 
