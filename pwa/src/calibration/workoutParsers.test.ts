@@ -78,12 +78,12 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     expect(manifest.workouts.map((w) => w.id)).toEqual([
       'full_suite',
       'verification_ride',
-      'v2_0_2_quick_verify',
       'erg_pm_paired_check',
       'thermal_soak',
       'coastdown',
       'speed_sweep',
       'small_mag_sweep',
+      'small_mag_inner_peak',
       'sprints',
     ]);
 
@@ -159,15 +159,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     expect(proto.steps[proto.steps.length - 1].id).toBe('verify_cooldown');
   });
 
-  it('matches exact step counts and durations for v2_0_2_quick_verify.json and erg_pm_paired_check.json', async () => {
-    const quickRaw = await readRepoFile('public/workouts/v2_0_2_quick_verify.json');
-    const quick = parseWorkoutJson(quickRaw, { sourceFormat: 'shipped' });
-    expect(quick.steps).toHaveLength(15);
-    expect(quick.estimatedMinutes).toBe(15);
-    expect(quick.steps[0].id).toBe('tire_warmup');
-    expect(quick.steps[0].durationSec).toBe(DEFAULT_TIRE_WARMUP_MIN * 60);
-    expect(quick.defaults).toEqual({ standaloneRollerPm: true, autoRecordAntLog: true });
-
+  it('matches exact step counts and durations for erg_pm_paired_check.json', async () => {
     const ergRaw = await readRepoFile('public/workouts/erg_pm_paired_check.json');
     const erg = parseWorkoutJson(ergRaw, { sourceFormat: 'shipped' });
     expect(erg.steps).toHaveLength(4);

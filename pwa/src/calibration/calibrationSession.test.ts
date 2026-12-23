@@ -76,12 +76,12 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     expect(all.map((p) => p.id)).toEqual([
       'full_suite',
       'verification_ride',
-      'v2_0_2_quick_verify',
       'erg_pm_paired_check',
       'thermal_soak',
       'coastdown',
       'speed_sweep',
       'small_mag_sweep',
+      'small_mag_inner_peak',
       'sprints',
     ]);
     for (const proto of all) {
@@ -99,7 +99,9 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
       }
       expect(proto.steps[0].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);
       expect(proto.steps[0].targetSpeedMph).toBe(15);
-      expect(proto.steps[0].durationSec).toBe(DEFAULT_TIRE_WARMUP_MIN * 60);
+      expect(proto.steps[0].durationSec).toBe(
+        proto.id === 'small_mag_inner_peak' ? 180 : DEFAULT_TIRE_WARMUP_MIN * 60,
+      );
     }
   });
 

@@ -10,12 +10,12 @@ export type CalibrationProtocolId = string;
 export type ShippedProtocolId =
   | 'full_suite'
   | 'verification_ride'
-  | 'v2_0_2_quick_verify'
   | 'erg_pm_paired_check'
   | 'thermal_soak'
   | 'coastdown'
   | 'speed_sweep'
   | 'small_mag_sweep'
+  | 'small_mag_inner_peak'
   | 'sprints';
 
 export type WorkoutSourceFormat = 'shipped' | 'json' | 'zwo' | 'mrc' | 'erg';

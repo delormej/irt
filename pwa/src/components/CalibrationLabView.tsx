@@ -103,12 +103,12 @@ const CUE_RESET_MARKERS = new Set([
 const RESERVED_SHIPPED_IDS = new Set<string>([
   'full_suite',
   'verification_ride',
-  'v2_0_2_quick_verify',
   'erg_pm_paired_check',
   'thermal_soak',
   'coastdown',
   'speed_sweep',
   'small_mag_sweep',
+  'small_mag_inner_peak',
   'sprints',
 ]);
 

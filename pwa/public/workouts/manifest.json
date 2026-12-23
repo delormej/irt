@@ -12,11 +12,6 @@
       "category": "verification"
     },
     {
-      "id": "v2_0_2_quick_verify",
-      "path": "./workouts/v2_0_2_quick_verify.json",
-      "category": "verification"
-    },
-    {
       "id": "erg_pm_paired_check",
       "path": "./workouts/erg_pm_paired_check.json",
       "category": "verification"
@@ -39,6 +34,11 @@
     {
       "id": "small_mag_sweep",
       "path": "./workouts/small_mag_sweep.json",
+      "category": "calibration"
+    },
+    {
+      "id": "small_mag_inner_peak",
+      "path": "./workouts/small_mag_inner_peak.json",
       "category": "calibration"
     },
     {
