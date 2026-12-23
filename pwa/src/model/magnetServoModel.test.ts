@@ -10,6 +10,9 @@ import {
   evaluateOperatingPoint,
   getMagnetSpec,
   kGapFromOffset,
+  LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS,
+  LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS,
+  MAG_LARGE_TARGET_TIME_MAG_ON_MS,
   MAG_LUT_SMALL_A10,
   MAG_SMALL_MAX_RESISTANCE,
   MAG_SMALL_TARGET_TIME_MAG_ON_MS,
@@ -145,7 +148,10 @@ describe('magnetServoModel', () => {
     expect(DEFAULT_MODEL_SETTINGS.magnetType).toBe('large');
     expect(MAG_SMALL_MAX_RESISTANCE).toBe(900);
     expect(MAG_SMALL_V_PK0_MPS).toBe(8.458);
-    expect(MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(2230);
+    expect(MAG_LARGE_TARGET_TIME_MAG_ON_MS).toBe(1140);
+    expect(MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(1380);
+    expect(LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS).toBe(1830);
+    expect(LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(2230);
     expect(MAG_LUT_SMALL_A10).toHaveLength(29);
     expect(MAG_LUT_SMALL_A10[0]).toBe(4000);
     expect(MAG_LUT_SMALL_A10[28]).toBe(0);
@@ -159,11 +165,11 @@ describe('magnetServoModel', () => {
     expect(defaultSpec).toBe(largeSpec);
     expect(largeSpec.maxResistancePos).toBe(800);
     expect(largeSpec.vPk0Mps).toBe(7.195);
-    expect(largeSpec.targetTimeMagOnMs).toBe(1830);
+    expect(largeSpec.targetTimeMagOnMs).toBe(1140);
     expect(smallSpec).toBe(MAGNET_SPECS.small);
     expect(smallSpec.maxResistancePos).toBe(900);
     expect(smallSpec.vPk0Mps).toBe(8.458);
-    expect(smallSpec.targetTimeMagOnMs).toBe(2230);
+    expect(smallSpec.targetTimeMagOnMs).toBe(1380);
 
     // Preset matches DEFAULT_STANDARD_LEVELS count (7) spanning 2000 + 1400..900
     expect(SMALL_MAGNET_STANDARD_LEVELS).toHaveLength(DEFAULT_STANDARD_LEVELS.length);

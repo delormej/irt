@@ -425,6 +425,7 @@ describe('useBleFtmsDevice pure helpers', () => {
       status: 'stop_pedaling',
       rawStatus: 0x04,
     });
+    expect(sSpinCoast.statusMessage).toBe('Stop pedaling and coast.');
     expect(sSpinCoast.statusMessage).toMatch(/stop pedaling/i);
   });
 

@@ -54,7 +54,7 @@ def test_fitted_params_small_magnet_provisional_parity():
     assert sm["min_res_pos"] == 1600
     assert sm["step"] == 25
     assert sm["v_pk0"] == pytest.approx(8.458)
-    assert sm["target_time_mag_on_ms"] == 2230
+    assert sm["target_time_mag_on_ms"] == 1380
     assert sm["logistic_params"] == [400.002, 1206.343, 102.083, 1.0]
     assert sm["lut_positions"] == list(range(900, 1601, 25))
 
@@ -81,7 +81,7 @@ def test_magnet_specs_and_get_magnet_spec():
     assert large.min_res_pos == 1600
     assert large.step == 25
     assert large.v_pk0 == pytest.approx(7.195)
-    assert large.target_time_mag_on_ms == 1830
+    assert large.target_time_mag_on_ms == 1140
     assert large.lut_a10 == EXPECTED_LARGE_LUT_A10
     assert len(large.lut_a10) == 33
     np.testing.assert_array_equal(large.lut_positions, LUT_POSITIONS)
@@ -94,7 +94,7 @@ def test_magnet_specs_and_get_magnet_spec():
     assert small.min_res_pos == 1600
     assert small.step == 25
     assert small.v_pk0 == pytest.approx(8.458)
-    assert small.target_time_mag_on_ms == 2230
+    assert small.target_time_mag_on_ms == 1380
     assert small.lut_a10 == EXPECTED_SMALL_LUT_A10
     assert len(small.lut_a10) == 29
     np.testing.assert_array_equal(small.lut_positions, np.arange(900, 1601, 25, dtype=float))

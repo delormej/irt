@@ -2607,6 +2607,7 @@ export function App() {
               <SpinDownCalibrationCard
                 connected={Boolean(trainer.activeDevice && trainer.deviceConnectionState === 'connected')}
                 busy={trainer.busy}
+                firmwareVersion={trainer.productInfo?.swRevision}
                 unsupportedReason={
                   !caps.canSpinDown
                     ? isBleMode &&

@@ -719,7 +719,7 @@
     "min_res_pos": 1600,
     "step": 25,
     "v_pk0": 8.458,
-    "target_time_mag_on_ms": 2230,
+    "target_time_mag_on_ms": 1380,
     "logistic_params": [
       400.002,
       1206.343,

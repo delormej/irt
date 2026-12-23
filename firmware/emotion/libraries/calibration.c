@@ -15,13 +15,17 @@
 #define CAL_BAND_TICKS_MAX          60u     //  15 s @ 4 Hz
 #define CAL_BAND_MAX_SECONDS        15.0f
 
-static const float BAND_EDGES_MAG_OFF[CALIBRATION_BAND_COUNT + 1u] = {
-    10.0f, 8.0f, 6.0f, 4.0f, 2.0f
+static const float BAND_EDGES_MAG_OFF[CALIBRATION_BAND_COUNT_MAG_OFF + 1u] = {
+    10.0f, 8.5f, 7.0f, 5.5f, 4.0f
 };
 
-static const float BAND_EDGES_MAG_ON[CALIBRATION_BAND_COUNT + 1u] = {
-    8.0f, 6.5f, 5.0f, 3.5f, 2.0f
+static const float BAND_EDGES_MAG_ON[CALIBRATION_BAND_COUNT_MAG_ON + 1u] = {
+    8.0f, 6.0f, 4.0f
 };
+
+typedef char cal_band_count_check[
+    (CALIBRATION_BAND_COUNT_MAG_OFF <= CALIBRATION_BAND_COUNT &&
+     CALIBRATION_BAND_COUNT_MAG_ON  <= CALIBRATION_BAND_COUNT) ? 1 : -1];
 
 typedef struct
 {
@@ -35,7 +39,10 @@ typedef struct
 
     uint8_t                  state;
     uint8_t                  mode;
-    uint8_t                  skip_warmup;
+    uint8_t                  freewheel_ticks : 2;
+    uint8_t                  servo_cmd_sent  : 1;
+    uint8_t                  settle_ticks    : 3;
+    uint8_t                  servo_parked    : 1;
     uint8_t                  band_idx;
     uint16_t                 stage_ticks;
     uint16_t                 stopped_ticks;
@@ -73,8 +80,49 @@ static const float* active_band_edges(void)
     return (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON) ? BAND_EDGES_MAG_ON : BAND_EDGES_MAG_OFF;
 }
 
+static uint8_t active_band_count(void)
+{
+    return (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
+           ? CALIBRATION_BAND_COUNT_MAG_ON
+           : CALIBRATION_BAND_COUNT_MAG_OFF;
+}
+
+static float active_consistency_max_rel(void)
+{
+    return (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
+           ? CALIBRATION_CONSISTENCY_MAX_REL_MAG_ON
+           : CALIBRATION_CONSISTENCY_MAX_REL;
+}
+
+static float active_target_speed_mps(void)
+{
+    return (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
+           ? CALIBRATION_TARGET_SPEED_MAG_ON_MPS
+           : CALIBRATION_TARGET_SPEED_MPS;
+}
+
+static uint16_t active_target_speed_mmps(calibration_mode_e mode)
+{
+    return (mode == CAL_MODE_MAG_ON)
+           ? CALIBRATION_TARGET_SPEED_MAG_ON_MMPS
+           : CALIBRATION_TARGET_SPEED_MMPS;
+}
+
+static void park_servo_immediately(void)
+{
+    if (m_cal.servo_engaged != 0u && m_cal.servo_parked == 0u)
+    {
+        m_cal.servo_parked = 1u;
+        if (m_cal.p_ops != NULL && m_cal.p_ops->hold_servo != NULL)
+        {
+            m_cal.p_ops->hold_servo(MAGNET_POSITION_OFF);
+        }
+    }
+}
+
 static void enter_fail_response(void)
 {
+    park_servo_immediately();
     m_cal.last_success     = 0u;
     m_cal.last_spindown_ms = CALIBRATION_SPINDOWN_INVALID_MS;
     m_cal.resp_tx_rem      = CALIBRATION_RESPONSE_TX_COUNT;
@@ -126,7 +174,7 @@ static float compute_edge_speed(float v_curr, float dt_curr)
 
 static bool calibration_fit_band(uint8_t band_idx, speed_event_t end_event, float v_end)
 {
-    if (m_cal.p_profile == NULL || band_idx >= CALIBRATION_BAND_COUNT)
+    if (m_cal.p_profile == NULL || band_idx >= active_band_count())
     {
         return false;
     }
@@ -198,10 +246,13 @@ static bool bands_are_consistent(float x_hat)
         return false;
     }
 
-    for (uint8_t i = 0u; i < CALIBRATION_BAND_COUNT; i++)
+    uint8_t band_count = active_band_count();
+    float   max_rel    = active_consistency_max_rel();
+
+    for (uint8_t i = 0u; i < band_count; i++)
     {
         float rel = fabsf(m_cal.band_x[i] - x_hat) / x_hat;
-        if (!(rel <= CALIBRATION_CONSISTENCY_MAX_REL))
+        if (!(rel <= max_rel))
         {
             return false;
         }
@@ -299,6 +350,7 @@ static void calibration_finalize_coast(irt_context_t* p_context, uint16_t spindo
         p_context->resistance_calibration_required = 0u;
     }
 
+    park_servo_immediately();
     m_cal.last_success     = 1u;
     m_cal.last_spindown_ms = spindown_ms;
     m_cal.resp_tx_rem      = CALIBRATION_RESPONSE_TX_COUNT;
@@ -373,7 +425,10 @@ void calibration_request_start(calibration_mode_e mode, bool skip_warmup)
     }
 
     m_cal.mode             = (uint8_t)mode;
-    m_cal.skip_warmup      = skip_warmup ? 1u : 0u;
+    m_cal.freewheel_ticks  = 0u;
+    m_cal.servo_cmd_sent   = 0u;
+    m_cal.settle_ticks     = 0u;
+    m_cal.servo_parked     = 0u;
     m_cal.servo_engaged    = 1u;
     m_cal.stage_ticks      = 0u;
     m_cal.stopped_ticks    = 0u;
@@ -436,14 +491,16 @@ void calibration_request_abort(void)
 void calibration_stop(void)
 {
     bool was_engaged    = (m_cal.servo_engaged != 0u);
+    bool was_parked     = (m_cal.servo_parked != 0u);
     m_cal.state         = (uint8_t)CAL_STATE_IDLE;
     m_cal.mode          = (uint8_t)CAL_MODE_NONE;
     m_cal.servo_engaged = 0u;
+    m_cal.servo_parked  = 0u;
     m_cal.resp_tx_rem   = 0u;
 
     if (was_engaged)
     {
-        if (m_cal.p_ops != NULL && m_cal.p_ops->hold_servo != NULL)
+        if (!was_parked && m_cal.p_ops != NULL && m_cal.p_ops->hold_servo != NULL)
         {
             m_cal.p_ops->hold_servo(MAGNET_POSITION_OFF);
         }
@@ -541,25 +598,74 @@ void calibration_progress(irt_context_t* p_context)
     if (m_cal.state == (uint8_t)CAL_STATE_ACCEL)
     {
         bool servo_moving = (m_cal.p_ops->is_servo_moving != NULL) && m_cal.p_ops->is_servo_moving();
-        if (!servo_moving && v_curr >= CALIBRATION_TARGET_SPEED_MPS)
+        if (!servo_moving && v_curr >= active_target_speed_mps())
         {
-            m_cal.state       = (uint8_t)CAL_STATE_COAST_READY;
-            m_cal.stage_ticks = 0u;
-            if (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON && m_cal.p_ops->hold_servo != NULL)
-            {
-                m_cal.p_ops->hold_servo(CALIBRATION_SERVO_MAG_ON);
-            }
+            m_cal.state           = (uint8_t)CAL_STATE_COAST_READY;
+            m_cal.stage_ticks     = 0u;
+            m_cal.freewheel_ticks = 0u;
+            m_cal.servo_cmd_sent  = 0u;
+            m_cal.settle_ticks    = 0u;
         }
     }
     else if (m_cal.state == (uint8_t)CAL_STATE_COAST_READY)
     {
+        if (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
+        {
+            bool  have_dv_dt = false;
+            float dv_dt      = 0.0f;
+            float dt_mid     = 0.5f * (m_cal.prev_dt_s + dt_curr);
+            if (m_cal.have_prev >= 2u && (dt_mid > 0.0f))
+            {
+                dv_dt      = (v_curr - m_cal.prev_v_raw) / dt_mid;
+                have_dv_dt = true;
+            }
+
+            if (m_cal.servo_cmd_sent == 0u)
+            {
+                if (have_dv_dt && (dv_dt <= CALIBRATION_FREEWHEEL_DECEL_MPS2))
+                {
+                    if (m_cal.freewheel_ticks < 3u)
+                    {
+                        m_cal.freewheel_ticks++;
+                    }
+                    if (m_cal.freewheel_ticks >= CALIBRATION_FREEWHEEL_CONFIRM_TICKS)
+                    {
+                        m_cal.servo_cmd_sent = 1u;
+                        m_cal.settle_ticks   = 0u;
+                        if (m_cal.p_ops->hold_servo != NULL)
+                        {
+                            m_cal.p_ops->hold_servo(CALIBRATION_SERVO_MAG_ON);
+                        }
+                    }
+                }
+                else
+                {
+                    m_cal.freewheel_ticks = 0u;
+                }
+            }
+            else
+            {
+                if (m_cal.settle_ticks < 7u)
+                {
+                    m_cal.settle_ticks++;
+                }
+                if (have_dv_dt && !(dv_dt <= CALIBRATION_ENGAGED_REPEDAL_DECEL_MPS2))
+                {
+                    enter_fail_response();
+                    return;
+                }
+            }
+        }
+
         const float* edges = active_band_edges();
         if (v_curr <= edges[0])
         {
             if (m_cal.mode == (uint8_t)CAL_MODE_MAG_ON)
             {
                 bool servo_moving = (m_cal.p_ops->is_servo_moving != NULL) && m_cal.p_ops->is_servo_moving();
-                if (servo_moving || m_cal.stage_ticks < CALIBRATION_COAST_MIN_SETTLE_TICKS)
+                if (m_cal.servo_cmd_sent == 0u ||
+                    servo_moving ||
+                    m_cal.settle_ticks < CALIBRATION_COAST_MIN_SETTLE_TICKS)
                 {
                     enter_fail_response();
                     return;
@@ -597,7 +703,7 @@ void calibration_progress(irt_context_t* p_context)
             }
 
             m_cal.band_idx++;
-            if (m_cal.band_idx >= CALIBRATION_BAND_COUNT)
+            if (m_cal.band_idx >= active_band_count())
             {
                 uint32_t total_dt_2048 = (m_cal.prev_event.event_time_2048 - m_cal.coast_start_t2048) & CAL_TS_MASK_20BIT;
                 float ms_f = ((float)total_dt_2048 * 1000.0f) / 2048.0f;
@@ -723,7 +829,7 @@ void calibration_encode_page2(const calibration_tx_state_t* p_tx, uint8_t out[8]
             break;
     }
 
-    uint16_t target_speed = CALIBRATION_TARGET_SPEED_MMPS;
+    uint16_t target_speed = active_target_speed_mmps(p_tx->mode);
     uint16_t target_time  = (p_tx->mode == CAL_MODE_MAG_ON)
                             ? magnet_target_time_mag_on_ms()
                             : CALIBRATION_TARGET_TIME_MAG_OFF_MS;

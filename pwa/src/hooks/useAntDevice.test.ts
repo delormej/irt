@@ -194,25 +194,50 @@ describe('Spin-down calibration hook helpers', () => {
       0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x38, 0x09,
     ]); // 2360 ms
 
+    const magOffV260Prog = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x9a, 0x10,
+    ]); // 4250 ms (v2.6.0)
+    const magOnV260LargeProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x74, 0x04,
+    ]); // 1140 ms (v2.6.0 Large)
+    const magOnV260SmallProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x64, 0x05,
+    ]); // 1380 ms (v2.6.0 Small)
+
     expect(getPostSpinDownRefreshPage(pass, 'mag_off', magOffProg)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(pass, 'mag_on', magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOnV260LargeProg)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOnV260SmallProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV210Prog)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOffV260Prog)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(pass, null, magOffProg)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(pass, null, null)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(fail, 'mag_off', magOffProg)).toBeNull();
     expect(getPostSpinDownRefreshPage(fail, 'mag_on', magOnV211Prog)).toBeNull();
   });
 
-  it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 4000 ms => mag_on)', () => {
-    const magOnV211 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x26, 0x07]); // 1830 ms (v2.1.1)
+  it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 3000 ms => mag_on)', () => {
+    const magOnV260Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x74, 0x04]); // 1140 ms (v2.6.0 Large)
+    const magOnV260Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x64, 0x05]); // 1380 ms (v2.6.0 Small)
+    const magOnV211Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x26, 0x07]); // 1830 ms (v2.1.1–v2.5.1 Large)
+    const magOnV250Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xb6, 0x08]); // 2230 ms (v2.5.x Small)
     const magOnV210 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x38, 0x09]); // 2360 ms (v2.1.0)
-    const magOff = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x58, 0x16]); // 5720 ms
+    const boundaryMagOn = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xb7, 0x0b]); // 2999 ms
+    const boundaryMagOff = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xb8, 0x0b]); // 3000 ms
+    const magOffV260 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x9a, 0x10]); // 4250 ms (v2.6.0)
+    const magOffLegacy = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x58, 0x16]); // 5720 ms (<= v2.5.1)
     const unknown = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xff, 0xff]); // undefined
 
-    expect(inferSpinDownModeFromProgress(magOnV211)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV260Large)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV260Small)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV211Large)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV250Small)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV210)).toBe('mag_on');
-    expect(inferSpinDownModeFromProgress(magOff)).toBe('mag_off');
+    expect(inferSpinDownModeFromProgress(boundaryMagOn)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(boundaryMagOff)).toBe('mag_off');
+    expect(inferSpinDownModeFromProgress(magOffV260)).toBe('mag_off');
+    expect(inferSpinDownModeFromProgress(magOffLegacy)).toBe('mag_off');
     expect(inferSpinDownModeFromProgress(unknown)).toBe('mag_off');
   });
 });

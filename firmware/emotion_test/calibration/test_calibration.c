@@ -242,6 +242,135 @@ static void step_4hz_coast_ode(double* p_v, double f_rr_true, double k_drag_true
     calibration_progress(&s_ctx);
 }
 
+// Physically exact 4 Hz constant-acceleration step with sub-millisecond GPIOTE tick timestamps.
+static void step_4hz_accel(double* p_v, double accel_mps2)
+{
+    const int substeps = 250;
+    const double dt_step = 0.25 / (double)substeps;
+    const uint32_t t_start = s_now_2048;
+
+    for (int k = 0; k < substeps; k++)
+    {
+        double v = *p_v;
+        double v_next = v + accel_mps2 * dt_step;
+        if (v_next < 0.0) v_next = 0.0;
+
+        double ds = 0.5 * (v + v_next) * dt_step;
+        s_tick_accum += ds * FLYWHEEL_TICKS_PER_M;
+        while (s_tick_accum >= 1.0)
+        {
+            s_tick_accum -= 1.0;
+            double t_frac = ((double)(k + 1) / (double)substeps) * 512.0;
+            s_now_2048 = (t_start + (uint32_t)(t_frac + 0.5)) & 0xFFFFFu;
+            if (s_gpiote_handler != NULL)
+            {
+                s_gpiote_handler(1u << 1u, 0u);
+            }
+        }
+
+        *p_v = v_next;
+    }
+
+    s_now_2048 = (t_start + 512u) & 0xFFFFFu;
+    speed_calc(&s_ctx);
+    power_thermal_step(s_ctx.instant_speed_mps, s_ctx.servo_position, speed_last_dt_s());
+    calibration_warmup_tick(s_ctx.accum_flywheel_ticks);
+    calibration_progress(&s_ctx);
+}
+
+// Realistic servo-ramped 4 Hz coastdown ODE (2000 -> 1100 over 0.40 s, 2000..1600 dead-zone).
+// Tracks s_held_servo_pos dynamically so freewheel-triggered engagement is simulated end-to-end.
+// Supports optional split k_gap across v_split (pass k_gap_hi == k_gap_lo for uniform k_gap).
+static void step_4hz_coast_ode_servo_split(double* p_v, double f_rr_true, double k_drag_true,
+                                           double k_gap_hi, double k_gap_lo, double v_split,
+                                           double* p_drum_dt_true, double* p_servo_pos)
+{
+    const int substeps = 250;
+    const double dt_step = 0.25 / (double)substeps;
+    const double servo_rate_us_per_s = 900.0 / 0.40; // 2000 -> 1100 in 400 ms
+    const uint32_t t_start = s_now_2048;
+
+    for (int k = 0; k < substeps; k++)
+    {
+        double target = (double)s_held_servo_pos;
+        if (*p_servo_pos > target)
+        {
+            *p_servo_pos -= servo_rate_us_per_s * dt_step;
+            if (*p_servo_pos < target) *p_servo_pos = target;
+        }
+        else if (*p_servo_pos < target)
+        {
+            *p_servo_pos += servo_rate_us_per_s * dt_step;
+            if (*p_servo_pos > target) *p_servo_pos = target;
+        }
+
+        double v = *p_v;
+        if (v < 0.15)
+        {
+            v = 0.0;
+            *p_v = 0.0;
+            break;
+        }
+
+        double dT = (p_drum_dt_true != NULL) ? *p_drum_dt_true : 0.0;
+        uint16_t pos_u16 = (uint16_t)(*p_servo_pos + 0.5);
+        double a_x = (double)eddy_a_of_x(pos_u16);
+        double k_gap1 = (v > v_split) ? k_gap_hi : k_gap_lo;
+
+        double p_base1 = (k_drag_true * v * v + f_rr_true) * v;
+        double p_mag1  = k_gap1 * a_x * (double)eddy_speed_factor((float)v, (float)dT);
+        double a1      = -(p_base1 + p_mag1) / ((double)ROLLER_INERTIA_KG * v);
+        double v_mid   = v + 0.5 * a1 * dt_step;
+        if (v_mid < 0.15) v_mid = 0.15;
+
+        double k_gap2 = (v_mid > v_split) ? k_gap_hi : k_gap_lo;
+        double p_base2 = (k_drag_true * v_mid * v_mid + f_rr_true) * v_mid;
+        double p_mag2  = k_gap2 * a_x * (double)eddy_speed_factor((float)v_mid, (float)dT);
+        double a2      = -(p_base2 + p_mag2) / ((double)ROLLER_INERTIA_KG * v_mid);
+
+        double v_next = v + a2 * dt_step;
+        if (v_next < 0.0) v_next = 0.0;
+
+        double ds = 0.5 * (v + v_next) * dt_step;
+        s_tick_accum += ds * FLYWHEEL_TICKS_PER_M;
+        while (s_tick_accum >= 1.0)
+        {
+            s_tick_accum -= 1.0;
+            double t_frac = ((double)(k + 1) / (double)substeps) * 512.0;
+            s_now_2048 = (t_start + (uint32_t)(t_frac + 0.5)) & 0xFFFFFu;
+            if (s_gpiote_handler != NULL)
+            {
+                s_gpiote_handler(1u << 1u, 0u);
+            }
+        }
+
+        if (p_drum_dt_true != NULL)
+        {
+            double p_cool = (1.14 + 0.504 * v_mid) * dT;
+            *p_drum_dt_true = dT + ((p_mag2 - p_cool) / 2383.0) * dt_step;
+            if (*p_drum_dt_true < 0.0) *p_drum_dt_true = 0.0;
+        }
+
+        *p_v = v_next;
+    }
+
+    s_servo_moving = (fabs(*p_servo_pos - (double)s_held_servo_pos) > 1.0);
+    s_now_2048 = (t_start + 512u) & 0xFFFFFu;
+    speed_calc(&s_ctx);
+    power_thermal_step(s_ctx.instant_speed_mps, s_ctx.servo_position, speed_last_dt_s());
+    calibration_warmup_tick(s_ctx.accum_flywheel_ticks);
+    calibration_progress(&s_ctx);
+}
+
+static void step_4hz_coast_ode_servo(double* p_v, double f_rr_true, double k_drag_true,
+                                     double k_gap_true, double* p_drum_dt_true,
+                                     double* p_servo_pos)
+{
+    step_4hz_coast_ode_servo_split(p_v, f_rr_true, k_drag_true,
+                                   k_gap_true, k_gap_true, 0.0,
+                                   p_drum_dt_true, p_servo_pos);
+}
+
 static void warm_up_via_ticks(void)
 {
     // At 12 m/s -> ~52 ticks per 0.25 s; 700 steps = ~36,400 ticks (> 35000).
@@ -276,9 +405,20 @@ static void test_locked_constants_and_mag_lut(CuTest* tc)
     CuAssertIntEquals(tc, 35000, (int)CALIBRATION_WARMUP_TICKS);
     CuAssertIntEquals(tc, 29, (int)CALIBRATION_WARMUP_DECAY_PER_TICK);
     CuAssertIntEquals(tc, 11180, (int)CALIBRATION_TARGET_SPEED_MMPS);
-    CuAssertIntEquals(tc, 5720, (int)CALIBRATION_TARGET_TIME_MAG_OFF_MS);
-    CuAssertIntEquals(tc, 1830, (int)CALIBRATION_TARGET_TIME_MAG_ON_MS);
-    CuAssertIntEquals(tc, 2, (int)CALIBRATION_COAST_MIN_SETTLE_TICKS);
+    CuAssertDblEquals(tc, 11.180, (double)CALIBRATION_TARGET_SPEED_MPS, 1e-5);
+    CuAssertIntEquals(tc, 12070, (int)CALIBRATION_TARGET_SPEED_MAG_ON_MMPS);
+    CuAssertDblEquals(tc, 12.070, (double)CALIBRATION_TARGET_SPEED_MAG_ON_MPS, 1e-5);
+    CuAssertIntEquals(tc, 4250, (int)CALIBRATION_TARGET_TIME_MAG_OFF_MS);
+    CuAssertIntEquals(tc, 1140, (int)CALIBRATION_TARGET_TIME_MAG_ON_MS);
+    CuAssertIntEquals(tc, 3, (int)CALIBRATION_COAST_MIN_SETTLE_TICKS);
+    CuAssertIntEquals(tc, 4, (int)CALIBRATION_BAND_COUNT);
+    CuAssertIntEquals(tc, 4, (int)CALIBRATION_BAND_COUNT_MAG_OFF);
+    CuAssertIntEquals(tc, 2, (int)CALIBRATION_BAND_COUNT_MAG_ON);
+    CuAssertDblEquals(tc, -0.55, (double)CALIBRATION_FREEWHEEL_DECEL_MPS2, 1e-5);
+    CuAssertIntEquals(tc, 2, (int)CALIBRATION_FREEWHEEL_CONFIRM_TICKS);
+    CuAssertDblEquals(tc, -0.25, (double)CALIBRATION_ENGAGED_REPEDAL_DECEL_MPS2, 1e-5);
+    CuAssertDblEquals(tc, 0.25, (double)CALIBRATION_CONSISTENCY_MAX_REL, 1e-5);
+    CuAssertDblEquals(tc, 0.15, (double)CALIBRATION_CONSISTENCY_MAX_REL_MAG_ON, 1e-5);
 }
 
 // ---------------------------------------------------------------------------
@@ -461,11 +601,13 @@ static void test_mag_off_frr_e2e_energy_balance(CuTest* tc)
     // K_drag must never be modified.
     CuAssertDblEquals(tc, 0.015728, (double)s_profile.ca_drag, 1e-7);
 
-    // Verify 3x Page 0x01 Pass response and clean exit.
+    // Verify 3x Page 0x01 Pass response (10.0 -> 4.0 m/s, ~4115 ms at 15.5 N) and clean exit.
     calibration_tx_state_t tx;
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
-    CuAssertTrue(tc, tx.spindown_ms >= 5000u && tx.spindown_ms <= 6200u);
+    CuAssertTrue(tc, tx.spindown_ms >= 3700u && tx.spindown_ms <= 4700u);
+    CuAssertTrue(tc, v >= 3.2 && v <= 4.3);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
     uint8_t resp[8];
     calibration_encode_page1_response(&tx, resp);
@@ -476,6 +618,7 @@ static void test_mag_off_frr_e2e_energy_balance(CuTest* tc)
     CuAssertIntEquals(tc, 0xFF, (int)resp[4]);
     CuAssertIntEquals(tc, 0xFF, (int)resp[5]);
 
+    uint32_t hold_calls_before_exit = s_hold_servo_calls;
     for (int i = 0; i < 3; i++)
     {
         CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
@@ -483,6 +626,7 @@ static void test_mag_off_frr_e2e_energy_balance(CuTest* tc)
     }
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, (int)hold_calls_before_exit, (int)s_hold_servo_calls);
     CuAssertIntEquals(tc, 1, (int)s_led_exit_calls);
 }
 
@@ -514,44 +658,42 @@ static void test_mag_on_kgap_thermal_e2e(CuTest* tc)
     // Low-effort spin-up: Mag-ON keeps servo OFF (2000) throughout ACCEL.
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Verify Page 0x02 carries TargetSpinDownTime = 1830 ms (0x26, 0x07).
+    // Verify Page 0x02 carries TargetSpeed = 12070 (0x26, 0x2F) and TargetSpinDownTime = 1140 ms (0x74, 0x04).
     calibration_tx_state_t tx;
     uint8_t p2[8];
     calibration_tx_state_get(&tx);
     calibration_encode_page2(&tx, p2);
-    CuAssertIntEquals(tc, 0x26, (int)p2[6]);
-    CuAssertIntEquals(tc, 0x07, (int)p2[7]);
+    CuAssertIntEquals(tc, 0x26, (int)p2[4]);
+    CuAssertIntEquals(tc, 0x2F, (int)p2[5]);
+    CuAssertIntEquals(tc, 0x74, (int)p2[6]);
+    CuAssertIntEquals(tc, 0x04, (int)p2[7]);
 
-    // Spin below target speed (9.0 m/s): must stay in ACCEL with servo still at 2000.
-    for (int i = 0; i < 3; i++)
+    // Spin below Mag-ON target speed (11.5 m/s < 12.07 m/s): must stay in ACCEL with servo at 2000.
+    for (int i = 0; i < 4; i++)
     {
-        step_4hz_const(9.0f, 512u);
+        step_4hz_const(11.5f, 512u);
     }
     CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Accelerate to 11.5 m/s -> enters COAST_READY and engages servo 2000 -> 1100 ONLY now.
+    // Accelerate to 12.3 m/s -> enters COAST_READY without engaging servo yet (freewheel-triggered).
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_const(12.3f, 512u);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
     // Sync true drum temp to current model drum temp right before coast onset.
     drum_dt_true = (double)power_drum_delta_t_get();
 
-    // Simulate realistic servo transit: s_servo_moving = true on tick 1 (250 ms), clears on tick 2 (500 ms).
-    double v = 11.5;
-    s_servo_moving = true;
-    step_4hz_coast_ode(&v, 15.5, 0.015728, true, 1.12, &drum_dt_true);
-    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-
-    s_servo_moving = false;
-    int ticks = 1;
+    // Realistic freewheel + 400 ms servo ramp (2000 -> 1100) + settle >= 3 ticks + 2-band coast to 4.0 m/s.
+    double v = 12.3;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    int ticks = 0;
     while (calibration_state_get() != CAL_STATE_RESPONDING && ticks < 100)
     {
-        step_4hz_coast_ode(&v, 15.5, 0.015728, true, 1.12, &drum_dt_true);
+        step_4hz_coast_ode_servo(&v, 15.5, 0.015728, 1.12, &drum_dt_true, &servo_pos);
         ticks++;
     }
 
@@ -560,16 +702,19 @@ static void test_mag_on_kgap_thermal_e2e(CuTest* tc)
     CuAssertIntEquals(tc, 1, (int)s_magnet_upd_calls);
     CuAssertIntEquals(tc, (int)MAG_CAL_VERSION, (int)s_profile.ca_mag_factors.version);
     CuAssertIntEquals(tc, 0, (int)s_ctx.resistance_calibration_required);
+    // Immediate servo park upon completion at 4.0 m/s (before 3x Page 0x01 responses finish).
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    CuAssertTrue(tc, v >= 2.8 && v <= 4.3);
 
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
-    CuAssertTrue(tc, tx.spindown_ms >= 1400u && tx.spindown_ms <= 2200u);
+    CuAssertTrue(tc, tx.spindown_ms >= 850u && tx.spindown_ms <= 1500u);
 
     // Fitted k_gap within +/- 2% of 1.12 (gap_offset ~ 120 +/- 22).
     float fitted_kgap = magnet_k_gap();
     CuAssertDblEquals(tc, 1.12, (double)fitted_kgap, 1.12 * 0.02);
 
-    // Complete 3x response TX -> MUST park servo back to 2000 (MAGNET_POSITION_OFF)!
+    // Complete 3x response TX -> exits cleanly without redundant hold_servo() call, clears LED.
     uint32_t hold_calls_before_exit = s_hold_servo_calls;
     for (int i = 0; i < 3; i++)
     {
@@ -577,7 +722,7 @@ static void test_mag_on_kgap_thermal_e2e(CuTest* tc)
     }
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
-    CuAssertTrue(tc, s_hold_servo_calls > hold_calls_before_exit);
+    CuAssertIntEquals(tc, (int)hold_calls_before_exit, (int)s_hold_servo_calls);
     CuAssertIntEquals(tc, 1, (int)s_led_exit_calls);
 }
 
@@ -631,14 +776,22 @@ static void test_bounds_consistency_and_sentinel(CuTest* tc)
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.gap_offset = 50;
     calibration_request_start(CAL_MODE_MAG_ON, true);
-    for (int i = 0; i < 6; i++) step_4hz_const(11.5f, 512u);
-    v = 11.5;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(12.8f, 512u);
+    v = 12.8;
     double dT = 0.0;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    bool reached_coasting = false;
     for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
     {
-        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 2.40, &dT);
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 2.40, &dT, &servo_pos);
+        if (calibration_state_get() == CAL_STATE_COASTING)
+        {
+            reached_coasting = true;
+        }
     }
+    CuAssertTrue(tc, reached_coasting);
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
@@ -648,14 +801,22 @@ static void test_bounds_consistency_and_sentinel(CuTest* tc)
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.gap_offset = 50;
     calibration_request_start(CAL_MODE_MAG_ON, true);
-    for (int i = 0; i < 6; i++) step_4hz_const(11.5f, 512u);
-    v = 11.5;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(12.3f, 512u);
+    v = 12.3;
     dT = 0.0;
+    servo_pos = (double)MAGNET_POSITION_OFF;
+    reached_coasting = false;
     for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
     {
-        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 0.30, &dT);
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 0.30, &dT, &servo_pos);
+        if (calibration_state_get() == CAL_STATE_COASTING)
+        {
+            reached_coasting = true;
+        }
     }
+    CuAssertTrue(tc, reached_coasting);
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
@@ -694,7 +855,7 @@ static void test_repedal_consistency_and_band_timeout_abort(CuTest* tc)
     v = 11.5;
     for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
     {
-        double f_rr = (v < 6.0 && v > 4.0) ? 30.0 : 12.0; // massive drag spike in band 2 only
+        double f_rr = (v < 7.0 && v > 5.5) ? 30.0 : 12.0; // massive drag spike in band 2 only
         step_4hz_coast_ode(&v, f_rr, 0.015728, false, 1.0, NULL);
     }
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
@@ -702,25 +863,28 @@ static void test_repedal_consistency_and_band_timeout_abort(CuTest* tc)
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
 
-    // C. Dead-stop (d_ticks == 0) mid-coast in Mag-ON mode -> 15.0 s band timeout & park servo to 2000.
+    // C. Dead-stop (d_ticks == 0) mid-coast in Mag-ON mode -> 15.0 s band timeout & immediate park servo to 2000.
     setup_fixture(1000u, 20.0f);
     calibration_request_start(CAL_MODE_MAG_ON, true);
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
-    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(11.5f, 512u);
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(12.3f, 512u);
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
-    v = 11.5;
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    v = 12.3;
     double dT = 0.0;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
     while (calibration_state_get() != CAL_STATE_COASTING)
     {
-        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.0, &dT);
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 1.0, &dT, &servo_pos);
     }
-    // Rider slams brake to dead stop (0 ticks/step) before reaching 2.0 m/s.
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    // Rider slams brake to dead stop (0 ticks/step) before reaching 4.0 m/s.
     for (int i = 0; i < 62 && calibration_state_get() == CAL_STATE_COASTING; i++)
     {
         step_4hz_const(0.0f, 512u);
     }
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
@@ -792,8 +956,8 @@ static void test_stage_timeouts(CuTest* tc)
 // ---------------------------------------------------------------------------
 static void test_rtc1_20bit_wraparound(CuTest* tc)
 {
-    // Start 2.5 seconds before 20-bit wrap (0x100000 - 5120 = 0xFEC00) so coastdown straddles 0xFFFFF -> 0x00000.
-    setup_fixture(0xFE400u, 20.0f);
+    // Start ~2.75 s before 20-bit wrap (0x100000 - 5632 = 0xFEA00) so coastdown straddles 0xFFFFF -> 0x00000.
+    setup_fixture(0xFEA00u, 20.0f);
     calibration_request_start(CAL_MODE_MAG_OFF, true);
 
     for (int i = 0; i < 6; i++)
@@ -821,7 +985,7 @@ static void test_rtc1_20bit_wraparound(CuTest* tc)
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
     CuAssertDblEquals(tc, 15.5, (double)s_profile.ca_rr, 15.5 * 0.015);
-    CuAssertTrue(tc, tx.spindown_ms >= 5000u && tx.spindown_ms <= 6200u);
+    CuAssertTrue(tc, tx.spindown_ms >= 3700u && tx.spindown_ms <= 4700u);
 }
 
 // ---------------------------------------------------------------------------
@@ -854,14 +1018,16 @@ static void test_flash_persist_once_and_revert_on_error(CuTest* tc)
     s_profile.ca_mag_factors.gap_offset = 42;
     s_store_ret = NRF_ERROR_INTERNAL;
     calibration_request_start(CAL_MODE_MAG_ON, true);
-    for (int i = 0; i < 6; i++) step_4hz_const(11.5f, 512u);
-    v = 11.5;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(12.3f, 512u);
+    v = 12.3;
     double dT = 0.0;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
     for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
     {
-        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.25, &dT);
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 1.25, &dT, &servo_pos);
     }
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     CuAssertIntEquals(tc, 1, (int)s_store_calls);
     CuAssertIntEquals(tc, 0, (int)s_magnet_upd_calls);
     CuAssertIntEquals(tc, 42, (int)s_profile.ca_mag_factors.gap_offset);
@@ -889,20 +1055,20 @@ static void test_golden_wire_vectors_rx_tx(CuTest* tc)
     tx.mode   = CAL_MODE_MAG_OFF;
     tx.temp_c = 20.0f;
 
-    // Vector 3: Page 0x02 WARMUP (Mag-OFF)
-    const uint8_t v3_exp[8] = { 0x02, 0x80, 0x10, 0x5A, 0xAC, 0x2B, 0x58, 0x16 };
+    // Vector 3: Page 0x02 WARMUP (Mag-OFF: 11180 mm/s = 0xAC 0x2B, 4250 ms = 0x9A 0x10)
+    const uint8_t v3_exp[8] = { 0x02, 0x80, 0x10, 0x5A, 0xAC, 0x2B, 0x9A, 0x10 };
     tx.state = CAL_STATE_WARMUP;
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v3_exp, out);
 
     // Vector 4: Page 0x02 ACCEL (Mag-OFF)
-    const uint8_t v4_exp[8] = { 0x02, 0x80, 0x60, 0x5A, 0xAC, 0x2B, 0x58, 0x16 };
+    const uint8_t v4_exp[8] = { 0x02, 0x80, 0x60, 0x5A, 0xAC, 0x2B, 0x9A, 0x10 };
     tx.state = CAL_STATE_ACCEL;
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v4_exp, out);
 
     // Vector 5: Page 0x02 COAST_READY / COASTING (Mag-OFF)
-    const uint8_t v5_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0xAC, 0x2B, 0x58, 0x16 };
+    const uint8_t v5_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0xAC, 0x2B, 0x9A, 0x10 };
     tx.state = CAL_STATE_COAST_READY;
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5_exp, out);
@@ -910,11 +1076,28 @@ static void test_golden_wire_vectors_rx_tx(CuTest* tc)
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5_exp, out);
 
-    // Vector 6: Page 0x01 Response Pass (5720 ms)
-    const uint8_t v6_exp[8] = { 0x01, 0x80, 0xFF, 0x5A, 0xFF, 0xFF, 0x58, 0x16 };
+    // Vector 5b: Page 0x02 ACCEL / COAST_READY (Mag-ON Large: 12070 mm/s = 0x26 0x2F, 1140 ms = 0x74 0x04)
+    setup_fixture(1000u, 20.0f);
+    tx.mode  = CAL_MODE_MAG_ON;
+    tx.state = CAL_STATE_COAST_READY;
+    const uint8_t v5b_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x74, 0x04 };
+    calibration_encode_page2(&tx, out);
+    assert_bytes_equal(tc, v5b_exp, out);
+
+    // Vector 5c: Page 0x02 COAST_READY (Mag-ON Small: 12070 mm/s = 0x26 0x2F, 1380 ms = 0x64 0x05)
+    s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
+    magnet_init(&s_profile.ca_mag_factors);
+    const uint8_t v5c_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x64, 0x05 };
+    calibration_encode_page2(&tx, out);
+    assert_bytes_equal(tc, v5c_exp, out);
+    setup_fixture(1000u, 20.0f);
+    tx.mode = CAL_MODE_MAG_OFF;
+
+    // Vector 6: Page 0x01 Response Pass (4250 ms)
+    const uint8_t v6_exp[8] = { 0x01, 0x80, 0xFF, 0x5A, 0xFF, 0xFF, 0x9A, 0x10 };
     tx.state       = CAL_STATE_RESPONDING;
     tx.success     = true;
-    tx.spindown_ms = 5720u;
+    tx.spindown_ms = 4250u;
     calibration_encode_page1_response(&tx, out);
     assert_bytes_equal(tc, v6_exp, out);
 
@@ -1033,11 +1216,16 @@ static void test_duplicate_start_ignored_and_vendor_abort(CuTest* tc)
     CuAssertIntEquals(tc, 0, (int)s_hold_servo_calls);
     CuAssertIntEquals(tc, 0, (int)s_led_enter_calls);
 
-    // Start Mag-ON session (holds 2000 in ACCEL), reach COAST_READY (engages 1100).
+    // Start Mag-ON session (holds 2000 in ACCEL), reach COAST_READY, then freewheel 2 ticks to engage 1100.
     calibration_request_start(CAL_MODE_MAG_ON, true);
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
-    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_const(11.5f, 512u);
+    double v = 12.3;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++) step_4hz_accel(&v, 0.0);
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
     CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
     uint32_t holds_before_dup = s_hold_servo_calls;
 
@@ -1047,11 +1235,13 @@ static void test_duplicate_start_ignored_and_vendor_abort(CuTest* tc)
     CuAssertIntEquals(tc, (int)holds_before_dup, (int)s_hold_servo_calls);
     CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
 
-    // Vendor abort during active session enters RESPONDING (Failure).
+    // Vendor abort during active session enters RESPONDING (Failure) AND immediately parks servo to 2000.
     calibration_request_abort();
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
     // After 1 response sent (2 remaining), abort in RESPONDING is a no-op (must NOT reset counter back to 3).
+    uint32_t hold_calls_before_exit = s_hold_servo_calls;
     calibration_on_response_sent();
     calibration_request_abort();
     calibration_on_response_sent();
@@ -1059,32 +1249,40 @@ static void test_duplicate_start_ignored_and_vendor_abort(CuTest* tc)
     calibration_on_response_sent();
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, (int)hold_calls_before_exit, (int)s_hold_servo_calls);
     CuAssertIntEquals(tc, 1, (int)s_led_exit_calls);
 }
 
 // ---------------------------------------------------------------------------
-// 18. v2.1.1: Mag-ON unsettled servo abort (Cases A & B) and late stop-pedaling (Case C)
+// 18. Phase 16: Mag-ON unsettled servo abort (Cases A & B) and late stop-pedaling (Case C)
 // ---------------------------------------------------------------------------
 static void test_mag_on_unsettled_servo_abort(CuTest* tc)
 {
     calibration_tx_state_t tx;
 
-    // Case A: Drop <= 8.0 m/s on tick 1 of COAST_READY (stage_ticks < 2, even with !is_servo_moving)
-    //         -> immediate abort, 3x Fail, flash untouched, parks servo back to 2000.
+    // Case A: Drop <= 8.0 m/s on settle tick 1 after freewheel engage (settle_ticks == 1 < 3, !is_servo_moving)
+    //         -> immediate abort, immediate park to 2000, flash untouched.
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.gap_offset = 77;
     calibration_request_start(CAL_MODE_MAG_ON, true);
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    double v = 12.3;
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_accel(&v, 0.0);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
     CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
 
     s_servo_moving = false;
-    step_4hz_const(7.5f, 512u); // tick 1 (stage_ticks == 1 < 2) <= 8.0 m/s
+    v = 7.5;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 1 (< 3) <= 8.0 m/s
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
@@ -1093,24 +1291,31 @@ static void test_mag_on_unsettled_servo_abort(CuTest* tc)
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Case B: Drop <= 8.0 m/s on tick 3 of COAST_READY (stage_ticks >= 2) while is_servo_moving() == true
-    //         -> immediate abort, 3x Fail, flash untouched, parks servo back to 2000.
+    // Case B: Drop <= 8.0 m/s on settle tick 3 (settle_ticks == 3) while is_servo_moving() == true
+    //         -> immediate abort, immediate park to 2000, flash untouched.
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.gap_offset = 88;
     calibration_request_start(CAL_MODE_MAG_ON, true);
+    v = 12.3;
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_accel(&v, 0.0);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
     CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
 
     s_servo_moving = true;
-    step_4hz_const(9.5f, 512u); // tick 1: > 8.0 m/s
-    step_4hz_const(9.0f, 512u); // tick 2: > 8.0 m/s
+    v = 10.5;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 1: > 8.0 m/s (dv_dt < -0.25)
+    v = 9.2;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 2: > 8.0 m/s
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-    step_4hz_const(7.5f, 512u); // tick 3: <= 8.0 m/s while still moving
+    v = 7.5;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 3: <= 8.0 m/s while still moving
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
     CuAssertIntEquals(tc, 0, (int)s_store_calls);
@@ -1119,32 +1324,35 @@ static void test_mag_on_unsettled_servo_abort(CuTest* tc)
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Case C: Late stop-pedaling (holds 11.5 m/s for 2.0 s after COAST_READY, then coasts)
-    //         -> captures all 4 bands cleanly and fits k_gap within +/- 2%.
+    // Case C: Late stop-pedaling (holds 12.3 m/s for 2.0 s after COAST_READY, then coasts)
+    //         -> servo stays parked at 2000 while pedaling, engages on freewheel, fits k_gap within +/- 2%.
     setup_fixture(1000u, 20.0f);
     s_profile.ca_rr = 15.5f;
     calibration_request_start(CAL_MODE_MAG_ON, true);
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_const(12.3f, 512u);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Hold 11.5 m/s for 8 ticks (2.0 s) after servo engages before stopping pedaling.
+    // Hold 12.3 m/s for 8 ticks (2.0 s) before stopping pedaling: servo MUST remain OFF (2000).
     for (int i = 0; i < 8; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_const(12.3f, 512u);
+        CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
 
     double dT = (double)power_drum_delta_t_get();
-    double v = 11.5;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    v = 12.3;
     for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
     {
-        step_4hz_coast_ode(&v, 15.5, 0.015728, true, 1.12, &dT);
+        step_4hz_coast_ode_servo(&v, 15.5, 0.015728, 1.12, &dT, &servo_pos);
     }
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
     CuAssertIntEquals(tc, 1, (int)s_store_calls);
@@ -1155,7 +1363,7 @@ static void test_mag_on_unsettled_servo_abort(CuTest* tc)
 }
 
 // ---------------------------------------------------------------------------
-// 19. Phase 13A: Mag-ON k_gap calibration with legacy small 17x10 mm magnet
+// 19. Phase 13A / 16: Mag-ON k_gap calibration with legacy small 17x10 mm magnet
 // ---------------------------------------------------------------------------
 static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
 {
@@ -1172,48 +1380,376 @@ static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
     CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Page 0x02 must emit small-magnet cold TargetSpinDownTime = 2230 ms (0xB6, 0x08).
+    // Page 0x02 must emit target speed 12070 (0x26, 0x2F) and small-magnet TargetSpinDownTime = 1380 ms (0x64, 0x05).
     calibration_tx_state_t tx;
     uint8_t p2[8];
     calibration_tx_state_get(&tx);
     calibration_encode_page2(&tx, p2);
-    CuAssertIntEquals(tc, 0xB6, (int)p2[6]);
-    CuAssertIntEquals(tc, 0x08, (int)p2[7]);
+    CuAssertIntEquals(tc, 0x26, (int)p2[4]);
+    CuAssertIntEquals(tc, 0x2F, (int)p2[5]);
+    CuAssertIntEquals(tc, 0x64, (int)p2[6]);
+    CuAssertIntEquals(tc, 0x05, (int)p2[7]);
 
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
-        step_4hz_const(11.5f, 512u);
+        step_4hz_const(12.3f, 512u);
     }
     CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    double v = 11.5;
+    double v = 12.3;
     double dT = (double)power_drum_delta_t_get();
-    s_servo_moving = true;
-    step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.00, &dT);
-    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
-
-    s_servo_moving = false;
-    int ticks = 1;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    int ticks = 0;
     while (calibration_state_get() != CAL_STATE_RESPONDING && ticks < 100)
     {
-        step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.00, &dT);
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 1.00, &dT, &servo_pos);
         ticks++;
     }
 
     CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
     CuAssertIntEquals(tc, 1, (int)s_store_calls);
     CuAssertIntEquals(tc, 1, (int)s_magnet_upd_calls);
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)s_profile.ca_mag_factors.magnet_type);
 
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
-    CuAssertTrue(tc, tx.spindown_ms >= 1900u && tx.spindown_ms <= 2600u);
+    CuAssertTrue(tc, tx.spindown_ms >= 1100u && tx.spindown_ms <= 1700u);
     CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
 
     for (int i = 0; i < 3; i++) calibration_on_response_sent();
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+}
+
+// ---------------------------------------------------------------------------
+// 20. Phase 16: Pedaling past 27 mph does NOT engage servo; 2-tick freewheel confirm
+// ---------------------------------------------------------------------------
+static void test_phase16_mag_on_pedaling_above_target_and_freewheel_confirm(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    uint32_t initial_holds = s_hold_servo_calls;
+
+    // Spin up to 12.5 m/s (> 27.0 mph) and keep pedaling for 10 ticks (2.5 s).
+    double v = 12.5;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    // Page 0x02 immediately reports Speed OK (0xA0) and TargetSpeed = 12070 (0x26, 0x2F).
+    calibration_tx_state_t tx;
+    uint8_t p2[8];
+    calibration_tx_state_get(&tx);
+    calibration_encode_page2(&tx, p2);
+    CuAssertIntEquals(tc, 0xA0, (int)p2[2]);
+    CuAssertIntEquals(tc, 0x26, (int)p2[4]);
+    CuAssertIntEquals(tc, 0x2F, (int)p2[5]);
+
+    for (int i = 0; i < 10; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+        CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+        CuAssertIntEquals(tc, (int)initial_holds, (int)s_hold_servo_calls);
+    }
+
+    // 1 freewheel tick followed by pedaling resets counter -> STILL no engagement.
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    step_4hz_accel(&v, +1.5); // rider resumes pedaling -> dv_dt > -0.55 -> resets freewheel_ticks
+    step_4hz_accel(&v, 0.0);  // steady pedaling at resumed speed
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+
+    // 1st consecutive freewheel tick -> still OFF; 2nd consecutive freewheel tick -> engages 1100u!
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, (int)(initial_holds + 1u), (int)s_hold_servo_calls);
+}
+
+// ---------------------------------------------------------------------------
+// 21. Phase 16: Soft-release settle_ticks == 2 rejected; settle_ticks == 3 passes
+// ---------------------------------------------------------------------------
+static void test_phase16_settle_ticks_2_rejected_3_passes(CuTest* tc)
+{
+    calibration_tx_state_t tx;
+
+    // Subcase A: Soft-release crossing 8.0 m/s on settle_ticks == 2 (< 3) MUST fail even with !servo_moving.
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_mag_factors.gap_offset = 33;
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    double v = 12.2;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    // Confirm freewheel (2 ticks -> servo_cmd_sent = 1, settle_ticks = 0).
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+
+    s_servo_moving = false;
+    v = 9.2;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 1 (> 8.0)
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    v = 7.7;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 2 (<= 8.0 -> REJECT!)
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, !tx.success);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+    CuAssertIntEquals(tc, 33, (int)s_profile.ca_mag_factors.gap_offset);
+
+    // Subcase B: Crossing 8.0 m/s on settle_ticks == 3 with !servo_moving enters COASTING cleanly.
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    v = 12.2;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+
+    s_servo_moving = false;
+    v = 9.9;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 1
+    v = 8.9;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 2
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    v = 7.7;
+    step_4hz_accel(&v, 0.0); // settle_ticks == 3 -> enters COASTING!
+    CuAssertIntEquals(tc, CAL_STATE_COASTING, (int)calibration_state_get());
+}
+
+// ---------------------------------------------------------------------------
+// 22. Phase 16: Low F_rr (5.0 N) freewheel & heavy+strong (F_rr=25, k_gap=1.5) E2E
+// ---------------------------------------------------------------------------
+static void test_phase16_low_frr_5n_and_heavy_strong_profiles(CuTest* tc)
+{
+    calibration_tx_state_t tx;
+
+    // Subcase A: F_rr = 5.0 N (lowest valid F_rr; natural decel -0.651 m/s^2 <= -0.55).
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_rr = 5.0f;
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_const(12.2f, 512u);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    double v = 12.2;
+    double dT = 0.0;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
+    {
+        step_4hz_coast_ode_servo(&v, 5.0, 0.015728, 1.00, &dT, &servo_pos);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, tx.success);
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+    CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
+
+    // Subcase B: Heavy + Strong (F_rr = 25.0 N, k_gap = 1.50) with realistic 400 ms servo ramp.
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_rr = 25.0f;
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_const(12.2f, 512u);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    v = 12.2;
+    dT = 0.0;
+    servo_pos = (double)MAGNET_POSITION_OFF;
+    for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
+    {
+        step_4hz_coast_ode_servo(&v, 25.0, 0.015728, 1.50, &dT, &servo_pos);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, tx.success);
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+    CuAssertDblEquals(tc, 1.50, (double)magnet_k_gap(), 1.50 * 0.03);
+}
+
+// ---------------------------------------------------------------------------
+// 23. Phase 16: 2-band 15% Mag-ON consistency rejects ~20% skew (old 25% would pass)
+// ---------------------------------------------------------------------------
+static void test_phase16_mag_on_2band_15pct_consistency(CuTest* tc)
+{
+    calibration_tx_state_t tx;
+
+    // Subcase A: Band 0 at k_gap = 1.20, Band 1 at k_gap = 0.82 (~18-19% rel dev on both bands: > 15%, < 25%).
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_mag_factors.gap_offset = 15;
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    double v = 12.3;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+
+    double dT = 0.0;
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    bool reached_coasting = false;
+    for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
+    {
+        step_4hz_coast_ode_servo_split(&v, 15.018, 0.015728, 1.20, 0.82, 6.2, &dT, &servo_pos);
+        if (calibration_state_get() == CAL_STATE_COASTING)
+        {
+            reached_coasting = true;
+        }
+    }
+    CuAssertTrue(tc, reached_coasting);
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, !tx.success);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+    CuAssertIntEquals(tc, 15, (int)s_profile.ca_mag_factors.gap_offset);
+
+    // Subcase B: Mild ~7% skew (0.95 / 1.05) passes the 15% Mag-ON consistency check cleanly.
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    v = 12.3;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    dT = 0.0;
+    servo_pos = (double)MAGNET_POSITION_OFF;
+    for (int i = 0; i < 100 && calibration_state_get() != CAL_STATE_RESPONDING; i++)
+    {
+        step_4hz_coast_ode_servo_split(&v, 15.018, 0.015728, 0.95, 1.05, 6.0, &dT, &servo_pos);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, tx.success);
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+}
+
+// ---------------------------------------------------------------------------
+// 24. Phase 16: Post-engage re-pedal (dv_dt > -0.25) aborts & parks on SAME tick
+// ---------------------------------------------------------------------------
+static void test_phase16_post_engage_repedal_immediate_abort_and_park(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    double v = 12.3;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    // Brief 0.50 s shift pause triggers freewheel confirmation and servo engagement (1100u).
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+    uint32_t holds_after_engage = s_hold_servo_calls;
+
+    // Rider resumes steady pedaling (~350 W, holding speed with slight -0.10 m/s^2 > -0.25 m/s^2).
+    // Note: prev_v_raw was the previous interval average (~v + 0.19), so holding speed with +0.6 m/s^2
+    // or starting from v_prev_avg with -0.10 m/s^2 produces dv_dt ~= -0.10 m/s^2 (> -0.25 m/s^2).
+    // Set v to current speed and pedal steadily (0.0 m/s^2 from prev_v_raw - 0.025 -> dv_dt = -0.10 m/s^2).
+    v = (double)s_ctx.instant_speed_mps - 0.025;
+    step_4hz_accel(&v, 0.0);
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, (int)(holds_after_engage + 1u), (int)s_hold_servo_calls);
+
+    calibration_tx_state_t tx;
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, !tx.success);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+
+    uint32_t holds_before_resp = s_hold_servo_calls;
+    for (int i = 0; i < 3; i++) calibration_on_response_sent();
+    CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    CuAssertIntEquals(tc, (int)holds_before_resp, (int)s_hold_servo_calls);
+    CuAssertIntEquals(tc, 1, (int)s_led_exit_calls);
+}
+
+// ---------------------------------------------------------------------------
+// 25. Phase 16: Slow soft-coast (-0.40 m/s^2) never triggers freewheel and fails cleanly
+// ---------------------------------------------------------------------------
+static void test_phase16_slow_soft_coast_fails_cleanly(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    uint32_t initial_holds = s_hold_servo_calls;
+    double v = 12.2;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    // Ease down continuously at -0.40 m/s^2 (always > -0.55 m/s^2) down past 8.0 m/s.
+    for (int i = 0; i < 60 && calibration_state_get() == CAL_STATE_COAST_READY; i++)
+    {
+        step_4hz_accel(&v, -0.40);
+        CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    // Servo was never moved to 1100u (at most initial hold + park on fail).
+    CuAssertTrue(tc, s_hold_servo_calls <= initial_holds + 1u);
+    calibration_tx_state_t tx;
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, !tx.success);
+    CuAssertIntEquals(tc, 0, (int)s_store_calls);
+}
+
+// ---------------------------------------------------------------------------
+// 26. Phase 16: Mag-ON COAST_READY stage_ticks stays monotonic when servo engages
+// ---------------------------------------------------------------------------
+static void test_phase16_coast_ready_timeout_monotonic_after_engage(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    double v = 12.3;
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    // Pedal at 12.3 m/s for 117 ticks (stage_ticks == 117).
+    for (int i = 0; i < 117; i++)
+    {
+        step_4hz_accel(&v, 0.0);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    // Ticks 118 & 119 confirm freewheel and engage servo (must NOT reset stage_ticks!).
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    step_4hz_coast_ode(&v, 15.018, 0.015728, false, 1.0, NULL);
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    CuAssertIntEquals(tc, 1100, (int)s_held_servo_pos);
+
+    // Tick 120 stays in COAST_READY (v still > 8.0), tick 121 exceeds CAL_COAST_READY_TICKS_MAX (120) -> abort & park!
+    step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.0, NULL);
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+    step_4hz_coast_ode(&v, 15.018, 0.015728, true, 1.0, NULL);
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
+    calibration_tx_state_t tx;
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, !tx.success);
 }
 
 int main(void)
@@ -1240,6 +1776,13 @@ int main(void)
     SUITE_ADD_TEST(suite, test_duplicate_start_ignored_and_vendor_abort);
     SUITE_ADD_TEST(suite, test_mag_on_unsettled_servo_abort);
     SUITE_ADD_TEST(suite, test_mag_on_kgap_small_magnet_e2e);
+    SUITE_ADD_TEST(suite, test_phase16_mag_on_pedaling_above_target_and_freewheel_confirm);
+    SUITE_ADD_TEST(suite, test_phase16_settle_ticks_2_rejected_3_passes);
+    SUITE_ADD_TEST(suite, test_phase16_low_frr_5n_and_heavy_strong_profiles);
+    SUITE_ADD_TEST(suite, test_phase16_mag_on_2band_15pct_consistency);
+    SUITE_ADD_TEST(suite, test_phase16_post_engage_repedal_immediate_abort_and_park);
+    SUITE_ADD_TEST(suite, test_phase16_slow_soft_coast_fails_cleanly);
+    SUITE_ADD_TEST(suite, test_phase16_coast_ready_timeout_monotonic_after_engage);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

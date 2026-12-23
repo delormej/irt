@@ -118,6 +118,7 @@ export const SERVO_CALIBRATION_PRESETS = [
 export const MIN_WIND_SPEC_FW = '2.1.5';
 export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
 export const MIN_ANT_CHANNELS_FW = '2.5.0';
+export const MIN_SPINDOWN_V2_FW = '2.6.0';
 
 function parseSemverParts(version: string | undefined): [number, number, number] | null {
   if (!version) return null;
@@ -151,6 +152,10 @@ export function supportsNegativeServoOffset(swRevision?: string): boolean {
 
 export function supportsAntChannels(swRevision?: string): boolean {
   return isFirmwareAtLeast(swRevision, MIN_ANT_CHANNELS_FW);
+}
+
+export function supportsSpinDownV2(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_SPINDOWN_V2_FW);
 }
 
 export function decodeAntChannelsFromSettings(settingsFlags: number): AntChannelConfig {

@@ -113,10 +113,54 @@ describe('FE-C Page 0x02 Calibration In Progress decoder', () => {
     });
   });
 
-  it('decodes Mag-ON WARMUP, ACCEL, and COAST vectors (1830 ms target spin-down, v2.1.1)', () => {
-    expect(DEFAULT_MAG_OFF_TARGET_MS).toBe(5720);
-    expect(DEFAULT_MAG_ON_TARGET_MS).toBe(1830);
+  it('decodes Phase 16 v2.6.0 Mag-OFF (4250 ms, 11.18 m/s) and Mag-ON (1140 / 1380 ms, 12.07 m/s) vectors', () => {
+    expect(DEFAULT_MAG_OFF_TARGET_MS).toBe(4250);
+    expect(DEFAULT_MAG_ON_TARGET_MS).toBe(1140);
 
+    // Mag-OFF v2.6.0: 11180 mm/s (0x2BAC -> AC 2B), 4250 ms (0x109A -> 9A 10)
+    const magOffCoast = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0xac, 0x2b, 0x9a, 0x10,
+    ]);
+    expect(magOffCoast).toEqual({
+      zeroOffsetPending: false,
+      spinDownPending: true,
+      temperatureCondition: 'ok',
+      speedCondition: 'ok',
+      temperatureC: 20.0,
+      targetSpeedMps: 11.18,
+      targetSpinDownTimeMs: 4250,
+    });
+
+    // Mag-ON Large v2.6.0: 12070 mm/s (0x2F26 -> 26 2F), 1140 ms (0x0474 -> 74 04)
+    const magOnLargeAccel = decodeFecCalibrationProgress([
+      0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x74, 0x04,
+    ]);
+    expect(magOnLargeAccel).toEqual({
+      zeroOffsetPending: false,
+      spinDownPending: true,
+      temperatureCondition: 'ok',
+      speedCondition: 'too_low',
+      temperatureC: 20.0,
+      targetSpeedMps: 12.07,
+      targetSpinDownTimeMs: 1140,
+    });
+
+    // Mag-ON Small v2.6.0: 12070 mm/s (0x2F26 -> 26 2F), 1380 ms (0x0564 -> 64 05)
+    const magOnSmallCoast = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x64, 0x05,
+    ]);
+    expect(magOnSmallCoast).toEqual({
+      zeroOffsetPending: false,
+      spinDownPending: true,
+      temperatureCondition: 'ok',
+      speedCondition: 'ok',
+      temperatureC: 20.0,
+      targetSpeedMps: 12.07,
+      targetSpinDownTimeMs: 1380,
+    });
+  });
+
+  it('decodes legacy Mag-ON WARMUP, ACCEL, and COAST vectors (1830 ms target spin-down, v2.1.1–v2.5.1)', () => {
     const warmup = decodeFecCalibrationProgress([0x02, 0x80, 0x10, 0x5a, 0xac, 0x2b, 0x26, 0x07]);
     expect(warmup.targetSpinDownTimeMs).toBe(1830);
     expect(warmup.temperatureCondition).toBe('too_low');

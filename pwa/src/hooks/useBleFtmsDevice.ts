@@ -279,7 +279,7 @@ export function applyFtmsStatusEvent(
           event.status === 'requested'
             ? 'Spin-down calibration started.'
             : event.status === 'stop_pedaling'
-              ? 'Stop pedaling and coast to a stop.'
+              ? 'Stop pedaling and coast.'
               : event.status === 'success'
                 ? 'Spin-down calibration passed.'
                 : event.status === 'error'

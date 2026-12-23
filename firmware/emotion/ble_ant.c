@@ -94,6 +94,7 @@ static uint8_t m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
 static bool m_ftms_cal_terminal_sent = false;
 static uint8_t m_ftms_cal_pending_status = 0u;
 static bool m_admin_cal_rsp_sent = false;
+static uint8_t m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
 static volatile uint8_t m_pending_dfu_ticks = 0u;
 static volatile uint8_t m_pending_sleep_ticks = 0u;
 
@@ -591,6 +592,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 			m_ftms_cal_terminal_sent = false;
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
+			m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
 			mp_ant_ble_evt_handlers->on_ble_connected();
 			break;
 
@@ -601,6 +603,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 			m_ftms_cal_terminal_sent = false;
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
+			m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
 			mp_ant_ble_evt_handlers->on_ble_disconnected();
 			break;
 
@@ -855,20 +858,36 @@ void ble_ant_calibration_ble_send(irt_context_t * p_ctx)
 		m_admin_cal_rsp_sent = false;
 	}
 
-	/* Shared 1 Hz divider: live 0x2AD2 speed (no CPS spikes) + Admin 0xF1 + Admin 0x02. */
-	if (tick_1hz() && m_conn_handle != BLE_CONN_HANDLE_INVALID)
-	{
-		ble_ant_ftms_ibd_send_1hz(p_ctx);
-		admin_notify_extra_info(p_ctx);
+	bool is_1hz = tick_1hz();
 
-		if ((tx_state.state != CAL_STATE_IDLE) &&
-		    (tx_state.state != CAL_STATE_RESPONDING) &&
+	/* 16: Admin Cal Progress (0x02) immediately on state transition OR on 1 Hz cadence. */
+	if ((tx_state.state != CAL_STATE_IDLE) &&
+	    (tx_state.state != CAL_STATE_RESPONDING))
+	{
+		bool state_changed = ((uint8_t)tx_state.state != m_admin_cal_state);
+		if ((state_changed || is_1hz) &&
+		    (m_conn_handle != BLE_CONN_HANDLE_INVALID) &&
 		    ble_irt_admin_is_notify_enabled(&m_irt_admin))
 		{
 			uint8_t page[TX_BUFFER_SIZE];
 			calibration_encode_page2(&tx_state, page);
-			(void)ble_irt_admin_notify_data_page(&m_irt_admin, page);
+			uint32_t err_code = ble_irt_admin_notify_data_page(&m_irt_admin, page);
+			if (!is_transient_ble_tx_err(err_code))
+			{
+				m_admin_cal_state = (uint8_t)tx_state.state;
+			}
 		}
+	}
+	else
+	{
+		m_admin_cal_state = (uint8_t)tx_state.state;
+	}
+
+	/* Shared 1 Hz divider: live 0x2AD2 speed (no CPS spikes) + Admin 0xF1. */
+	if (is_1hz && m_conn_handle != BLE_CONN_HANDLE_INVALID)
+	{
+		ble_ant_ftms_ibd_send_1hz(p_ctx);
+		admin_notify_extra_info(p_ctx);
 	}
 #else
 	(void)p_ctx;
@@ -879,6 +898,7 @@ void ble_ant_ftms_spindown_idle_sync(void)
 {
 #if defined(BLE_ENABLED)
 	m_admin_cal_rsp_sent = false;
+	m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
 	if ((m_ftms_cal_stage != (uint8_t)BLE_FTMS_CAL_STAGE_IDLE) ||
 	    (m_ftms_cal_pending_status != 0u))
 	{

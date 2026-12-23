@@ -30,8 +30,8 @@
 #define MAG_V_PK0_MPS                   7.195f      // Cold peak-force speed (m/s), large 30x10 mm magnet.
 #define MAG_SMALL_MAX_RES_POS           900u        // Minimum user position for small 17x10 mm magnet.
 #define MAG_SMALL_V_PK0_MPS             8.458f      // Cold peak-force speed (m/s), small 17x10 mm magnet.
-#define MAG_LARGE_TARGET_TIME_MAG_ON_MS 1830u       // Cold Mag-ON spin-down target (ms) at servo 1100, large magnet.
-#define MAG_SMALL_TARGET_TIME_MAG_ON_MS 2230u       // Cold Mag-ON spin-down target (ms) at servo 1100, small magnet.
+#define MAG_LARGE_TARGET_TIME_MAG_ON_MS 1140u       // Cold Mag-ON spin-down target (ms) at servo 1100, large magnet.
+#define MAG_SMALL_TARGET_TIME_MAG_ON_MS 1380u       // Cold Mag-ON spin-down target (ms) at servo 1100, small magnet.
 #define MAG_GAP_OFFSET_UNINIT           (-1)        // Erased flash sentinel (0xFFFF).
 #define MAG_K_GAP_MIN                   0.25f
 #define MAG_K_GAP_MAX                   2.50f

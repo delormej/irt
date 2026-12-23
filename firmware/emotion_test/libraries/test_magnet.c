@@ -26,7 +26,7 @@ static void test_get_default_factors(CuTest* tc)
     CuAssertIntEquals(tc, (int)MAG_TYPE_LARGE_30MM, (int)default_factors.magnet_type);
     CuAssertIntEquals(tc, (int)MAG_TYPE_LARGE_30MM, (int)magnet_type_get());
     CuAssertIntEquals(tc, 800, (int)magnet_max_resistance_pos());
-    CuAssertIntEquals(tc, 1830, (int)magnet_target_time_mag_on_ms());
+    CuAssertIntEquals(tc, 1140, (int)magnet_target_time_mag_on_ms());
     CuAssertDblEquals(tc, MAG_V_PK0_MPS, magnet_default_v_pk0(MAG_TYPE_LARGE_30MM), 1e-5);
     CuAssertDblEquals(tc, MAG_SMALL_V_PK0_MPS, magnet_default_v_pk0(MAG_TYPE_SMALL_17MM), 1e-5);
 
@@ -449,7 +449,7 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
     magnet_init(NULL);
     CuAssertIntEquals(tc, (int)MAG_TYPE_LARGE_30MM, (int)magnet_type_get());
     CuAssertIntEquals(tc, 800, (int)magnet_max_resistance_pos());
-    CuAssertIntEquals(tc, 1830, (int)magnet_target_time_mag_on_ms());
+    CuAssertIntEquals(tc, 1140, (int)magnet_target_time_mag_on_ms());
     CuAssertDblEquals(tc, 599.7, eddy_a_of_x(800u), 1e-4);
 
     const uint8_t large_fallbacks[] = { 0x00u, 0xFFu, 0x02u };
@@ -461,7 +461,7 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
         magnet_init(&f);
         CuAssertIntEquals(tc, (int)MAG_TYPE_LARGE_30MM, (int)magnet_type_get());
         CuAssertIntEquals(tc, 800, (int)magnet_max_resistance_pos());
-        CuAssertIntEquals(tc, 1830, (int)magnet_target_time_mag_on_ms());
+        CuAssertIntEquals(tc, 1140, (int)magnet_target_time_mag_on_ms());
         float expected_sf = (7.0f * 7.0f) / (MAG_V_PK0_MPS * MAG_V_PK0_MPS + 7.0f * 7.0f);
         CuAssertDblEquals(tc, expected_sf, eddy_speed_factor(7.0f, 0.0f), 1e-5);
     }
@@ -475,7 +475,7 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
 
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)magnet_type_get());
     CuAssertIntEquals(tc, 900, (int)magnet_max_resistance_pos());
-    CuAssertIntEquals(tc, 2230, (int)magnet_target_time_mag_on_ms());
+    CuAssertIntEquals(tc, 1380, (int)magnet_target_time_mag_on_ms());
 
     // Flat saturation over 800..900 (and below 800) at 400.0 W; exact LUT anchors; 0.0 W >= 1600.
     for (uint16_t pos = 700u; pos <= MAG_SMALL_MAX_RES_POS; pos++)

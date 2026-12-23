@@ -16,6 +16,7 @@ import {
   IrtSettingFlagBit,
   MIN_ANT_CHANNELS_FW,
   MIN_NEG_SERVO_OFFSET_FW,
+  MIN_SPINDOWN_V2_FW,
   MIN_WIND_SPEC_FW,
   RESISTANCE_MODE_LABELS,
   SERVO_LIMITS,
@@ -53,6 +54,7 @@ import {
   resistanceModeToTrainerMode,
   supportsAntChannels,
   supportsNegativeServoOffset,
+  supportsSpinDownV2,
   supportsStandardWindSpeed,
   getErgOnTargetToleranceW,
   isPowerOnErgTarget,
@@ -958,6 +960,21 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
       bikeSpeedEnabled: true,
       remoteCtrlEnabled: true,
     });
+  });
+
+  it('Phase 16: gates Spin-Down v2 support on FW >= 2.6.0', () => {
+    expect(MIN_SPINDOWN_V2_FW).toBe('2.6.0');
+    expect(supportsSpinDownV2(undefined)).toBe(false);
+    expect(supportsSpinDownV2('')).toBe(false);
+    expect(supportsSpinDownV2('invalid')).toBe(false);
+    expect(supportsSpinDownV2('2.5')).toBe(false);
+    expect(supportsSpinDownV2('2.5.1')).toBe(false);
+    expect(supportsSpinDownV2('2.5.9')).toBe(false);
+    expect(supportsSpinDownV2('2.6')).toBe(true);
+    expect(supportsSpinDownV2('2.6.0')).toBe(true);
+    expect(supportsSpinDownV2('2.6.1')).toBe(true);
+    expect(supportsSpinDownV2('2.10.0')).toBe(true);
+    expect(supportsSpinDownV2('3.0.0')).toBe(true);
     // Unrelated bits must not affect decoded channel flags
     expect(decodeAntChannelsFromSettings(0xbb)).toEqual({
       bikeSpeedEnabled: false,

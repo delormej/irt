@@ -1,9 +1,65 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.5.1 down to 1.15.6 (newest first)
+Releases covered: 2.6.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.6.0  (2026-12-22)  [Phase 16: Freewheel-Triggered Mag-ON & Stability Floor]
+--------------------------------------------------------------------------------
+Changed
+  - Phase 16 — Spin-down freewheel-triggered Mag-ON engagement, split target
+    speeds, and `4.0 m/s` (`8.9 mph`) stability floor across firmware, PWA, and
+    CLI (`libraries/calibration.h/.c`, `libraries/magnet.h`, `ble_ant.c`):
+      * Split target speed by mode: Mag-OFF (`F_rr`) stays at `25.0 mph`
+        (`11.180 m/s` / `11180 mm/s`), keeping BLE FTMS (`0x1826`, `0x2AD9`
+        Op `0x13` window `3845..4205`, `ble_ant.c:48` `STATIC_ASSERT`) and
+        ANT+ FE-C (`Page 0x01`/`0x02`) 100% unchanged for third-party apps;
+        proprietary Mag-ON (`0xF0:0x68` Mode `0x02`) raises target speed to
+        `27.0 mph` (`12.070 m/s` / `12070 mm/s`), dynamically advertised in
+        Page `0x02` bytes `4..5`.
+      * Raised coast stability floor from `2.0 m/s` (`4.5 mph`) to `4.0 m/s`
+        (`8.9 mph`) for both modes: Mag-OFF uses 4 bands `{10.0, 8.5, 7.0, 5.5,
+        4.0}` m/s (`4,250 ms` nominal — remains `>= 4,000 ms` so un-updated
+        PWAs still classify Mag-OFF accurately); Mag-ON uses 2 bands `{8.0, 6.0,
+        4.0}` m/s at `1100u` (`1,140 ms` Large / `1,380 ms` Small) with
+        tightened `15%` 2-band consistency (`CALIBRATION_CONSISTENCY_MAX_REL_MAG_ON`).
+      * Delayed `CALIBRATION_SERVO_MAG_ON` (`1100u`) engagement in
+        `CAL_STATE_COAST_READY` until `2` consecutive 4 Hz ticks confirm
+        freewheel deceleration (`dv/dt <= -0.55 m/s²` using midpoint `dt`,
+        covering the full `F_rr ∈ [5.0, 35.0] N` domain), eliminating surprise
+        magnet jolt while the rider is still pedaling.
+      * Raised `CALIBRATION_COAST_MIN_SETTLE_TICKS` from `2u` to `3u` (`0.75 s`)
+        so Band-0's `prev_event` anchor is guaranteed strictly post-servo-transit
+        (`t >= 0.50 s`), preventing soft-release `k_gap` bias.
+      * Added post-engage re-pedal guard (`dv/dt > -0.25 m/s²`) in
+        `CAL_STATE_COAST_READY` and immediate idempotent servo park to `2000`
+        inside `enter_fail_response()` and `calibration_finalize_coast()` (no
+        `0.50 s` `CAL_STATE_RESPONDING` drag on abort or `8.9 mph` completion).
+      * Replaced dead write-only `cal_ctx_t.skip_warmup` with packed bitfields
+        (`freewheel_ticks:2`, `servo_cmd_sent:1`, `settle_ticks:3`,
+        `servo_parked:1`), keeping `sizeof(cal_ctx_t)` at `104 B` ARM32 /
+        `112 B` x86_64 (`+0 B` RAM).
+      * Added edge-triggered BLE Admin Page `0x02` notifications on calibration
+        state transitions in `ble_ant_calibration_ble_send()` (alongside 1 Hz
+        periodic updates, retrying transient BLE TX errors without
+        `APP_ERROR_CHECK()`), eliminating up to `~0.9 s` BLE prompt lag.
+  - Synchronized PWA (`MIN_SPINDOWN_V2_FW = 2.6.0`, `< 3000 ms` mode heuristic,
+    version-gated defaults/copy, `Coast to ${stopSpeedLabel}`, `1140`/`1380` ms
+    constants) and CLI (`models.py`, `fitted_params.json`, `test_magnet_specs.py`).
+
+Verification & Artifacts
+  - Release `.bin`: `51,056 B` (`+456 B` vs `2.5.1`'s `50,600 B`; `.zip`:
+    `51,559 B`; `70,800 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `760 B` (`+0 B` vs `2.5.1`'s `760 B`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `173/173` CuTest passing (`+7` Phase 16 calibration tests);
+    `367/367` PWA Vitest + `vite build` clean; `73/73` CLI pytest passing;
+    clean debug build passing, clean release restored in `_build/`.
+  - Adversarial code audit: `PASS` (zero blocking/non-blocking defects).
+  - Live hardware smoke test: Skipped at release time (no awake roller detected
+    on ANT+ or BLE; run `smoke_test_roller.py --flash IRT_V2_REV_A1_C_2_6_0.zip
+    --expect-fw 2.6.0 --test-dfu-trigger` when roller hardware is powered on).
 
 --------------------------------------------------------------------------------
 Version 2.5.1  (2026-12-22)  [Phase 15: Battery LED Latch Fix & Page 0x52 Sync]

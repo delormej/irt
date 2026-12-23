@@ -132,10 +132,12 @@ export function buildMagOffSpinDownPayload(skipWarmup = false): {
 
 /**
  * Infer spin-down calibration mode from an ANT+ FE-C Page 0x02 target spin-down time.
- * Firmware uses 1830 ms (v2.1.1+, 2360 ms on v2.1.0) for Mag-ON and 5720 ms for Mag-OFF.
+ * Separates all Mag-ON targets (1140 / 1380 ms on v2.6.0+, 1830 / 2230 ms on v2.1.1–v2.5.1,
+ * 2360 ms on v2.1.0) from all Mag-OFF targets (4250 ms on v2.6.0+, 5720 ms on <= v2.5.1)
+ * with >= 640 ms margin on both sides.
  */
 export function inferSpinDownModeFromProgress(progress: FecCalibrationProgress): SpinDownMode {
-  if (progress.targetSpinDownTimeMs !== undefined && progress.targetSpinDownTimeMs < 4000) {
+  if (progress.targetSpinDownTimeMs !== undefined && progress.targetSpinDownTimeMs < 3000) {
     return 'mag_on';
   }
   return 'mag_off';

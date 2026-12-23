@@ -58,8 +58,10 @@ export type MagnetType = 'large' | 'small';
 
 export const MAG_SMALL_V_PK0_MPS = 8.458;
 export const MAG_SMALL_MAX_RESISTANCE = 900;
-export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 2230;
-export const MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
+export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1380;
+export const MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1140;
+export const LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS = 2230;
+export const LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
 
 /**
  * Provisional 29-point magnetic engagement LUT A(x) for legacy small 17x10 mm magnet

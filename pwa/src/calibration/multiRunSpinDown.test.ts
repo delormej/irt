@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   MULTI_RUN_PEDAL_HOLD_MS,
+  MULTI_RUN_PEDAL_MIN_RISE_MPS,
+  MULTI_RUN_PEDAL_MIN_SPEED_MPS,
   MULTI_RUN_POST_RESPONSE_COOLDOWN_MS,
   computeMultiRunStats,
   createPedalStartTracker,
@@ -99,5 +101,54 @@ describe('multiRunSpinDown helpers', () => {
     const drop = updatePedalStartTracker(tracker, undefined, 400);
     expect(drop.tracker.aboveSinceMs).toBeNull();
     expect(drop.triggered).toBe(false);
+  });
+
+  it('Phase 16: stays unarmed at the 4.0 m/s stop floor and triggers cleanly on deliberate re-pedaling', () => {
+    const phase16StopFloorMps = 4.0;
+    expect(phase16StopFloorMps).toBeLessThan(MULTI_RUN_PEDAL_MIN_SPEED_MPS);
+
+    // Scenario A: Rider finishes run at 4.0 m/s and immediately holds ~4.0 m/s upright without dropping lower
+    let tracker = createPedalStartTracker(1000, MULTI_RUN_POST_RESPONSE_COOLDOWN_MS);
+    let step = updatePedalStartTracker(tracker, phase16StopFloorMps, 1200);
+    tracker = step.tracker;
+    expect(step.triggered).toBe(false);
+    expect(tracker.minSpeedMps).toBe(4.0);
+
+    // After cooldown expires (t >= 2500), holding 4.0 m/s never triggers
+    step = updatePedalStartTracker(tracker, 4.0, 2600);
+    tracker = step.tracker;
+    expect(step.triggered).toBe(false);
+    expect(step.holding).toBe(false);
+
+    // Small speed bump to 4.6 m/s (+0.6 m/s < 1.0 m/s required rise) does NOT falsely trigger
+    step = updatePedalStartTracker(tracker, 4.6, 2800);
+    tracker = step.tracker;
+    expect(step.triggered).toBe(false);
+    expect(step.holding).toBe(false);
+
+    // Deliberate acceleration past 4.0 + 1.0 = 5.0 m/s enters hold and triggers after 500 ms
+    const deliberateSpeed = phase16StopFloorMps + MULTI_RUN_PEDAL_MIN_RISE_MPS;
+    step = updatePedalStartTracker(tracker, deliberateSpeed, 3000);
+    tracker = step.tracker;
+    expect(step.triggered).toBe(false);
+    expect(step.holding).toBe(true);
+
+    step = updatePedalStartTracker(tracker, deliberateSpeed + 0.3, 3000 + MULTI_RUN_PEDAL_HOLD_MS);
+    expect(step.triggered).toBe(true);
+    expect(step.holding).toBe(false);
+
+    // Scenario B: Rider finishes at 4.0 m/s, coasts briefly to 3.3 m/s during 1.5 s cooldown, then pedals past 4.5 m/s
+    let trackerB = createPedalStartTracker(1000, MULTI_RUN_POST_RESPONSE_COOLDOWN_MS);
+    trackerB = updatePedalStartTracker(trackerB, 4.0, 1100).tracker;
+    trackerB = updatePedalStartTracker(trackerB, 3.3, 2000).tracker;
+    expect(trackerB.minSpeedMps).toBe(3.3);
+
+    step = updatePedalStartTracker(trackerB, MULTI_RUN_PEDAL_MIN_SPEED_MPS, 2600);
+    trackerB = step.tracker;
+    expect(step.holding).toBe(true);
+    expect(step.triggered).toBe(false);
+
+    step = updatePedalStartTracker(trackerB, 4.8, 2600 + MULTI_RUN_PEDAL_HOLD_MS);
+    expect(step.triggered).toBe(true);
   });
 });

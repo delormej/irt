@@ -62,7 +62,7 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
     sourceDetail: 'Set manually to match physical magnet hardware (persists to flash)',
     defaultUnit: '0x00 = Large (30 mm), 0x01 = Small (17×10 mm), 0xFF = legacy / unknown',
     description:
-      'Selects the active eddy-current magnet lookup table and thermal peak speed (v_pk0): LARGE_30MM uses 800..1600 (v_pk0 = 7.195 m/s, Mag-ON hint 1830 ms); SMALL_17MM uses Option A peak stop 900..1600 (provisional 13A curve, v_pk0 = 8.458 m/s, Mag-ON hint 2230 ms, flat saturation below 900). Switching magnet type leaves saved servo_positions_t levels untouched (runtime clamps at 900); recommended small-magnet levels [2000, 1400, 1300, 1200, 1100, 1000, 900] require a future firmware write command to persist custom presets.',
+      'Selects the active eddy-current magnet lookup table and thermal peak speed (v_pk0): LARGE_30MM uses 800..1600 (v_pk0 = 7.195 m/s, Mag-ON hint 1140 ms); SMALL_17MM uses Option A peak stop 900..1600 (provisional 13A curve, v_pk0 = 8.458 m/s, Mag-ON hint 1380 ms, flat saturation below 900). Switching magnet type leaves saved servo_positions_t levels untouched (runtime clamps at 900); recommended small-magnet levels [2000, 1400, 1300, 1200, 1100, 1000, 900] require a future firmware write command to persist custom presets.',
   },
   {
     id: 'ant_channels',

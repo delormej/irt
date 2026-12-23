@@ -1,21 +1,317 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { FecCalibrationProgress } from '../ant/irtProtocol';
+import { SETTINGS_REFERENCE } from './SettingsReferenceCard';
 import {
+  COAST_STOP_SPEED_LEGACY_MPS,
+  COAST_STOP_SPEED_V2_MPS,
+  DEFAULT_MAG_OFF_TARGET_MS,
+  DEFAULT_MAG_ON_TARGET_MS,
+  DEFAULT_TARGET_SPEED_MAG_OFF_MPS,
+  DEFAULT_TARGET_SPEED_MAG_ON_MPS,
+  LEGACY_MAG_OFF_TARGET_MS,
   SpinDownCalibrationCard,
   computeCoastGaugeMetrics,
   computeValueDelta,
   computeWarmupCountdown,
   formatSpinDownSpeed,
   formatWarmupEta,
+  getCoastDescriptionPrefix,
+  inferSpinDownV2FromTargetTimeMs,
+  resolveSpinDownParams,
 } from './SpinDownCalibrationCard';
 
 describe('SpinDownCalibrationCard pure helpers', () => {
   it('formats speeds in mph and kph matching app unit preference', () => {
     expect(formatSpinDownSpeed(11.18, 'mph')).toBe('25.0 mph');
     expect(formatSpinDownSpeed(11.18, 'kph')).toBe('40.2 kph');
+    expect(formatSpinDownSpeed(12.07, 'mph')).toBe('27.0 mph');
+    expect(formatSpinDownSpeed(12.07, 'kph')).toBe('43.5 kph');
+    expect(formatSpinDownSpeed(4.0, 'mph')).toBe('8.9 mph');
+    expect(formatSpinDownSpeed(4.0, 'kph')).toBe('14.4 kph');
     expect(formatSpinDownSpeed(2.0, 'mph')).toBe('4.5 mph');
     expect(formatSpinDownSpeed(2.0, 'kph')).toBe('7.2 kph');
+  });
+
+  it('infers Spin-Down v2 vs legacy coast floor from live targetSpinDownTimeMs', () => {
+    // Mag-OFF: <= 4500 => v2 (4.0 m/s), else legacy (2.0 m/s)
+    expect(inferSpinDownV2FromTargetTimeMs('mag_off', 4250)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_off', 4500)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_off', 4501)).toBe(false);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_off', 5720)).toBe(false);
+
+    // Mag-ON: <= 1600 => v2 (4.0 m/s), else legacy (2.0 m/s)
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1140)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1380)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1600)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1601)).toBe(false);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1830)).toBe(false);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 2230)).toBe(false);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 2360)).toBe(false);
+  });
+
+  it('resolves version & live-progress precedence for target speeds, coast floor, and target times', () => {
+    expect(DEFAULT_MAG_OFF_TARGET_MS).toBe(4250);
+    expect(LEGACY_MAG_OFF_TARGET_MS).toBe(5720);
+    expect(DEFAULT_MAG_ON_TARGET_MS).toBe(1140);
+    expect(DEFAULT_TARGET_SPEED_MAG_OFF_MPS).toBe(11.18);
+    expect(DEFAULT_TARGET_SPEED_MAG_ON_MPS).toBe(12.07);
+    expect(COAST_STOP_SPEED_V2_MPS).toBe(4.0);
+    expect(COAST_STOP_SPEED_LEGACY_MPS).toBe(2.0);
+
+    // 1. Disconnected / idle preview defaults to Phase 16 v2 UX
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_off',
+        magnetType: 'large',
+        connected: false,
+        firmwareVersion: undefined,
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 4250,
+      coastStopSpeedMps: 4.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: false,
+        firmwareVersion: '2.5.1',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1140,
+      coastStopSpeedMps: 4.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'small',
+        connected: true,
+        firmwareVersion: undefined,
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1380,
+      coastStopSpeedMps: 4.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1140,
+      coastStopSpeedMps: 4.0,
+    });
+
+    // 2. Connected with known v2 firmware (>= 2.6.0), no live progress
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_off',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.6.0',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 4250,
+      coastStopSpeedMps: 4.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.6.0',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1140,
+      coastStopSpeedMps: 4.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'small',
+        connected: true,
+        firmwareVersion: '2.6.1',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1380,
+      coastStopSpeedMps: 4.0,
+    });
+
+    // 3. Connected with known legacy firmware (< 2.6.0), no live progress
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_off',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.5.1',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 5720,
+      coastStopSpeedMps: 2.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.5.1',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 1830,
+      coastStopSpeedMps: 2.0,
+    });
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'small',
+        connected: true,
+        firmwareVersion: '2.5.0',
+        progress: null,
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 2230,
+      coastStopSpeedMps: 2.0,
+    });
+
+    // 4. Live progress overrides firmwareVersion defaults
+    const makeProgress = (
+      targetSpeedMps?: number,
+      targetSpinDownTimeMs?: number,
+    ): FecCalibrationProgress => ({
+      zeroOffsetPending: false,
+      spinDownPending: true,
+      temperatureCondition: 'ok',
+      speedCondition: 'ok',
+      temperatureC: 20.0,
+      targetSpeedMps,
+      targetSpinDownTimeMs,
+    });
+
+    // Live v2 Mag-ON progress overrides legacy firmwareVersion
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.5.1',
+        progress: makeProgress(12.07, 1140),
+      }),
+    ).toEqual({
+      isSpinDownV2: true,
+      targetSpeedMps: 12.07,
+      targetSpinDownMs: 1140,
+      coastStopSpeedMps: 4.0,
+    });
+
+    // Live legacy Mag-OFF progress overrides v2 firmwareVersion
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_off',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.6.0',
+        progress: makeProgress(11.18, 5720),
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 5720,
+      coastStopSpeedMps: 2.0,
+    });
+
+    // Live legacy Mag-ON progress overrides undefined firmwareVersion
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'small',
+        connected: true,
+        firmwareVersion: undefined,
+        progress: makeProgress(11.18, 2230),
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 2230,
+      coastStopSpeedMps: 2.0,
+    });
+
+    // Live progress with absent targetSpinDownTimeMs falls back to firmwareVersion
+    expect(
+      resolveSpinDownParams({
+        mode: 'mag_on',
+        magnetType: 'large',
+        connected: true,
+        firmwareVersion: '2.5.1',
+        progress: makeProgress(11.18, undefined),
+      }),
+    ).toEqual({
+      isSpinDownV2: false,
+      targetSpeedMps: 11.18,
+      targetSpinDownMs: 1830,
+      coastStopSpeedMps: 2.0,
+    });
+
+    // Plain BLE FTMS targetSpeedRangeKmh fallback when progress is absent
+    const ftmsResolved = resolveSpinDownParams({
+      mode: 'mag_off',
+      magnetType: 'large',
+      connected: true,
+      firmwareVersion: '2.6.0',
+      progress: null,
+      targetSpeedRangeKmh: { low: 38.45, high: 42.05 },
+    });
+    expect(ftmsResolved.isSpinDownV2).toBe(true);
+    expect(ftmsResolved.targetSpeedMps).toBeCloseTo(40.25 / 3.6, 5);
+    expect(ftmsResolved.targetSpinDownMs).toBe(4250);
+    expect(ftmsResolved.coastStopSpeedMps).toBe(4.0);
+  });
+
+  it('selects version-gated Mag-ON coast description copy', () => {
+    expect(getCoastDescriptionPrefix(true, true)).toBe(
+      'Stop pedaling — the magnet engages once you coast. Hold your feet still and let the rollers slow down on their own. ',
+    );
+    expect(getCoastDescriptionPrefix(true, false)).toBe(
+      'The magnet is engaging automatically — hold your feet still and let the rollers slow down on their own. ',
+    );
+    expect(getCoastDescriptionPrefix(false, true)).toBe(
+      'Hold your feet still and let the rollers slow down on their own. ',
+    );
+    expect(getCoastDescriptionPrefix(false, false)).toBe(
+      'Hold your feet still and let the rollers slow down on their own. ',
+    );
   });
 
   it('computes before/after value deltas and handles zero baseline', () => {
@@ -214,5 +510,148 @@ describe('SpinDownCalibrationCard pure helpers', () => {
       }),
     );
     expect(rwHtml).toContain('Auto-starts runs 2 &amp; 3 when you pedal');
+  });
+
+  it('renders Phase 16 coast floor labels (mph & kph) and version-gated Mag-ON coast copy', () => {
+    const baseProps = {
+      connected: true,
+      busy: false,
+      warmupTicks: 0,
+      fecSettings: null,
+      previousRr: null,
+      fecMagCal: null,
+      previousKGap: null,
+      skipWarmup: false,
+      progress: null,
+      response: null,
+      refreshingSettings: false,
+      onSpeedUnitChange: vi.fn(),
+      onStartMagOff: vi.fn(async () => {}),
+      onStartMagOnKGap: vi.fn(async () => {}),
+      onAbort: vi.fn(async () => {}),
+      onClearResult: vi.fn(),
+    };
+
+    // Disconnected idle preview defaults to Phase 16 v2 (Coast to 8.9 mph / 14.4 kph)
+    const previewMph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        connected: false,
+        speedUnit: 'mph',
+        stage: 'idle',
+        activeMode: null,
+      }),
+    );
+    expect(previewMph).toContain('Coast to 8.9 mph');
+    expect(previewMph).not.toContain('Coast to a stop');
+
+    const previewKph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        connected: false,
+        speedUnit: 'kph',
+        stage: 'idle',
+        activeMode: null,
+      }),
+    );
+    expect(previewKph).toContain('Coast to 14.4 kph');
+
+    // Legacy connected roller (< 2.6.0) shows legacy 4.5 mph / 7.2 kph coast floor
+    const legacyIdleMph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.5.1',
+        speedUnit: 'mph',
+        stage: 'idle',
+        activeMode: null,
+      }),
+    );
+    expect(legacyIdleMph).toContain('Coast to 4.5 mph');
+
+    const legacyIdleKph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.5.1',
+        speedUnit: 'kph',
+        stage: 'idle',
+        activeMode: null,
+      }),
+    );
+    expect(legacyIdleKph).toContain('Coast to 7.2 kph');
+
+    // Mag-ON accel target speed: 27.0 mph / 43.5 kph on v2.6.0, 25.0 mph on legacy 2.5.1
+    const v2AccelMph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.6.0',
+        speedUnit: 'mph',
+        stage: 'accel',
+        activeMode: 'mag_on',
+      }),
+    );
+    expect(v2AccelMph).toContain('27.0 mph');
+
+    const v2AccelKph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.6.0',
+        speedUnit: 'kph',
+        stage: 'accel',
+        activeMode: 'mag_on',
+      }),
+    );
+    expect(v2AccelKph).toContain('43.5 kph');
+
+    const legacyAccelMph = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.5.1',
+        speedUnit: 'mph',
+        stage: 'accel',
+        activeMode: 'mag_on',
+      }),
+    );
+    expect(legacyAccelMph).toContain('25.0 mph');
+
+    // Mag-ON coast description: freewheel copy on v2.6.0, legacy copy on 2.5.1
+    const v2CoastMagOn = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.6.0',
+        speedUnit: 'mph',
+        stage: 'coast',
+        activeMode: 'mag_on',
+      }),
+    );
+    expect(v2CoastMagOn).toContain(
+      'Stop pedaling — the magnet engages once you coast. Hold your feet still and let the rollers slow down on their own.',
+    );
+    expect(v2CoastMagOn).toContain('Expected ~1.1 s');
+    expect(v2CoastMagOn).toContain('8.9 mph');
+
+    const legacyCoastMagOn = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        firmwareVersion: '2.5.1',
+        speedUnit: 'kph',
+        stage: 'coast',
+        activeMode: 'mag_on',
+        magnetType: 'small',
+      }),
+    );
+    expect(legacyCoastMagOn).toContain(
+      'The magnet is engaging automatically — hold your feet still and let the rollers slow down on their own.',
+    );
+    expect(legacyCoastMagOn).toContain('Expected ~2.2 s');
+    expect(legacyCoastMagOn).toContain('7.2 kph');
+  });
+
+  it('documents updated Phase 16 Mag-ON hint times in SettingsReferenceCard', () => {
+    const magnetRef = SETTINGS_REFERENCE.find((entry) => entry.id === 'magnet_type');
+    expect(magnetRef).toBeDefined();
+    expect(magnetRef!.description).toContain('Mag-ON hint 1140 ms');
+    expect(magnetRef!.description).toContain('Mag-ON hint 1380 ms');
+    expect(magnetRef!.description).not.toContain('1830 ms');
+    expect(magnetRef!.description).not.toContain('2230 ms');
   });
 });

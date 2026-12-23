@@ -5,9 +5,12 @@ import {
   FecIrtSettings,
   FecMagCal,
   SpinDownUiStage,
+  supportsSpinDownV2,
 } from '../ant/irtProtocol';
 import { mpsToDisplaySpeed, SpeedUnit } from '../ant/speedUnits';
 import {
+  LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS,
+  LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS,
   MAG_LARGE_TARGET_TIME_MAG_ON_MS,
   MAG_SMALL_TARGET_TIME_MAG_ON_MS,
   MagnetType,
@@ -45,6 +48,7 @@ import {
 export interface SpinDownCalibrationCardProps {
   connected: boolean;
   busy: boolean;
+  firmwareVersion?: string;
   unsupportedReason?: string;
   canSpinDownMagOn?: boolean;
   canSkipWarmup?: boolean;
@@ -74,12 +78,117 @@ export interface SpinDownCalibrationCardProps {
   onWriteGapOffset?: (gapOffset: number) => Promise<void>;
 }
 
-const DEFAULT_TARGET_SPEED_MPS = 11.18;
+export const DEFAULT_TARGET_SPEED_MAG_OFF_MPS = 11.18; // 25.0 mph
+export const DEFAULT_TARGET_SPEED_MAG_ON_MPS = 12.07; // 27.0 mph (FW >= 2.6.0)
+export const LEGACY_TARGET_SPEED_MAG_ON_MPS = 11.18; // 25.0 mph (FW <= 2.5.1)
 const DEFAULT_WARMUP_SPEED_MPS = 6.71; // ~15.0 mph / 24.1 kph
-const COAST_STOP_SPEED_MPS = 2.0; // ~4.5 mph / 7.2 kph
-export const DEFAULT_MAG_OFF_TARGET_MS = 5720;
+export const COAST_STOP_SPEED_V2_MPS = 4.0; // ~8.9 mph / 14.4 kph (FW >= 2.6.0)
+export const COAST_STOP_SPEED_LEGACY_MPS = 2.0; // ~4.5 mph / 7.2 kph (FW <= 2.5.1)
+export const DEFAULT_MAG_OFF_TARGET_MS = 4250;
+export const LEGACY_MAG_OFF_TARGET_MS = 5720;
 export const DEFAULT_MAG_ON_TARGET_MS = MAG_LARGE_TARGET_TIME_MAG_ON_MS;
 const MIN_ETA_SPEED_MPS = 1.0; // Avoid inflated countdowns when barely rolling/stopped
+
+export interface ResolveSpinDownParamsInput {
+  mode: SpinDownMode;
+  magnetType: MagnetType;
+  connected: boolean;
+  firmwareVersion?: string;
+  progress: FecCalibrationProgress | null;
+  targetSpeedRangeKmh?: { low: number; high: number } | null;
+}
+
+export interface ResolvedSpinDownParams {
+  isSpinDownV2: boolean;
+  targetSpeedMps: number;
+  targetSpinDownMs: number;
+  coastStopSpeedMps: number;
+}
+
+/**
+ * Infer whether a live Page 0x02 target spin-down time corresponds to Phase 16 (4.0 m/s floor)
+ * or legacy (2.0 m/s floor) firmware:
+ *   - Mag-OFF: <= 4500 ms (4250 ms) => v2, else legacy (5720 ms)
+ *   - Mag-ON:  <= 1600 ms (1140 / 1380 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
+ */
+export function inferSpinDownV2FromTargetTimeMs(
+  mode: SpinDownMode,
+  targetSpinDownTimeMs: number,
+): boolean {
+  return mode === 'mag_on' ? targetSpinDownTimeMs <= 1600 : targetSpinDownTimeMs <= 4500;
+}
+
+/**
+ * Resolve displayed spin-down target speed, coast floor, reference time, and UX generation
+ * with explicit precedence:
+ *   1. Live `progress` packet fields (inferring v2 vs legacy from `targetSpinDownTimeMs` when present)
+ *   2. Connected roller with known `firmwareVersion` (`supportsSpinDownV2(firmwareVersion)`)
+ *   3. Disconnected or unknown `firmwareVersion` idle preview (defaults to Phase 16 v2 UX)
+ */
+export function resolveSpinDownParams(
+  input: ResolveSpinDownParamsInput,
+): ResolvedSpinDownParams {
+  const { mode, magnetType, connected, firmwareVersion, progress, targetSpeedRangeKmh } = input;
+  const isMagOn = mode === 'mag_on';
+  const hasKnownFirmware =
+    firmwareVersion !== undefined && firmwareVersion.trim().length > 0;
+
+  let isSpinDownV2: boolean;
+  if (progress?.targetSpinDownTimeMs !== undefined) {
+    isSpinDownV2 = inferSpinDownV2FromTargetTimeMs(mode, progress.targetSpinDownTimeMs);
+  } else if (connected && hasKnownFirmware) {
+    isSpinDownV2 = supportsSpinDownV2(firmwareVersion);
+  } else {
+    isSpinDownV2 = true;
+  }
+
+  const coastStopSpeedMps = isSpinDownV2
+    ? COAST_STOP_SPEED_V2_MPS
+    : COAST_STOP_SPEED_LEGACY_MPS;
+
+  const defaultTargetSpeedMps = isMagOn
+    ? isSpinDownV2
+      ? DEFAULT_TARGET_SPEED_MAG_ON_MPS
+      : LEGACY_TARGET_SPEED_MAG_ON_MPS
+    : DEFAULT_TARGET_SPEED_MAG_OFF_MPS;
+
+  const targetSpeedMps =
+    progress?.targetSpeedMps ??
+    (targetSpeedRangeKmh
+      ? (targetSpeedRangeKmh.low + targetSpeedRangeKmh.high) / 2 / 3.6
+      : defaultTargetSpeedMps);
+
+  const defaultMagOnTargetMs = isSpinDownV2
+    ? magnetType === 'small'
+      ? MAG_SMALL_TARGET_TIME_MAG_ON_MS
+      : DEFAULT_MAG_ON_TARGET_MS
+    : magnetType === 'small'
+      ? LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS
+      : LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS;
+
+  const defaultMagOffTargetMs = isSpinDownV2
+    ? DEFAULT_MAG_OFF_TARGET_MS
+    : LEGACY_MAG_OFF_TARGET_MS;
+
+  const targetSpinDownMs =
+    progress?.targetSpinDownTimeMs ?? (isMagOn ? defaultMagOnTargetMs : defaultMagOffTargetMs);
+
+  return {
+    isSpinDownV2,
+    targetSpeedMps,
+    targetSpinDownMs,
+    coastStopSpeedMps,
+  };
+}
+
+export function getCoastDescriptionPrefix(isMagOn: boolean, isSpinDownV2: boolean): string {
+  if (!isMagOn) {
+    return 'Hold your feet still and let the rollers slow down on their own. ';
+  }
+  return isSpinDownV2
+    ? 'Stop pedaling — the magnet engages once you coast. Hold your feet still and let the rollers slow down on their own. '
+    : 'The magnet is engaging automatically — hold your feet still and let the rollers slow down on their own. ';
+}
 
 type StepStatus = 'pending' | 'active' | 'done' | 'error';
 
@@ -211,6 +320,7 @@ function formatSpokenCalValue(value: number, mode: SpinDownMode): string {
 export function SpinDownCalibrationCard({
   connected,
   busy,
+  firmwareVersion,
   unsupportedReason,
   canSpinDownMagOn = true,
   canSkipWarmup = true,
@@ -318,17 +428,16 @@ export function SpinDownCalibrationCard({
     (rawSelectedMode === 'mag_on' ? Boolean(onWriteGapOffset) : Boolean(onWriteRr));
   const effectiveAverageThree = averageThree && canAverageThree;
 
-  const targetSpeedMps =
-    progress?.targetSpeedMps ??
-    (targetSpeedRangeKmh
-      ? (targetSpeedRangeKmh.low + targetSpeedRangeKmh.high) / 2 / 3.6
-      : DEFAULT_TARGET_SPEED_MPS);
   const effectiveMagnetType: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
-  const defaultMagOnTargetMs =
-    effectiveMagnetType === 'small' ? MAG_SMALL_TARGET_TIME_MAG_ON_MS : DEFAULT_MAG_ON_TARGET_MS;
-  const targetSpinDownMs =
-    progress?.targetSpinDownTimeMs ??
-    (isMagOn ? defaultMagOnTargetMs : DEFAULT_MAG_OFF_TARGET_MS);
+  const { isSpinDownV2, targetSpeedMps, targetSpinDownMs, coastStopSpeedMps } =
+    resolveSpinDownParams({
+      mode: effectiveMode,
+      magnetType: effectiveMagnetType,
+      connected,
+      firmwareVersion,
+      progress,
+      targetSpeedRangeKmh,
+    });
   const ambientTempC = progress?.temperatureC ?? response?.temperatureC;
   const speedPct =
     liveSpeedMps !== undefined && targetSpeedMps > 0
@@ -342,7 +451,7 @@ export function SpinDownCalibrationCard({
     ? `${formatSpinDownSpeed(targetSpeedRangeKmh.low / 3.6, speedUnit)}–${formatSpinDownSpeed(targetSpeedRangeKmh.high / 3.6, speedUnit)}`
     : null;
   const warmupSpeedLabel = formatSpinDownSpeed(DEFAULT_WARMUP_SPEED_MPS, speedUnit);
-  const stopSpeedLabel = formatSpinDownSpeed(COAST_STOP_SPEED_MPS, speedUnit);
+  const stopSpeedLabel = formatSpinDownSpeed(coastStopSpeedMps, speedUnit);
   const pedalTriggerLabel = formatSpinDownSpeed(MULTI_RUN_PEDAL_MIN_SPEED_MPS, speedUnit);
   const currentRunNumber = Math.min(MULTI_RUN_COUNT, multiRunSamples.length + 1);
 
@@ -882,7 +991,7 @@ export function SpinDownCalibrationCard({
               <div className="md-sd-step-preview-item">
                 <span className="md-sd-step-num">3</span>
                 <div>
-                  <div className="md-sd-step-preview-title">Coast to a stop</div>
+                  <div className="md-sd-step-preview-title">Coast to {stopSpeedLabel}</div>
                   <div className="md-sd-step-preview-desc">
                     Feet still, no brakes. Saves automatically.
                   </div>
@@ -1342,9 +1451,7 @@ export function SpinDownCalibrationCard({
             <div className="md-stack" style={{ gap: 6 }}>
               <h3 className="md-sd-hero-heading coast">STOP PEDALING &amp; COAST</h3>
               <p className="md-sd-hero-desc">
-                {isMagOn
-                  ? 'The magnet is engaging automatically — hold your feet still and let the rollers slow down on their own. '
-                  : 'Hold your feet still and let the rollers slow down on their own. '}
+                {getCoastDescriptionPrefix(isMagOn, isSpinDownV2)}
                 <strong>Do not brake</strong> or start pedaling again until done.
               </p>
             </div>
