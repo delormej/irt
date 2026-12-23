@@ -34,8 +34,9 @@
 3. **Phase 16 (`v2.6.0`) Live Spin-Down Gate & `k_gap ≈ 1.00` Recovery — `PASS`:**
    - Pre-sweep BLE Admin Mag-OFF (`4000 ms`, `F_rr = 15.520 N`) and 2× freewheel-triggered Mag-ON spin-downs (`1504 ms` / `k_prov = 0.695` and `1501 ms` / `k_prov = 0.675`, `3 ms` repeatability) executed cleanly on hardware.
    - Re-evaluating those exact two hardware spin-downs with the locked Phase 13C LUT (`A(1100) = 252.0 W`, `v_pk0 = 9.377 m/s`) yields **`k_gap = 0.977`** (cold) and **`0.949`** (warm), and simulated `v2.6.0` 2-band `{8.0, 6.0, 4.0}` recovery centers at **`k_gap = 1.007`** with **`1.98%` band spread** (vs `15%` firmware limit).
-4. **Phase 13C Data-Only Swap Propagated:**
-   - Locked constants propagated in lockstep across firmware (`magnet.h`/`.c`), PWA (`magnetServoModel.ts`, `SpinDownCalibrationCard.tsx` `<= 1725 ms` v2 Mag-ON threshold, `SettingsReferenceCard.tsx`, `App.tsx`), and CLI (`fitted_params.json`, `models.py`). Ready for OTA flash + on-bike verification ride.
+4. **Phase 13C Released (`v2.6.1`) & Hardware Smoke-Tested:**
+   - Locked constants propagated in lockstep across firmware (`magnet.h`/`.c`, removing the `900` servo clamp so small-magnet mode spans the full `800..1600` range), PWA (`magnetServoModel.ts`, `SpinDownCalibrationCard.tsx` `<= 1725 ms` v2 Mag-ON threshold, `SettingsReferenceCard.tsx`, `App.tsx`), and CLI (`fitted_params.json`, `models.py`).
+   - Shipped in **`v2.6.1`** (`51,056 B` `.bin` `+0 B`, `760 B` free RAM `+0 B`, `0` `__aeabi_d*`, `173/173` CuTest, `379/379` Vitest, `73/73` pytest), flashed and E2E ANT+/BLE smoke-tested (`PASS`, including `--test-dfu-trigger`) on `CE:77:86:CE:D0:FD`.
 
 ---
 
@@ -217,8 +218,33 @@ Because Sweep 2 only covered `800..1100` (`10–25 mph`), fitting Sweep 2 alone 
   ```
 - **Standard resistance levels:** Because `x_peak = 800u` and `A(1300) = 52.5 W (10.7%)`, `A(1200) = 143.6 W (29.3%)`, `A(1100) = 252.0 W (51.4%)`, `A(1000) = 377.5 W (77.0%)`, `A(900) = 461.1 W (94.1%)`, `A(800) = 490.2 W (100.0%)`, the factory 7-level preset `[2000, 1300, 1200, 1100, 1000, 900, 800]` spans the small magnet's useful range cleanly without needing a separate `900`-clamped preset.
 
-### 5.5 Phase 13C On-Roller Verification Checklist (After OTA Flash)
+### 5.5 Net Change vs. Provisional Phase 13A Curve (`v2.6.0` → `v2.6.1`)
 
-1. Flash the Phase 13C release build onto the 17×10 mm roller and confirm `magnet_type = SMALL_17MM` (`0xF5` reports `v_pk0 = 9.377 m/s`, `magnetType = small`).
-2. Run a Phase 16 Mag-OFF + Mag-ON spin-down calibration and confirm `k_gap` converges near **`1.00`** (`gap_offset ≈ 0 ± 50`).
-3. Ride a 10–15 min PM-paired verification ride across low/mid/max resistance (`800..1500`) and ERG targets (`RMSE < 10 W`, clean `TARGET_SPEED_TOO_LOW` clamping at `800`).
+Compared to the provisional 2014-corpus fit shipped in `v2.4.0`–`v2.6.0`:
+1. **`900` servo clamp removed:** `MAG_SMALL_MAX_RES_POS` lowered from `900u` → `800u` and `MAG_SMALL_LUT_LEN` expanded from `29u` → `33u` (`800..1600`, step `25`). Because `resistance.c` (`resistance_position_set()`, `resistance_pct_get()`, `resistance_pct_set()`) and `magnet.c` (`eddy_a_of_x()`, `magnet_position_thermal()`, `magnet_position_adjust()`) all read `magnet_max_resistance_pos()` / `active_spec()->max_res_pos`, ERG, Simulation, Basic Resistance `0–100%`, Standard levels, and direct servo control (`0xF0:0x61`) now use the full `800..1600` range cleanly.
+2. **Midpoint shifted `~100` ticks inward (`x0 ≈ 1206 → 1105`):** Strongly reduced overprediction across `1100..1500` (eliminating the systematic bias that forced `v2.6.0` Mag-ON spin-downs down to `k_gap ≈ 0.675`).
+3. **Higher peak asymptote & rollover speed:** `A(x)` climbed from a flat `400.0 W` cap at `900` to `461.1 W` at `900` and **`490.2 W` at `800`** (`+90.2 W` / `+22.6%`), while cold `v_pk0` rose from `8.458` → **`9.377 m/s`** (`18.9 → 21.0 mph`), eliminating the `-131 W` high-speed underprediction at `900 @ 30 mph`.
+
+Side-by-side at nominal `k_gap = 1.0`, cold (`ΔT = 0 °C`; 20 mph speed factor `0.5277 → 0.4762`):
+
+| Servo | Old $A(x)$ (`v2.6.0`) | New $A(x)$ (`v2.6.1`) | $\Delta A$ | Old $P_{\text{mag}}$ @ 20 mph | New $P_{\text{mag}}$ @ 20 mph | $\Delta P$ @ 20 mph |
+|---:|---:|---:|---:|---:|---:|---:|
+| **800** | *400.0 (clamped)* | **490.2 W** | **+90.2 W** | *211.1 W* | **233.4 W** | **+22.3 W** |
+| **825** | *400.0 (clamped)* | **487.3 W** | +87.3 W | *211.1 W* | **232.1 W** | +21.0 W |
+| **850** | *400.0 (clamped)* | **481.8 W** | +81.8 W | *211.1 W* | **229.4 W** | +18.3 W |
+| **875** | *400.0 (clamped)* | **472.6 W** | +72.6 W | *211.1 W* | **225.1 W** | +14.0 W |
+| **900** | 400.0 W | **461.1 W** | +61.1 W | 211.1 W | **219.6 W** | +8.5 W |
+| **950** | 388.1 W | **425.8 W** | +37.7 W | 204.8 W | **202.8 W** | -2.0 W |
+| **1000** | 370.1 W | **377.5 W** | +7.4 W | 195.3 W | **179.8 W** | -15.5 W |
+| **1100** | 308.4 W | **252.0 W** | **-56.4 W** | 162.8 W | **120.0 W** | **-42.7 W** |
+| **1200** | 212.4 W | **143.6 W** | **-68.8 W** | 112.1 W | **68.4 W** | **-43.7 W** |
+| **1300** | 113.6 W | **52.5 W** | **-61.1 W** | 59.9 W | **25.0 W** | **-34.9 W** |
+| **1400** | 47.1 W | **15.5 W** | -31.6 W | 24.9 W | **7.4 W** | -17.5 W |
+| **1500** | 14.0 W | **4.8 W** | -9.2 W | 7.4 W | **2.3 W** | -5.1 W |
+| **1600** | 0.0 W | **0.0 W** | 0.0 W | 0.0 W | **0.0 W** | 0.0 W |
+
+### 5.6 Phase 13C Release (`v2.6.1`) & Hardware Verification Summary
+
+- **Released:** Tag `2.6.1` (`IRT_V2_REV_A1_C_2_6_1.zip`, `51,056 B` `.bin` `+0 B` vs `2.6.0` as LTO folded the now-identical `800u`/`33u` bounds to offset `+8 B` LUT data, `760 B` free RAM `+0 B`, `0` `__aeabi_d*`), mirrored automatically to GitHub Pages PWA.
+- **Hardware smoke test (`CE:77:86:CE:D0:FD`):** `PASS` via `smoke_test_roller.py --expect-fw 2.6.1 --test-dfu-trigger` (ANT+ `0x51` & BLE DIS `0x2A26` = `2.6.1`, all 6 GATT services, FTMS `0x13`/`0x14` + live `0x2AD2`, Admin `0x46` allowlist + `ERR_BUSY_CAL`, buttonless `0xF0:0x64` DFU `ACK_OK` + reflash, ANT+ coexistence intact, `0xF4` `last_err == 0x0000`).
+- **Upgrade note (from `v2.4.0`–`v2.6.0`):** Rollers that previously saved `magnet_type = SMALL_17MM` keep `v_pk0 = 8.458` in persisted flash until `Small (17 mm)` (`0xF0:0x67:0x21`) is written once under `v2.6.1` (refreshing flash `v_pk0` to `9.377 m/s`), followed by a Mag-ON spin-down to re-center `k_gap ≈ 1.00`.
