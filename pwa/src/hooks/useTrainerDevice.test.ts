@@ -21,6 +21,8 @@ import {
   TRANSPORT_STORAGE_KEY,
   deriveTrainerCapabilities,
   resolveInitialTransportMode,
+  resolvePauseSnapshot,
+  restorePausedSnapshot,
   selectWriteFecAntChannels,
   selectWriteFecMagnetType,
   teardownActiveTransportForSwitch,
@@ -119,7 +121,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlWind: true,
       canControlDrafting: true,
       canControlBasicResistance: true,
-      canControlPauseResume: false,
+      canControlPauseResume: true,
       canSetWheelCircumference: true,
       canMoveServo: true,
       hasExtraInfo: true,
@@ -262,6 +264,103 @@ describe('deriveTrainerCapabilities', () => {
       canPowerControl: false,
       canTriggerDfuOverTransport: false,
     });
+  });
+});
+
+describe('park-and-restore Pause/Resume helpers', () => {
+  it('prefers the last commanded snapshot over telemetry fallback', () => {
+    const snap = resolvePauseSnapshot({
+      lastCommanded: { mode: 'simulation', gradePct: 4.5, crr: 0.004, windSpeedKmh: 12 },
+      trainerMode: 'erg',
+      ergTargetW: 200,
+      servoPosition: 1100,
+      resistancePct: 50,
+    });
+    expect(snap).toEqual({ mode: 'simulation', gradePct: 4.5, crr: 0.004, windSpeedKmh: 12 });
+  });
+
+  it('falls back to live ERG target, engaged servo position, or basic % when no command was logged', () => {
+    expect(
+      resolvePauseSnapshot({
+        lastCommanded: null,
+        trainerMode: 'erg',
+        ergTargetW: 215,
+        servoPosition: 1150,
+        resistancePct: 45,
+      }),
+    ).toEqual({ mode: 'erg', watts: 215 });
+
+    expect(
+      resolvePauseSnapshot({
+        lastCommanded: null,
+        trainerMode: 'standard',
+        ergTargetW: null,
+        servoPosition: 1100,
+        resistancePct: 40,
+      }),
+    ).toEqual({ mode: 'standard', servoPos: 1100 });
+
+    expect(
+      resolvePauseSnapshot({
+        lastCommanded: null,
+        trainerMode: 'resistance',
+        ergTargetW: null,
+        servoPosition: 2000,
+        resistancePct: 35,
+      }),
+    ).toEqual({ mode: 'resistance', basicPct: 35 });
+
+    expect(
+      resolvePauseSnapshot({
+        lastCommanded: null,
+        trainerMode: 'standard',
+        ergTargetW: null,
+        servoPosition: 2000,
+        resistancePct: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it('restores ERG, full Simulation, track-only Simulation, Basic %, and Standard servo snapshots', async () => {
+    const senders = {
+      setTargetPower: vi.fn(async () => {}),
+      setTrackResistance: vi.fn(async () => {}),
+      setSimulation: vi.fn(async () => {}),
+      setBasicResistance: vi.fn(async () => {}),
+      moveServo: vi.fn(async () => {}),
+      canMoveServo: true,
+    };
+
+    await restorePausedSnapshot({ mode: 'erg', watts: 240 }, senders);
+    expect(senders.setTargetPower).toHaveBeenCalledWith(240);
+
+    await restorePausedSnapshot(
+      { mode: 'simulation', gradePct: 3.5, crr: 0.004, windCoeffKgPerM: 0.51, windSpeedKmh: 10 },
+      senders,
+    );
+    expect(senders.setSimulation).toHaveBeenCalledWith({
+      gradePct: 3.5,
+      crr: 0.004,
+      windCoeffKgPerM: 0.51,
+      windSpeedKmh: 10,
+    });
+
+    await restorePausedSnapshot({ mode: 'simulation', gradePct: 2.0, crr: 0.005 }, senders);
+    expect(senders.setTrackResistance).toHaveBeenCalledWith(2.0, 0.005);
+
+    await restorePausedSnapshot({ mode: 'resistance', basicPct: 45 }, senders);
+    expect(senders.setBasicResistance).toHaveBeenCalledWith(45);
+
+    await restorePausedSnapshot({ mode: 'standard', servoPos: 1150 }, senders);
+    expect(senders.moveServo).toHaveBeenCalledWith(1150);
+
+    // Skips servo restore gracefully on plain BLE FTMS without Admin
+    senders.moveServo.mockClear();
+    await restorePausedSnapshot({ mode: 'standard', servoPos: 1150 }, { ...senders, canMoveServo: false });
+    expect(senders.moveServo).not.toHaveBeenCalled();
+
+    // Null snapshot is a clean no-op
+    await restorePausedSnapshot(null, senders);
   });
 });
 

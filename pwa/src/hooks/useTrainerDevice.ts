@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AntChannelConfig,
   DeviceType,
+  SERVO_LIMITS,
   TrainerMode,
   resistanceModeToTrainerMode,
   supportsStandardWindSpeed,
@@ -17,6 +18,107 @@ export const TRANSPORT_STORAGE_KEY = 'irt-transport-mode';
 
 const BLE_DFU_RELEASE_DELAY_MS = 300;
 const SWITCH_TOAST_DURATION_MS = 4000;
+
+export type PausedResistanceSnapshot =
+  | { mode: 'erg'; watts: number }
+  | {
+      mode: 'simulation';
+      gradePct: number;
+      crr?: number;
+      windCoeffKgPerM?: number;
+      windSpeedKmh?: number;
+      draftingFactor?: number;
+    }
+  | { mode: 'resistance'; basicPct: number }
+  | { mode: 'standard'; servoPos: number };
+
+/**
+ * Determine the best mode/target snapshot to restore after a park-and-restore Pause.
+ * Prefers the last command sent from this session; otherwise falls back to live telemetry.
+ */
+export function resolvePauseSnapshot(params: {
+  lastCommanded: PausedResistanceSnapshot | null;
+  trainerMode: TrainerMode | null;
+  ergTargetW: number | null;
+  servoPosition?: number | null;
+  resistancePct?: number | null;
+}): PausedResistanceSnapshot | null {
+  if (params.lastCommanded) {
+    return params.lastCommanded;
+  }
+  if (params.trainerMode === 'erg' && params.ergTargetW !== null && params.ergTargetW > 0) {
+    return { mode: 'erg', watts: Math.round(params.ergTargetW) };
+  }
+  if (
+    params.servoPosition !== undefined &&
+    params.servoPosition !== null &&
+    params.servoPosition < SERVO_LIMITS.PARKED_OFF
+  ) {
+    return { mode: 'standard', servoPos: Math.round(params.servoPosition) };
+  }
+  if (
+    params.resistancePct !== undefined &&
+    params.resistancePct !== null &&
+    params.resistancePct > 0
+  ) {
+    return { mode: 'resistance', basicPct: params.resistancePct };
+  }
+  return null;
+}
+
+export async function restorePausedSnapshot(
+  snapshot: PausedResistanceSnapshot | null,
+  senders: {
+    setTargetPower: (watts: number) => Promise<void>;
+    setTrackResistance: (gradePct: number, crr?: number) => Promise<void>;
+    setSimulation: (opts: {
+      gradePct: number;
+      crr?: number;
+      windCoeffKgPerM?: number;
+      windSpeedKmh?: number;
+      draftingFactor?: number;
+    }) => Promise<void>;
+    setBasicResistance: (pct: number) => Promise<void>;
+    moveServo: (pos: number) => Promise<void>;
+    canMoveServo: boolean;
+  },
+): Promise<void> {
+  if (!snapshot) return;
+  switch (snapshot.mode) {
+    case 'erg':
+      await senders.setTargetPower(snapshot.watts);
+      return;
+    case 'simulation':
+      if (
+        snapshot.windCoeffKgPerM !== undefined ||
+        snapshot.windSpeedKmh !== undefined ||
+        snapshot.draftingFactor !== undefined
+      ) {
+        await senders.setSimulation({
+          gradePct: snapshot.gradePct,
+          ...(snapshot.crr !== undefined ? { crr: snapshot.crr } : {}),
+          ...(snapshot.windCoeffKgPerM !== undefined
+            ? { windCoeffKgPerM: snapshot.windCoeffKgPerM }
+            : {}),
+          ...(snapshot.windSpeedKmh !== undefined ? { windSpeedKmh: snapshot.windSpeedKmh } : {}),
+          ...(snapshot.draftingFactor !== undefined
+            ? { draftingFactor: snapshot.draftingFactor }
+            : {}),
+        });
+      } else {
+        await senders.setTrackResistance(snapshot.gradePct, snapshot.crr);
+      }
+      return;
+    case 'resistance':
+      await senders.setBasicResistance(snapshot.basicPct);
+      return;
+    case 'standard':
+      if (senders.canMoveServo) {
+        await senders.moveServo(snapshot.servoPos);
+      }
+      return;
+  }
+}
 
 export interface TrainerCapabilities {
   canControlErg: boolean;
@@ -73,7 +175,7 @@ export function deriveTrainerCapabilities(opts: {
       canControlWind: windSupported,
       canControlDrafting: windSupported,
       canControlBasicResistance: true,
-      canControlPauseResume: false,
+      canControlPauseResume: true,
       canSetWheelCircumference: true,
       canMoveServo: true,
       hasExtraInfo: true,
@@ -259,6 +361,9 @@ export function useTrainerDevice() {
   const [switching, setSwitching] = useState(false);
   const [switchStatusToast, setSwitchStatusToast] = useState<string | null>(null);
   const switchToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pwaPaused, setPwaPaused] = useState(false);
+  const lastCommandedRef = useRef<PausedResistanceSnapshot | null>(null);
+  const pausedSnapshotRef = useRef<PausedResistanceSnapshot | null>(null);
 
   useEffect(() => {
     return () => {
@@ -293,6 +398,9 @@ export function useTrainerDevice() {
         });
         setTransportMode(next);
         saveTransportMode(next);
+        lastCommandedRef.current = null;
+        pausedSnapshotRef.current = null;
+        setPwaPaused(false);
         showSwitchToast(
           next === 'ble' ? 'Switched to BLE FTMS mode' : 'Switched to ANT+ USB mode',
         );
@@ -360,40 +468,157 @@ export function useTrainerDevice() {
     [ant, ble, isBle],
   );
 
-  const startOrResume = useCallback(async () => {
-    if (!isBle) {
-      throw new Error('Start / Resume is only supported in BLE FTMS mode.');
-    }
-    await ble.startOrResume();
-  }, [ble, isBle]);
-
-  const pauseTrainer = useCallback(async () => {
-    if (!isBle) {
-      throw new Error('Pause is only supported in BLE FTMS mode.');
-    }
-    await ble.pauseTrainer();
-  }, [ble, isBle]);
-
-  const stopTrainer = useCallback(async () => {
-    if (!isBle) {
-      throw new Error('Stop is only supported in BLE FTMS mode.');
-    }
-    await ble.stopTrainer();
-  }, [ble, isBle]);
-
-  const resetTrainer = useCallback(async () => {
-    if (!isBle) {
-      throw new Error('Reset Trainer is only supported in BLE FTMS mode.');
-    }
-    await ble.resetTrainer();
-  }, [ble, isBle]);
-
   const activeDevice = isBle ? bleActiveDevice : ant.activeDevice;
   const deviceConnectionState = isBle ? ble.connectionState : ant.deviceConnectionState;
   const isConnected = deviceConnectionState === 'connected';
   const webUsbSupported = ant.webUsbSupported;
   const webBleSupported = ble.webBleSupported;
   const anyTransportSupported = webUsbSupported || webBleSupported;
+  const activeTrainerMode = isBle ? ble.trainerMode : antTrainerMode;
+  const activeErgTargetW = isBle ? ble.ergTargetW : antErgTargetW;
+  const activeExtraInfo = isBle ? ble.extraInfo : ant.extraInfo;
+  const activeTelemetry = isBle ? ble.telemetry : ant.telemetry;
+
+  useEffect(() => {
+    if (!isConnected) {
+      lastCommandedRef.current = null;
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+    }
+  }, [isConnected]);
+
+  const rawSetBasicResistance = isBle ? ble.setBasicResistance : ant.setBasicResistance;
+  const rawSetTargetPower = isBle ? ble.setTargetPower : ant.setTargetPower;
+  const rawSetTrackResistance = isBle ? ble.setTrackResistance : ant.setTrackResistance;
+  const rawSetSimulation = isBle ? ble.setSimulation : ant.setSimulation;
+  const rawMoveServo = isBle ? ble.moveServo : ant.moveServo;
+
+  const setBasicResistance = useCallback(
+    async (pct: number) => {
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+      lastCommandedRef.current = { mode: 'resistance', basicPct: pct };
+      await rawSetBasicResistance(pct);
+    },
+    [rawSetBasicResistance],
+  );
+
+  const setTargetPower = useCallback(
+    async (watts: number) => {
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+      lastCommandedRef.current = { mode: 'erg', watts };
+      await rawSetTargetPower(watts);
+    },
+    [rawSetTargetPower],
+  );
+
+  const setTrackResistance = useCallback(
+    async (gradePct: number, crr?: number) => {
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+      lastCommandedRef.current = {
+        mode: 'simulation',
+        gradePct,
+        ...(crr !== undefined ? { crr } : {}),
+      };
+      await rawSetTrackResistance(gradePct, crr);
+    },
+    [rawSetTrackResistance],
+  );
+
+  const setSimulation = useCallback(
+    async (opts: {
+      gradePct: number;
+      crr?: number;
+      windCoeffKgPerM?: number;
+      windSpeedKmh?: number;
+      draftingFactor?: number;
+    }) => {
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+      lastCommandedRef.current = { mode: 'simulation', ...opts };
+      await rawSetSimulation(opts);
+    },
+    [rawSetSimulation],
+  );
+
+  const moveServo = useCallback(
+    async (pos: number) => {
+      pausedSnapshotRef.current = null;
+      setPwaPaused(false);
+      lastCommandedRef.current = { mode: 'standard', servoPos: pos };
+      await rawMoveServo(pos);
+    },
+    [rawMoveServo],
+  );
+
+  const startOrResume = useCallback(async () => {
+    const snap = pausedSnapshotRef.current;
+    pausedSnapshotRef.current = null;
+    setPwaPaused(false);
+    if (isBle && ble.trainerPaused) {
+      await ble.startOrResume();
+    }
+    await restorePausedSnapshot(snap, {
+      setTargetPower,
+      setTrackResistance,
+      setSimulation,
+      setBasicResistance,
+      moveServo,
+      canMoveServo: capabilities.canMoveServo,
+    });
+  }, [
+    ble,
+    capabilities.canMoveServo,
+    isBle,
+    moveServo,
+    setBasicResistance,
+    setSimulation,
+    setTargetPower,
+    setTrackResistance,
+  ]);
+
+  const pauseTrainer = useCallback(async () => {
+    const snap = resolvePauseSnapshot({
+      lastCommanded: lastCommandedRef.current,
+      trainerMode: activeTrainerMode,
+      ergTargetW: activeErgTargetW,
+      servoPosition: activeExtraInfo?.servoPosition ?? null,
+      resistancePct: activeTelemetry.resistancePct ?? null,
+    });
+    pausedSnapshotRef.current = snap;
+    setPwaPaused(true);
+    // Park immediately to 2000 (MAGNET_POSITION_OFF) and stop ERG/SIM 5 s adjust timer on all FW versions.
+    await rawSetBasicResistance(0);
+  }, [
+    activeErgTargetW,
+    activeExtraInfo?.servoPosition,
+    activeTelemetry.resistancePct,
+    activeTrainerMode,
+    rawSetBasicResistance,
+  ]);
+
+  const stopTrainer = useCallback(async () => {
+    pausedSnapshotRef.current = null;
+    lastCommandedRef.current = null;
+    setPwaPaused(false);
+    if (isBle) {
+      await ble.stopTrainer();
+    } else {
+      await rawSetBasicResistance(0);
+    }
+  }, [ble, isBle, rawSetBasicResistance]);
+
+  const resetTrainer = useCallback(async () => {
+    pausedSnapshotRef.current = null;
+    lastCommandedRef.current = null;
+    setPwaPaused(false);
+    if (!isBle) {
+      throw new Error('Reset Trainer is only supported in BLE FTMS mode.');
+    }
+    await ble.resetTrainer();
+  }, [ble, isBle]);
 
   const writeFecMagnetType = useMemo(
     () =>
@@ -455,7 +680,7 @@ export function useTrainerDevice() {
     extraInfo: isBle ? ble.extraInfo : ant.extraInfo,
     trainerMode: isBle ? ble.trainerMode : antTrainerMode,
     ergTargetW: isBle ? ble.ergTargetW : antErgTargetW,
-    trainerPaused: isBle ? ble.trainerPaused : false,
+    trainerPaused: pwaPaused || (isBle && ble.trainerPaused),
 
     rideSamples: isBle ? ble.rideSamples : ant.rideSamples,
     rideStats: isBle ? ble.rideStats : ant.rideStats,
@@ -492,12 +717,12 @@ export function useTrainerDevice() {
     stopRecording: isBle ? ble.stopRecording : ant.stopRecording,
     recordMarker: isBle ? ble.recordMarker : ant.recordMarker,
 
-    setBasicResistance: isBle ? ble.setBasicResistance : ant.setBasicResistance,
-    setTargetPower: isBle ? ble.setTargetPower : ant.setTargetPower,
-    setTrackResistance: isBle ? ble.setTrackResistance : ant.setTrackResistance,
-    setSimulation: isBle ? ble.setSimulation : ant.setSimulation,
+    setBasicResistance,
+    setTargetPower,
+    setTrackResistance,
+    setSimulation,
     setWheelCircumference,
-    moveServo: isBle ? ble.moveServo : ant.moveServo,
+    moveServo,
     blinkLed: isBle ? ble.blinkLed : ant.blinkLed,
     enterDfu: isBle ? ble.enterDfu : ant.enterDfu,
     putDeviceToSleep: isBle ? ble.putDeviceToSleep : ant.putDeviceToSleep,
