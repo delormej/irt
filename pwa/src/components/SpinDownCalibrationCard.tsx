@@ -109,13 +109,13 @@ export interface ResolvedSpinDownParams {
  * Infer whether a live Page 0x02 target spin-down time corresponds to Phase 16 (4.0 m/s floor)
  * or legacy (2.0 m/s floor) firmware:
  *   - Mag-OFF: <= 4500 ms (4250 ms) => v2, else legacy (5720 ms)
- *   - Mag-ON:  <= 1600 ms (1140 / 1380 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
+ *   - Mag-ON:  <= 1725 ms (1140 / 1380 / 1630 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
  */
 export function inferSpinDownV2FromTargetTimeMs(
   mode: SpinDownMode,
   targetSpinDownTimeMs: number,
 ): boolean {
-  return mode === 'mag_on' ? targetSpinDownTimeMs <= 1600 : targetSpinDownTimeMs <= 4500;
+  return mode === 'mag_on' ? targetSpinDownTimeMs <= 1725 : targetSpinDownTimeMs <= 4500;
 }
 
 /**

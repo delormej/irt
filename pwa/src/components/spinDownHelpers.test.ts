@@ -41,11 +41,12 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(inferSpinDownV2FromTargetTimeMs('mag_off', 4501)).toBe(false);
     expect(inferSpinDownV2FromTargetTimeMs('mag_off', 5720)).toBe(false);
 
-    // Mag-ON: <= 1600 => v2 (4.0 m/s), else legacy (2.0 m/s)
+    // Mag-ON: <= 1725 => v2 (4.0 m/s), else legacy (2.0 m/s)
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1140)).toBe(true);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1380)).toBe(true);
-    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1600)).toBe(true);
-    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1601)).toBe(false);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1630)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1725)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1726)).toBe(false);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1830)).toBe(false);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 2230)).toBe(false);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 2360)).toBe(false);
@@ -100,7 +101,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     ).toEqual({
       isSpinDownV2: true,
       targetSpeedMps: 12.07,
-      targetSpinDownMs: 1380,
+      targetSpinDownMs: 1630,
       coastStopSpeedMps: 4.0,
     });
     expect(
@@ -158,7 +159,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     ).toEqual({
       isSpinDownV2: true,
       targetSpeedMps: 12.07,
-      targetSpinDownMs: 1380,
+      targetSpinDownMs: 1630,
       coastStopSpeedMps: 4.0,
     });
 
@@ -646,11 +647,11 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(legacyCoastMagOn).toContain('7.2 kph');
   });
 
-  it('documents updated Phase 16 Mag-ON hint times in SettingsReferenceCard', () => {
+  it('documents updated Phase 16 / 13C Mag-ON hint times in SettingsReferenceCard', () => {
     const magnetRef = SETTINGS_REFERENCE.find((entry) => entry.id === 'magnet_type');
     expect(magnetRef).toBeDefined();
     expect(magnetRef!.description).toContain('Mag-ON hint 1140 ms');
-    expect(magnetRef!.description).toContain('Mag-ON hint 1380 ms');
+    expect(magnetRef!.description).toContain('Mag-ON hint 1630 ms');
     expect(magnetRef!.description).not.toContain('1830 ms');
     expect(magnetRef!.description).not.toContain('2230 ms');
   });

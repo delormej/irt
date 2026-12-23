@@ -23,21 +23,21 @@ from typing import Any
 
 import numpy as np
 
-# Firmware v2.4.0 constants (irt/firmware/emotion/libraries/magnet.c, magnet.h,
+# Firmware Phase 13C constants (irt/firmware/emotion/libraries/magnet.c, magnet.h,
 # power.c, irt_common.h).
 MAG_LUT_SMALL_A10 = [
-    4000, 3947, 3881, 3800, 3701, 3582, 3440, 3274, 3084, 2870,
-    2635, 2384, 2124, 1862, 1605, 1362, 1136,  934,  755,  601,
-     471,  362,  272,  199,  140,   92,   54,   24,    0,
+    4902, 4873, 4818, 4726, 4611, 4453, 4258, 4034, 3775, 3480, 3161,
+    2836, 2520, 2227, 1954, 1692, 1436, 1180,  935,  712,  525,  382,
+     279,  207,  155,  117,   88,   65,   48,   34,   21,   10,    0,
 ]
 MAG_LUT_LARGE_A10 = [
     5997, 5879, 5748, 5601, 5438, 5259, 5062, 4849, 4619, 4374, 4114,
     3843, 3563, 3277, 2989, 2702, 2420, 2146, 1885, 1638, 1408, 1197,
     1004,  832,  678,  543,  425,  323,  235,  161,   98,   45,    0,
 ]
-SMALL_X_PEAK = 900
+SMALL_X_PEAK = 800
 LARGE_X_PEAK = 800
-SMALL_V_PK0_MPS = 8.458
+SMALL_V_PK0_MPS = 9.377
 LARGE_V_PK0_MPS = 7.195
 
 ALPHA_AL = 0.0040

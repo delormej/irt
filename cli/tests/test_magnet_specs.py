@@ -25,9 +25,9 @@ EXPECTED_LARGE_LUT_A10 = (
 )
 
 EXPECTED_SMALL_LUT_A10 = (
-    4000, 3947, 3881, 3800, 3701, 3582, 3440, 3274, 3084, 2870,
-    2635, 2384, 2124, 1862, 1605, 1362, 1136,  934,  755,  601,
-     471,  362,  272,  199,  140,   92,   54,   24,    0,
+    4902, 4873, 4818, 4726, 4611, 4453, 4258, 4034, 3775, 3480, 3161,
+    2836, 2520, 2227, 1954, 1692, 1436, 1180,  935,  712,  525,  382,
+     279,  207,  155,  117,   88,   65,   48,   34,   21,   10,    0,
 )
 
 EXISTING_TOP_LEVEL_KEYS = {
@@ -43,31 +43,30 @@ EXISTING_TOP_LEVEL_KEYS = {
 }
 
 
-def test_fitted_params_small_magnet_provisional_parity():
+def test_fitted_params_small_magnet_parity():
     data = json.loads(default_params_path().read_text())
     assert EXISTING_TOP_LEVEL_KEYS.issubset(data.keys())
-    assert "small_magnet_provisional" in data
+    assert "small_magnet" in data
 
-    sm = data["small_magnet_provisional"]
+    sm = data["small_magnet"]
     assert sm["magnet_type"] == "small"
-    assert sm["max_res_pos"] == 900
+    assert sm["max_res_pos"] == 800
     assert sm["min_res_pos"] == 1600
     assert sm["step"] == 25
-    assert sm["v_pk0"] == pytest.approx(8.458)
-    assert sm["target_time_mag_on_ms"] == 1380
-    assert sm["logistic_params"] == [400.002, 1206.343, 102.083, 1.0]
-    assert sm["lut_positions"] == list(range(900, 1601, 25))
+    assert sm["v_pk0"] == pytest.approx(9.377)
+    assert sm["target_time_mag_on_ms"] == 1630
+    assert sm["fit_method"] == "c2_smooth_monotone_stitched"
+    assert sm["lut_positions"] == list(range(800, 1601, 25))
 
     lut_a10 = sm["lut_a10"]
-    assert len(lut_a10) == 29
+    assert len(lut_a10) == 33
     assert tuple(lut_a10) == EXPECTED_SMALL_LUT_A10
     assert lut_a10[-1] == 0
     assert all(a > b for a, b in zip(lut_a10, lut_a10[1:]))
-    assert min(a - b for a, b in zip(lut_a10, lut_a10[1:])) == 24
+    assert min(a - b for a, b in zip(lut_a10, lut_a10[1:])) == 10
 
     assert sm["lut_a"] == pytest.approx([v * 0.1 for v in lut_a10])
-    assert isinstance(sm["source"], str) and "2014" in sm["source"]
-    assert "Jennifer" in sm["source"]
+    assert isinstance(sm["source"], str) and "13B/13C" in sm["source"]
 
 
 def test_magnet_specs_and_get_magnet_spec():
@@ -90,14 +89,14 @@ def test_magnet_specs_and_get_magnet_spec():
     small = get_magnet_spec("small")
     assert isinstance(small, MagnetSpec)
     assert small.magnet_type == "small"
-    assert small.max_res_pos == 900
+    assert small.max_res_pos == 800
     assert small.min_res_pos == 1600
     assert small.step == 25
-    assert small.v_pk0 == pytest.approx(8.458)
-    assert small.target_time_mag_on_ms == 1380
+    assert small.v_pk0 == pytest.approx(9.377)
+    assert small.target_time_mag_on_ms == 1630
     assert small.lut_a10 == EXPECTED_SMALL_LUT_A10
-    assert len(small.lut_a10) == 29
-    np.testing.assert_array_equal(small.lut_positions, np.arange(900, 1601, 25, dtype=float))
+    assert len(small.lut_a10) == 33
+    np.testing.assert_array_equal(small.lut_positions, np.arange(800, 1601, 25, dtype=float))
     np.testing.assert_allclose(small.lut_a, [v * 0.1 for v in EXPECTED_SMALL_LUT_A10])
 
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -132,17 +131,17 @@ def test_eddy_current_model_small_lut_saturation_and_interpolation():
         max_res_pos=small.max_res_pos,
         lut_step=small.step,
     )
-    assert len(m_small.lut_positions) == 29
+    assert len(m_small.lut_positions) == 33
     np.testing.assert_array_equal(m_small.lut_positions, small.lut_positions)
 
-    # Flat saturation over 800..900 (and below 800)
-    sat_positions = np.array([700.0, 800.0, 825.0, 850.0, 875.0, 899.0, 900.0])
-    np.testing.assert_allclose(m_small.a_of_x(sat_positions), 400.0)
+    # Flat saturation below 800
+    sat_positions = np.array([700.0, 750.0, 799.0, 800.0])
+    np.testing.assert_allclose(m_small.a_of_x(sat_positions), 490.2)
 
-    # Exact knot values across 900..1600
+    # Exact knot values across 800..1600
     np.testing.assert_allclose(m_small.a_of_x(small.lut_positions), small.lut_a)
 
-    # Midpoint linear interpolation across 900..1600
+    # Midpoint linear interpolation across 800..1600
     midpoints = small.lut_positions[:-1] + 12.5
     expected_mid = 0.5 * (small.lut_a[:-1] + small.lut_a[1:])
     np.testing.assert_allclose(m_small.a_of_x(midpoints), expected_mid, atol=1e-12)

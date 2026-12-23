@@ -56,21 +56,22 @@ export const MAG_LUT_A10: readonly number[] = [
 
 export type MagnetType = 'large' | 'small';
 
-export const MAG_SMALL_V_PK0_MPS = 8.458;
-export const MAG_SMALL_MAX_RESISTANCE = 900;
-export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1380;
+export const MAG_SMALL_V_PK0_MPS = 9.377;
+export const MAG_SMALL_MAX_RESISTANCE = 800;
+export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1630;
 export const MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1140;
 export const LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS = 2230;
 export const LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
 
 /**
- * Provisional 29-point magnetic engagement LUT A(x) for legacy small 17x10 mm magnet
- * at user servo positions 900, 925, ..., 1600 (step 25, strictly decreasing, ends in 0).
+ * 33-point magnetic engagement LUT A(x) for legacy small 17x10 mm magnet
+ * at user servo positions 800, 825, ..., 1600 (step 25, strictly decreasing, ends in 0).
+ * Locked from stitched Phase 13B bench sweeps (102 clean holds, Dec 22 + Dec 23 2026).
  */
 export const MAG_LUT_SMALL_A10: readonly number[] = [
-  4000, 3947, 3881, 3800, 3701, 3582, 3440, 3274, 3084, 2870,
-  2635, 2384, 2124, 1862, 1605, 1362, 1136,  934,  755,  601,
-   471,  362,  272,  199,  140,   92,   54,   24,    0,
+  4902, 4873, 4818, 4726, 4611, 4453, 4258, 4034, 3775, 3480, 3161,
+  2836, 2520, 2227, 1954, 1692, 1436, 1180,  935,  712,  525,  382,
+   279,  207,  155,  117,   88,   65,   48,   34,   21,   10,    0,
 ];
 
 /** Default 7 standard resistance levels (0 = parked off, 6 = max resistance). */
@@ -84,19 +85,19 @@ export const DEFAULT_STANDARD_LEVELS: readonly { level: number; userPos: number;
   { level: 6, userPos: 800, label: 'Level 6 (Max)' },
 ];
 
-/** Recommended 7 standard resistance levels for legacy small 17x10 mm magnet (2000, 1400..900). */
+/** Recommended 7 standard resistance levels for legacy small 17x10 mm magnet (2000, 1300..800). */
 export const SMALL_MAGNET_STANDARD_LEVELS: readonly {
   level: number;
   userPos: number;
   label: string;
 }[] = [
   { level: 0, userPos: 2000, label: 'Level 0 (Off)' },
-  { level: 1, userPos: 1400, label: 'Level 1' },
-  { level: 2, userPos: 1300, label: 'Level 2' },
-  { level: 3, userPos: 1200, label: 'Level 3' },
-  { level: 4, userPos: 1100, label: 'Level 4' },
-  { level: 5, userPos: 1000, label: 'Level 5' },
-  { level: 6, userPos: 900, label: 'Level 6 (Max)' },
+  { level: 1, userPos: 1300, label: 'Level 1' },
+  { level: 2, userPos: 1200, label: 'Level 2' },
+  { level: 3, userPos: 1100, label: 'Level 3' },
+  { level: 4, userPos: 1000, label: 'Level 4' },
+  { level: 5, userPos: 900, label: 'Level 5' },
+  { level: 6, userPos: 800, label: 'Level 6 (Max)' },
 ];
 
 export interface MagnetSpec {

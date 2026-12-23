@@ -1084,10 +1084,10 @@ static void test_golden_wire_vectors_rx_tx(CuTest* tc)
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5b_exp, out);
 
-    // Vector 5c: Page 0x02 COAST_READY (Mag-ON Small: 12070 mm/s = 0x26 0x2F, 1380 ms = 0x64 0x05)
+    // Vector 5c: Page 0x02 COAST_READY (Mag-ON Small: 12070 mm/s = 0x26 0x2F, 1630 ms = 0x5E 0x06)
     s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
     magnet_init(&s_profile.ca_mag_factors);
-    const uint8_t v5c_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x64, 0x05 };
+    const uint8_t v5c_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x5E, 0x06 };
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5c_exp, out);
     setup_fixture(1000u, 20.0f);
@@ -1374,21 +1374,21 @@ static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
     magnet_init(&s_profile.ca_mag_factors);
 
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)magnet_type_get());
-    CuAssertDblEquals(tc, 308.4, (double)eddy_a_of_x(CALIBRATION_SERVO_MAG_ON), 0.05);
+    CuAssertDblEquals(tc, 252.0, (double)eddy_a_of_x(CALIBRATION_SERVO_MAG_ON), 0.05);
 
     calibration_request_start(CAL_MODE_MAG_ON, true);
     CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Page 0x02 must emit target speed 12070 (0x26, 0x2F) and small-magnet TargetSpinDownTime = 1380 ms (0x64, 0x05).
+    // Page 0x02 must emit target speed 12070 (0x26, 0x2F) and small-magnet TargetSpinDownTime = 1630 ms (0x5E, 0x06).
     calibration_tx_state_t tx;
     uint8_t p2[8];
     calibration_tx_state_get(&tx);
     calibration_encode_page2(&tx, p2);
     CuAssertIntEquals(tc, 0x26, (int)p2[4]);
     CuAssertIntEquals(tc, 0x2F, (int)p2[5]);
-    CuAssertIntEquals(tc, 0x64, (int)p2[6]);
-    CuAssertIntEquals(tc, 0x05, (int)p2[7]);
+    CuAssertIntEquals(tc, 0x5E, (int)p2[6]);
+    CuAssertIntEquals(tc, 0x06, (int)p2[7]);
 
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
     {
@@ -1415,7 +1415,7 @@ static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
 
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
-    CuAssertTrue(tc, tx.spindown_ms >= 1100u && tx.spindown_ms <= 1700u);
+    CuAssertTrue(tc, tx.spindown_ms >= 1300u && tx.spindown_ms <= 2000u);
     CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
 
     for (int i = 0; i < 3; i++) calibration_on_response_sent();

@@ -629,11 +629,11 @@ describe('useBleFtmsDevice pure helpers', () => {
     expect(setResStd).not.toHaveBeenCalled();
     expect(sendAdminStd).toHaveBeenCalledTimes(1);
 
-    // Small magnet computes exit Basic Resistance % over 1600..900
+    // Small magnet computes exit Basic Resistance % over 1600..800
     const setResSmall = vi.fn(async () => {});
     const sendAdminSmall = vi.fn(async () => {});
     await executeBleMoveServoSteps({
-      position: 1250,
+      position: 1200,
       currentResistanceMode: 2,
       magnetType: 'small',
       resistanceRange: { min: 0, max: 100, increment: 1 },

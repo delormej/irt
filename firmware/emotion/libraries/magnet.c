@@ -26,7 +26,7 @@
 
 #define MAG_LUT_STEP                    25u
 #define MAG_LARGE_LUT_LEN               33u
-#define MAG_SMALL_LUT_LEN               29u
+#define MAG_SMALL_LUT_LEN               33u
 #define MAG_ALPHA_AL                    0.0040f
 #define MAG_ADJUST_GAIN                 0.5f
 
@@ -46,11 +46,11 @@ static const uint16_t MAG_LUT_A10[MAG_LARGE_LUT_LEN] = {
 	1004u,  832u,  678u,  543u,  425u,  323u,  235u,  161u,   98u,   45u,    0u
 };
 
-// Scaled x10 (0.1 W resolution); positions 900, 925, ..., 1600. Strictly decreasing.
+// Scaled x10 (0.1 W resolution); positions 800, 825, ..., 1600. Strictly decreasing.
 static const uint16_t MAG_LUT_SMALL_A10[MAG_SMALL_LUT_LEN] = {
-	4000u, 3947u, 3881u, 3800u, 3701u, 3582u, 3440u, 3274u, 3084u, 2870u,
-	2635u, 2384u, 2124u, 1862u, 1605u, 1362u, 1136u,  934u,  755u,  601u,
-	 471u,  362u,  272u,  199u,  140u,   92u,   54u,   24u,    0u
+	4902u, 4873u, 4818u, 4726u, 4611u, 4453u, 4258u, 4034u, 3775u, 3480u, 3161u,
+	2836u, 2520u, 2227u, 1954u, 1692u, 1436u, 1180u,  935u,  712u,  525u,  382u,
+	 279u,  207u,  155u,  117u,   88u,   65u,   48u,   34u,   21u,   10u,    0u
 };
 
 static const mag_spec_t MAG_SPEC_LARGE = {
@@ -247,7 +247,7 @@ uint16_t magnet_position_thermal(float speed_mps, float mag_watts, float drum_de
 		return spec->max_res_pos;
 	}
 
-	// 5-step binary search over strictly decreasing active LUT (33 large / 29 small).
+	// 5-step binary search over strictly decreasing active LUT (33 large / 33 small).
 	uint8_t lo = 0u;
 	uint8_t hi = (uint8_t)(spec->len - 1u);
 	while ((hi - lo) > 1u)
@@ -265,7 +265,7 @@ uint16_t magnet_position_thermal(float speed_mps, float mag_watts, float drum_de
 
 	float a_lo = (float)spec->lut[lo];
 	float a_hi = (float)spec->lut[hi];
-	float span = a_lo - a_hi; // >= 24.0f across all LUTs (45 large, 24 small), never zero.
+	float span = a_lo - a_hi; // >= 10.0f across all LUTs (45 large, 10 small), never zero.
 	float frac = (a_lo - a_target10) / span;
 	if (frac < 0.0f)
 	{

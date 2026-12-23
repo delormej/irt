@@ -91,7 +91,7 @@ def _load_magnet_specs() -> Dict[str, MagnetSpec]:
         lut_positions=np.asarray(large_data["lut_positions"], dtype=float),
     )
 
-    small_data = data["small_magnet_provisional"]
+    small_data = data.get("small_magnet") or data["small_magnet_provisional"]
     small_lut_a10 = tuple(int(v) for v in small_data["lut_a10"])
     small_spec = _build_magnet_spec(
         magnet_type=str(small_data["magnet_type"]),

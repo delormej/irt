@@ -1,8 +1,8 @@
 # Phase 13 (Future) — Legacy Small Magnet (17×10 mm) Support in Single Firmware
 
-**Status:** 📝 Planned — Decisions Locked (#1–#4); Split into **13A → 13B → 13C** to break the chicken-and-egg sweep dependency  
+**Status:** 🔧 **13A Shipped (`v2.4.0`), 13B Complete (`2026-12-23`), 13C Constants Swapped** *(OTA flash + on-bike verification ride pending)*  
 **Master Plan:** [master_plan.md](../master_plan.md)  
-**Target Firmware Version:** TBD *(post-`v2.3.0`; 13A provisional release)* → patch release *(13C final sweep-fitted constants)*  
+**Target Firmware Version:** `v2.4.0` *(13A provisional release)* → post-`v2.6.0` patch *(13C final sweep-fitted constants: `x_peak = 800u`, 33-pt LUT, `v_pk0 = 9.377f`, `1630u ms`)*  
 **In Scope:**
 - `cli/src/irt_cli/model/` (provisional 2014-corpus LUT fit in 13A; final 17×10 mm bench-sweep refit in 13B)
 - `firmware/emotion/` & `firmware/emotion_test/` (`mag_spec_t` dual LUT + 1-byte `magnet_type` in `mag_calibration_factors_t` + `ble_irt_admin_codec`/`ble_irt_admin` subpage `0x21` allowlist)

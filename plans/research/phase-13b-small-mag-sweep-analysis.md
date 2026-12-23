@@ -1,28 +1,41 @@
 # Phase 13B — Small-Magnet (17×10 mm) Calibration Sweep Analysis (`v2.6.0`)
 
-**Date:** 2026-12-22  
+**Dates:** 2026-12-22 (Sweep 1: `900..1600`, `10–30 mph`) & 2026-12-23 (Sweep 2: Unclamped `800..1100`, `10–25 mph`)  
 **Logs:**
-- BLE GATT JSONL (full session, strict superset): `data/bench_2026/irt-ble-log-2026-12-22_19-13-44.jsonl` *(gitignored; 26.35 min, 5,603 BLE frames)*
-- Calibration Lab 4 Hz CSV (Run 2 only): `data/bench_2026/irt-cal-small_mag_sweep-2026-12-22_19-40-00.csv` *(gitignored; 14.13 min, 3,393 rows)*
-- Morning Cross-Validation Log (same roller & PM): `data/bench_2026/irt-ant-log-2026-12-22_08-26-07.jsonl` ([Pre-Sweep Ride Analysis](phase-13b-small-mag-ride-analysis.md))
+- **Sweep 1 (Dec 22 evening, full `900..1600` + spin-downs):**
+  - BLE GATT JSONL (full session, strict superset): `data/bench_2026/irt-ble-log-2026-12-22_19-13-44.jsonl` *(gitignored; 26.35 min, 5,603 BLE frames)*
+  - Calibration Lab 4 Hz CSV (Run 2 only): `data/bench_2026/irt-cal-small_mag_sweep-2026-12-22_19-40-00.csv` *(gitignored; 14.13 min, 3,393 rows)*
+- **Sweep 2 (Dec 23 morning, unclamped `small_mag_inner_peak` `800..1100` in `LARGE_30MM` mode):**
+  - BLE GATT JSONL (phone, native workout markers): `data/irt-ble-log-2026-12-23_09-06-42.jsonl` *(gitignored; 18.82 min, 4,066 BLE frames, 57 markers)*
+  - ANT+ Packet JSONL (laptop, simultaneous `4 Hz` trainer + `4 Hz` Quarq Page `0x12`): `data/irt-ant-log-2026-12-23_08-55-52.jsonl` *(gitignored; 31.84 min, 14,309 packets; `irt-ant-log-2026-12-23_08-55-07.jsonl` is 0 B)*
+  - Calibration Lab 4 Hz CSV: `data/irt-cal-small_mag_inner_peak-2026-12-23_09-25-22.csv` *(gitignored; 17.92 min, 4,302 rows)*
+- **Out-of-Sample Cross-Validation Log (Dec 22 morning, same roller & PM):**
+  - `data/bench_2026/irt-ant-log-2026-12-22_08-26-07.jsonl` ([Pre-Sweep Ride Analysis](phase-13b-small-mag-ride-analysis.md))
 
-**Hardware & Firmware:** `v2.6.0` (`magnetType: "small"`, `servoOffset: 0` — jig-reference unit, `ca_drag: 0.015728`, `userWeight: 77.1 kg`, `bikeWeight: 9.95 kg`, `wheelSize: 2098 mm`), Quarq `AGZ40894` external reference power meter (`BLE CPS 0x1818 / 0x2A63`)  
+**Hardware & Firmware:** `v2.6.0` (`servoOffset: 0` — jig-reference unit, `ca_drag: 0.015728`, `userWeight: 77.1 kg`, `bikeWeight: 9.95 kg`, `wheelSize: 2098 mm`; `magnetType: "small"` during Sweep 1, temporarily `"large"` during Sweep 2 so `800..875` were unclamped), Quarq `AGZ40894` external reference power meter (`BLE CPS 0x1818 / 0x2A63` + `ANT+ Page 0x12`)  
 **Analysis Script:** [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py)  
-**Related Plans:** [phase-13-small-magnet-support.md](../phases/phase-13-small-magnet-support.md), [phase-16-spindown-freewheel-and-window.md](../phases/phase-16-spindown-freewheel-and-window.md), [small_mag_sweep.json](../../pwa/public/workouts/small_mag_sweep.json)
+**Related Plans:** [phase-13-small-magnet-support.md](../phases/phase-13-small-magnet-support.md), [phase-16-spindown-freewheel-and-window.md](../phases/phase-16-spindown-freewheel-and-window.md), [small_mag_sweep.json](../../pwa/public/workouts/small_mag_sweep.json), [small_mag_inner_peak.json](../../pwa/public/workouts/small_mag_inner_peak.json)
 
 ---
 
 ## Executive Summary
 
-1. **Provisional 13A LUT replaced with `3.10 W` RMSE across `900..1600` (`10–30 mph`, `71–570 W`):**
-   - Provisional `v2.6.0` (`MAG_LUT_SMALL_A10`, `v_pk0 = 8.458 m/s`, `k_gap = 0.675`) had **`44.46 W` RMSE** (`52.02 W` Mag-ON; up to **`-131.2 W`** underprediction at `servo = 900, 30 mph`).
-   - Fitting this sweep cuts steady-state error across all 59 clean holds to **`3.10 W` RMSE (`8.6 W` max)** with true `K_drag = 0.0251` (`v_pk0 = 9.588 m/s`), and **`6.86 W` RMSE** even with existing flash `ca_drag = 0.015728` untouched (**`4.58 W` RMSE** out-of-sample on the morning's 84-min ride).
-2. **Remaining Phase 13B Blocker — `800` & `850` Were Clamped to `900`, and `x_peak < 900`:**
-   - Because `magnetType` remained `"small"` throughout the session (zero `0xF0:0x67:0x21` writes), firmware clamped every `target_servo = 850` and `800` step to `actual_servo = 900`.
-   - Crucially, **`A(x)` is NOT saturated at `900`**: it climbs **`+36.7 W` (`+8.4%`)** from `950 → 900` (nearly 3× steeper than the provisional LUT's `+3.0%`). The true physical peak `x_peak` lies **inward of `900`** (likely `800–850`).
-   - **Next step:** Run one updated unclamped sweep ([small_mag_sweep.json](../../pwa/public/workouts/small_mag_sweep.json)) with `magnet_type = LARGE_30MM` temporarily selected so the servo reaches `875, 850, 825, 800`, lock `x_peak` empirically, and then cut Phase 13C.
-3. **Bonus Phase 16 (`v2.6.0`) Live Spin-Down Gate — `PASS`:**
-   - Pre-sweep BLE Admin Mag-OFF (`4000 ms`, `F_rr = 15.520 N`) and 2× freewheel-triggered Mag-ON spin-downs (`1504 ms` / `k_gap = 0.695` and `1501 ms` / `k_gap = 0.675`, `3 ms` repeatability) executed cleanly: edge-triggered Page `0x02` `Speed OK` fired at `27.0 mph`, servo stayed parked at `2000` through `29.5 mph`, engaged `1100` only after freewheel deceleration confirmed, and parked back to `2000` immediately at `4.0 m/s`.
+1. **Phase 13B Complete — Unclamped `800..1100` Sweep Proves `x_peak = 800u` (Zero Inner-Rim Droop):**
+   - Sweep 2 (`small_mag_inner_peak`, `43/43` clean holds, zero clamping across `{800, 825, 850, 875, 900, 950, 1000, 1100, 2000}`) measured strictly increasing magnetic braking all the way to **`servo = 800`** at every speed (`10, 15, 20, 25 mph`), adding **`+28.3 W` (`+6.1%`)** in eddy-current asymptote from `900 → 800` (`461.7 → 490.0 W`) with a gentle flat-top approach (`850: 98.5%`, `825: 99.5%`, `800: 100.0%`).
+   - Because the modern jig-reference unit sits `~105` ticks further inward (`x0 ≈ 1105`) than the 2014 test arm (`x0 ≈ 1210`), inner-rim droop does not occur inside `800..1600`. The locked small-magnet LUT therefore spans the full **33-point range (`800..1600`, step `25`)** with `MAG_SMALL_MAX_RES_POS = 800u`.
+2. **Stitched 102-Hold Final Fit (`Dec 22` + `Dec 23`) Cuts RMSE `44.5 W → 2.65 W`:**
+   - Simultaneous BLE (`1 Hz`) and ANT+ (`4 Hz`) captures of Sweep 2 agreed to **`-0.12 ± 1.47 W`** across all `43` holds, and inter-day repeatability between Sweep 1 and Sweep 2 was **`k_dec23 / k_dec22 = 1.011`** (`1.1%`).
+   - Stitching all **102 clean holds** (`59` from Sweep 1 `900..1500` @ `10–30 mph` + `43` from Sweep 2 `800..1100` @ `10–25 mph`) locks **`MAG_SMALL_V_PK0_MPS = 9.377f`** (`20.98 mph`), **`MAG_SMALL_MAX_RES_POS = 800u`**, **`MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1630u`**, and a strictly decreasing C²-smooth 33-point **`MAG_LUT_SMALL_A10`** (`4902..0`, min span `10`).
+   - Validation across every dataset:
+     - **102 stitched holds (physical `K_drag = 0.02625`):** **`2.65 W` RMSE** (`7.8 W` max across `71–570 W`; `2.91 W` RMSE on `4 Hz` ANT+ Sweep 2).
+     - **102 stitched holds (existing flash `ca_drag = 0.015728` untouched):** **`5.14 W` RMSE** (`5.27 W` on `4 Hz` ANT+ — nearly 2× below the `< 10 W` Phase 13C gate).
+     - **Sweep 2 4 Hz CSV settled rows (`n = 1,334`):** **`8.43 W` RMSE** (`-0.63 W` bias).
+     - **Out-of-sample 84-min ANT+ ride (`n = 1,426`, `1075..1594`, `ΔT = 0..16.5 °C`, flash `ca_drag = 0.015728`):** **`4.86 W` RMSE** at `k_gap = 1.000` (`4.27 W` at `k_opt = 0.972`).
+3. **Phase 16 (`v2.6.0`) Live Spin-Down Gate & `k_gap ≈ 1.00` Recovery — `PASS`:**
+   - Pre-sweep BLE Admin Mag-OFF (`4000 ms`, `F_rr = 15.520 N`) and 2× freewheel-triggered Mag-ON spin-downs (`1504 ms` / `k_prov = 0.695` and `1501 ms` / `k_prov = 0.675`, `3 ms` repeatability) executed cleanly on hardware.
+   - Re-evaluating those exact two hardware spin-downs with the locked Phase 13C LUT (`A(1100) = 252.0 W`, `v_pk0 = 9.377 m/s`) yields **`k_gap = 0.977`** (cold) and **`0.949`** (warm), and simulated `v2.6.0` 2-band `{8.0, 6.0, 4.0}` recovery centers at **`k_gap = 1.007`** with **`1.98%` band spread** (vs `15%` firmware limit).
+4. **Phase 13C Data-Only Swap Propagated:**
+   - Locked constants propagated in lockstep across firmware (`magnet.h`/`.c`), PWA (`magnetServoModel.ts`, `SpinDownCalibrationCard.tsx` `<= 1725 ms` v2 Mag-ON threshold, `SettingsReferenceCard.tsx`, `App.tsx`), and CLI (`fitted_params.json`, `models.py`). Ready for OTA flash + on-bike verification ride.
 
 ---
 
@@ -132,12 +145,80 @@ Comparing smooth 29-pt generalized-logistic LUT candidates (`900..1600`, step `2
 
 ---
 
-## 5. Next Steps to Close Phase 13B → Phase 13C
+## 5. Sweep 2 (2026-12-23) — Unclamped `800..1100` Inner-Rim Peak & Final Stitched Fit
 
-1. **Run updated [small_mag_sweep.json](../../pwa/public/workouts/small_mag_sweep.json) unclamped (`magnet_type = LARGE_30MM`):**
-   - Temporarily switch `magnet_type` to `LARGE_30MM` before starting so firmware allows `servo = 875, 850, 825, 800` without clamping to `900`.
-   - Updated workout adds speed-triggered Mag-OFF `spinup` transitions before each `20 / 25 / 30 mph` block (no more accelerating during timed holds), slightly longer steady holds (`15 s` at 10–20 mph, `12 s` at 25 mph, `10 s` at 30 mph starting at speed), and 25-tick resolution across `800..900` (`875` & `825` at 15 and 20 mph).
-   - **Transport note:** BLE is fully valid for locking the steady-state `800..1500` LUT / `x_peak` / `v_pk0` fit (and for running on-device `v2.6.0` spin-downs via BLE Admin), since [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py) strictly excludes `coastdown` steps. Record over **ANT+ USB (`4 Hz`)** instead if you also want to analyze offline coastdown deceleration curves (`K_drag`, `M_eff`, or hot-vs-cold coastdown timing).
-   - Switch `magnet_type` back to `SMALL_17MM` afterward.
-2. **Re-run [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py)** on the unclamped `.jsonl` log to lock final `x_peak` (`800..900`), `MAG_LUT_SMALL_A10`, `MAG_SMALL_V_PK0_MPS`, and `MAG_SMALL_TARGET_TIME_MAG_ON_MS`.
-3. **Execute Phase 13C (data-only swap)** across `magnet.c/.h`, `pwa/src/model/magnetServoModel.ts`, and `cli/src/irt_cli/model/`, followed by Mag-OFF + Mag-ON spin-down (`k_gap ≈ 1.00`) and a 10–15 min PM-paired verification ride (`RMSE < 10 W`).
+### 5.1 Transport Integrity & BLE vs. 4 Hz ANT+ Cross-Check
+
+On 2026-12-23, [small_mag_inner_peak.json](../../pwa/public/workouts/small_mag_inner_peak.json) was ridden with `magnetType = "large"` (`servoOffset = 0`, `v2.6.0`) and recorded simultaneously on phone BLE (`irt-ble-log-2026-12-23_09-06-42.jsonl`, native markers + `~2 Hz` Quarq `0x2A63`) and laptop ANT+ (`irt-ant-log-2026-12-23_08-55-52.jsonl`, `4 Hz` trainer + `4 Hz` Quarq `Page 0x12`, clock offset `ant_wall - ble_wall = +1.640 s`, speed RMSE `0.0503 m/s`).
+
+- **Zero clamping:** All `43/43` extracted holds met `|dv/dt| <= 0.15 m/s²` (`0` rushed holds thanks to dedicated Mag-OFF `spinup` steps) and `actual_servo == target_servo` across `{800, 825, 850, 875, 900, 950, 1000, 1100, 2000}`.
+- **BLE vs. 4 Hz ANT+ agreement (`n = 43` holds):**
+  - Speed difference (`ANT − BLE`): `+0.0018 ± 0.0198 m/s`
+  - Crank-torque PM difference (`ANT − BLE`): `-0.21 ± 1.24 W`
+  - Inertia-corrected steady power difference (`ANT − BLE`): **`-0.12 ± 1.47 W`**
+- **Inner-rim power monotonicity (zero droop down to `800`):**
+
+| Servo | 10 mph (`P_ss` ANT / BLE) | 15 mph (`P_ss` ANT / BLE) | 20 mph (`P_ss` ANT / BLE) | 25 mph (`P_ss` ANT / BLE) | Stitched $A(x)$ | % of Peak |
+|---:|---:|---:|---:|---:|---:|---:|
+| **800** | `162.1 / 161.9 W` | `269.3 / 269.5 W` | `365.5 / 367.0 W` | `469.4 / 466.3 W` | **490.0 W** | **100.0%** |
+| **825** | `161.4 / 161.2 W` | `266.9 / 266.6 W` | `352.9 / 357.0 W` | — | **487.3 W** | **99.5%** |
+| **850** | `160.6 / 161.4 W` | `266.5 / 265.4 W` | `363.7 / 363.2 W` | `461.4 / 458.3 W` | **482.5 W** | **98.5%** |
+| **875** | `158.1 / 158.2 W` | `264.0 / 262.9 W` | `357.8 / 358.8 W` | — | **471.8 W** | **96.3%** |
+| **900** | `154.7 / 154.6 W` | `259.4 / 259.0 W` | `357.4 / 354.4 W` | `449.3 / 449.6 W` | **461.7 W** | **94.2%** |
+| **950** | `146.2 / 147.1 W` | `248.6 / 248.8 W` | `344.1 / 342.9 W` | — | **425.6 W** | **86.9%** |
+| **1000** | — | — | — | — | **377.9 W** | **77.1%** |
+| **1100** | — | — | — | — | **251.7 W** | **51.4%** |
+| **1200** | — | — | — | — | **143.9 W** | **29.4%** |
+| **1300** | — | — | — | — | **52.2 W** | **10.7%** |
+| **1400** | — | — | — | — | **15.6 W** | **3.2%** |
+| **1500** | — | — | — | — | **4.8 W** | **1.0%** |
+
+### 5.2 Stitched 102-Hold Joint Fit & LUT Parameterization Bake-Off
+
+Because Sweep 2 only covered `800..1100` (`10–25 mph`), fitting Sweep 2 alone leaves the `1200..1500` tail unanchored and couples `(A, v_pk0)`. Jointly stitching **Sweep 1 (`59` holds, `900..1500`, `10–30 mph`) + Sweep 2 (`43` holds, `800..1100`, `10–25 mph`) = `102` clean holds** with per-session `F_rr(t)` and thermal ODEs and shared `(K_drag, v_pk0, A(x))` yields:
+- **Inter-day repeatability:** Free relative session scale `k_dec23 / k_dec22 = 1.0113` (BLE) / `1.0182` (ANT+); locking `k_sess = 1.0` changes RMSE by only `0.02–0.04 W`.
+- **Stitched physical parameters:** `K_drag = 0.026253 N·s²/m²` (`0.026427` on ANT+), **`v_pk0 = 9.377 m/s`** (`20.98 mph`; `9.338 m/s` on ANT+, `0.4%` delta), raw knot RMSE **`2.64 W`** (`2.85 W` ANT+).
+- **Why C²-smooth monotone LUT beats 4-parameter generalized logistic:** On the full 12-knot `800..1500` curve, a 4-parameter logistic slightly overshoots `1100` (`+6.0 W`) and undershoots `1200` (`-9.1 W`), raising Sweep RMSE from `2.65 → 3.00 W` and out-of-sample 84-min ride RMSE (`1075..1594`) from `4.86 → 5.38 W`. A C²-regularized strictly decreasing 33-point LUT (`λ₂ = 0.35, λ₃ = 0.20`) preserves a **strictly unimodal first derivative** (`d1` smoothly peaks at `-32.5 W / 25 ticks` around `1050..1075` and tapers cleanly to `-1.0 W / 25 ticks` at `1575..1600`) while matching every measured knot within `0.8 W`:
+
+| LUT Parameterization (`800..1600`, 33 pts) | Stitched 102 Holds (Phys `K`) | Stitched 102 Holds (Flash `K=.0157`) | Dec 23 CSV (`n=1,334`, FwK) | 84-Min Ride (`n=1,426`, FwK `k=1 / k_opt`) | Mag-ON `1100` RK4 / 2-Band `k_gap` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 4-param Generalized Logistic | `3.00 W` (max `10.1 W`) | `5.45 W` | `8.60 W` | `5.38 W` / `5.00 W` (`k=0.976`) | `1613 ms` · `k=0.984` (`2.0%` spread) |
+| **Locked C² Smooth Monotone (`v_pk0 = 9.377`)** | **`2.65 W` (max `7.8 W`)** *(ANT: `2.91 W`)* | **`5.14 W`** *(ANT: `5.27 W`)* | **`8.43 W`** *(`-0.63 W` bias)* | **`4.86 W` / `4.27 W`** (`k=0.972`) | **`1629 ms → 1630 ms` · `k=1.007` (`1.98%` spread)** |
+
+### 5.3 Stitched Residual Matrix (`Pred − Obs`, W — Locked LUT, Physical `K = 0.02625`, `n = 102`)
+
+| Servo | 10 mph | 15 mph | 20 mph | 25 mph | 30 mph |
+|---:|---:|---:|---:|---:|---:|
+| **800** | `-5.3` | `+1.6` | `+1.7` | `-0.4` | — |
+| **825** | `-5.3` | `-0.7` | `+2.6` | — | — |
+| **850** | `-5.4` | `+0.8` | `+2.2` | `-1.3` | — |
+| **875** | `-3.8` | `+1.0` | `+1.4` | — | — |
+| **900** | `-2.7` | `+0.8` | `+3.0` | `-0.2` | `-3.2` |
+| **950** | `-2.2` | `+1.0` | `+0.0` | `+0.8` | — |
+| **1000** | `-0.9` | `-0.4` | `+2.5` | `-3.7` | — |
+| **1100** | `-1.1` | `+2.1` | `+0.7` | `-2.1` | — |
+| **1200** | `+0.8` | `+2.8` | `+3.5` | `-4.9` | — |
+| **1300** | `-1.3` | `-1.5` | `-2.6` | `+4.5` | `-0.4` |
+| **1400** | — | `-3.1` | `-1.0` | `+3.8` | — |
+| **1500** | — | `-0.6` | `-2.9` | `+2.9` | — |
+| **2000** | `+1.0` | `-0.0` | `-1.6` | `+2.6` | — |
+
+### 5.4 Final Locked Phase 13C Constants (Firmware, PWA & CLI Parity)
+
+- **`MAG_SMALL_MAX_RES_POS`:** `800u` *(33-point full range `800..1600`, step `25`, matching Large 30 mm)*
+- **`MAG_SMALL_V_PK0_MPS`:** `9.377f` m/s (`20.98 mph`)
+- **`MAG_SMALL_TARGET_TIME_MAG_ON_MS`:** `1630u` ms *(nominal RK4 `8.0 → 4.0 m/s` @ `1100`, `k_gap = 1.0`, `F_rr = 15.018 N`, `K_drag = 0.015728`, `M_eff = 11.2 kg`)*
+  - *PWA note:* `SpinDownCalibrationCard.tsx` `inferSpinDownV2FromTargetTimeMs()` threshold updated from `<= 1600` to `<= 1725` ms so Phase 16 v2 Mag-ON targets (`1140 / 1380 / 1630 ms`) remain cleanly separated from legacy `2.0 m/s`-floor targets (`1830 / 2230 / 2360 ms`).
+- **`MAG_LUT_SMALL_A10[33]` (`800..1600`, step `25`, `×10`, strictly decreasing, min span `10`):**
+  ```c
+  4902u, 4873u, 4818u, 4726u, 4611u, 4453u, 4258u, 4034u, 3775u, 3480u, 3161u,
+  2836u, 2520u, 2227u, 1954u, 1692u, 1436u, 1180u,  935u,  712u,  525u,  382u,
+   279u,  207u,  155u,  117u,   88u,   65u,   48u,   34u,   21u,   10u,    0u
+  ```
+- **Standard resistance levels:** Because `x_peak = 800u` and `A(1300) = 52.5 W (10.7%)`, `A(1200) = 143.6 W (29.3%)`, `A(1100) = 252.0 W (51.4%)`, `A(1000) = 377.5 W (77.0%)`, `A(900) = 461.1 W (94.1%)`, `A(800) = 490.2 W (100.0%)`, the factory 7-level preset `[2000, 1300, 1200, 1100, 1000, 900, 800]` spans the small magnet's useful range cleanly without needing a separate `900`-clamped preset.
+
+### 5.5 Phase 13C On-Roller Verification Checklist (After OTA Flash)
+
+1. Flash the Phase 13C release build onto the 17×10 mm roller and confirm `magnet_type = SMALL_17MM` (`0xF5` reports `v_pk0 = 9.377 m/s`, `magnetType = small`).
+2. Run a Phase 16 Mag-OFF + Mag-ON spin-down calibration and confirm `k_gap` converges near **`1.00`** (`gap_offset ≈ 0 ± 50`).
+3. Ride a 10–15 min PM-paired verification ride across low/mid/max resistance (`800..1500`) and ERG targets (`RMSE < 10 W`, clean `TARGET_SPEED_TOO_LOW` clamping at `800`).

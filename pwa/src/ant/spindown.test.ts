@@ -145,7 +145,7 @@ describe('FE-C Page 0x02 Calibration In Progress decoder', () => {
       targetSpinDownTimeMs: 1140,
     });
 
-    // Mag-ON Small v2.6.0: 12070 mm/s (0x2F26 -> 26 2F), 1380 ms (0x0564 -> 64 05)
+    // Mag-ON Small v2.6.0 provisional: 12070 mm/s (0x2F26 -> 26 2F), 1380 ms (0x0564 -> 64 05)
     const magOnSmallCoast = decodeFecCalibrationProgress([
       0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x64, 0x05,
     ]);
@@ -157,6 +157,20 @@ describe('FE-C Page 0x02 Calibration In Progress decoder', () => {
       temperatureC: 20.0,
       targetSpeedMps: 12.07,
       targetSpinDownTimeMs: 1380,
+    });
+
+    // Mag-ON Small Phase 13C final: 12070 mm/s (0x2F26 -> 26 2F), 1630 ms (0x065E -> 5E 06)
+    const magOnSmallFinalCoast = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x5e, 0x06,
+    ]);
+    expect(magOnSmallFinalCoast).toEqual({
+      zeroOffsetPending: false,
+      spinDownPending: true,
+      temperatureCondition: 'ok',
+      speedCondition: 'ok',
+      temperatureC: 20.0,
+      targetSpeedMps: 12.07,
+      targetSpinDownTimeMs: 1630,
     });
   });
 

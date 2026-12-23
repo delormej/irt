@@ -1,9 +1,53 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.6.0 down to 1.15.6 (newest first)
+Releases covered: 2.6.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.6.1  (2026-12-23)  [Phase 13C: Final 17x10 mm Small-Magnet Constants]
+--------------------------------------------------------------------------------
+Changed
+  - Phase 13B / 13C — Replaced provisional 2014-corpus small-magnet (`17x10 mm`)
+    eddy-current constants with the final stitched bench-sweep fit across
+    firmware, PWA, and CLI (`libraries/magnet.h`, `libraries/magnet.c`):
+      * Expanded `MAG_LUT_SMALL_A10` from 29 to 33 points (`800..1600`, step 25,
+        `4902u..0u`, strictly decreasing, min span `10`) and lowered
+        `MAG_SMALL_MAX_RES_POS` from `900u` to `800u` after unclamped Phase 13B
+        sweeps (`102` clean holds across Dec 22 `900..1500` @ `10–30 mph` and
+        Dec 23 `800..1100` @ `10–25 mph`, verified across BLE and `4 Hz` ANT+)
+        confirmed monotonic braking all the way to `800` (`+6.1%` over `900`,
+        zero inner-rim droop).
+      * Updated cold rollover speed `MAG_SMALL_V_PK0_MPS` from `8.458f` to
+        `9.377f` m/s (`20.98 mph`) and Phase 16 Mag-ON `1100` (`8.0 -> 4.0 m/s`)
+        cold spin-down hint `MAG_SMALL_TARGET_TIME_MAG_ON_MS` from `1380u` to
+        `1630u` ms (stitched RMSE `2.65 W` physical / `5.14 W` flash `K_drag`,
+        `4.86 W` out-of-sample 84-min ANT+ ride at `k_gap = 1.000`, `k_gap =
+        1.007` simulated 2-band recovery with `1.98%` spread).
+      * Note for rollers upgrading from `v2.4.0`–`v2.6.0` with `SMALL_17MM`
+        already stored in flash: re-select `Small (17 mm)` once (`0xF0:0x67:0x21`)
+        to refresh persisted flash `v_pk0` from `8.458` to `9.377 m/s`, then run
+        a Mag-ON spin-down so `k_gap` re-centers near `1.00`.
+  - Synchronized PWA (`magnetServoModel.ts`, `SpinDownCalibrationCard.tsx`
+    `<= 1725 ms` v2 Mag-ON threshold, `SettingsReferenceCard.tsx`, `App.tsx`)
+    and CLI (`fitted_params.json` `small_magnet` block, `models.py`,
+    `analyze_small_mag_ride.py`) with bit-for-bit LUT/spec parity.
+
+Verification & Artifacts
+  - Release `.bin`: `51,056 B` (`+0 B` vs `2.6.0`'s `51,056 B` — LTO folded the
+    now-identical `800u`/`33u` bounds to offset `+8 B` LUT data; `.zip`:
+    `51,559 B`; `70,800 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `760 B` (`+0 B` vs `2.6.0`'s `760 B`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `173/173` CuTest passing; `379/379` PWA Vitest + `vite build`
+    clean; `73/73` CLI pytest passing; clean debug build passing, clean release
+    restored in `_build/`.
+  - Live hardware smoke test: `PASS` on roller `CE:77:86:CE:D0:FD` via
+    `smoke_test_roller.py --expect-fw 2.6.1 --test-dfu-trigger` (ANT+ `0x51` &
+    BLE DIS `0x2A26` = `2.6.1`, all 6 GATT services, FTMS `0x13`/`0x14` + live
+    `0x2AD2`, Admin `0x46` allowlist & `ERR_BUSY_CAL` guards, buttonless
+    `0xF0:0x64` DFU `ACK_OK` + reflash, ANT+ coexistence intact, `0xF4`
+    `last_err == 0x0000`).
 
 --------------------------------------------------------------------------------
 Version 2.6.0  (2026-12-22)  [Phase 16: Freewheel-Triggered Mag-ON & Stability Floor]

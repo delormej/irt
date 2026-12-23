@@ -133,16 +133,16 @@ describe('buildMoveServoPayloads', () => {
     expect(simParkSteps[1].payload[1]).toBe(IrtCommand.SET_SERVO);
   });
 
-  it('computes Basic Resistance exit % over 1600..900 for small magnet', () => {
-    // 1250 is halfway between 1600 (0%) and 900 (100%) => 50% (raw = 100)
-    const midSmall = buildMoveServoPayloads(1250, 2, 'small');
+  it('computes Basic Resistance exit % over 1600..800 for small magnet', () => {
+    // 1200 is halfway between 1600 (0%) and 800 (100%) => 50% (raw = 100)
+    const midSmall = buildMoveServoPayloads(1200, 2, 'small');
     expect(midSmall).toHaveLength(2);
     expect(midSmall[0].payload[0]).toBe(AntPage.BASIC_RESISTANCE);
     expect(midSmall[0].payload[7]).toBe(100);
 
-    // 900 and 800 both map to 100% (raw = 200) on small magnet
-    expect(buildMoveServoPayloads(900, 2, 'small')[0].payload[7]).toBe(200);
-    expect(buildMoveServoPayloads(800, 3, 'small')[0].payload[7]).toBe(200);
+    // 800 and below map to 100% (raw = 200) on small magnet
+    expect(buildMoveServoPayloads(800, 2, 'small')[0].payload[7]).toBe(200);
+    expect(buildMoveServoPayloads(750, 3, 'small')[0].payload[7]).toBe(200);
   });
 });
 
@@ -202,12 +202,16 @@ describe('Spin-down calibration hook helpers', () => {
     ]); // 1140 ms (v2.6.0 Large)
     const magOnV260SmallProg = decodeFecCalibrationProgress([
       0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x64, 0x05,
-    ]); // 1380 ms (v2.6.0 Small)
+    ]); // 1380 ms (v2.6.0 provisional Small)
+    const magOn13cSmallProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x5e, 0x06,
+    ]); // 1630 ms (Phase 13C final Small)
 
     expect(getPostSpinDownRefreshPage(pass, 'mag_off', magOffProg)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(pass, 'mag_on', magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV260LargeProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV260SmallProg)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOn13cSmallProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV210Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOffV260Prog)).toBe(AntPage.IRT_SETTINGS);
@@ -219,7 +223,8 @@ describe('Spin-down calibration hook helpers', () => {
 
   it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 3000 ms => mag_on)', () => {
     const magOnV260Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x74, 0x04]); // 1140 ms (v2.6.0 Large)
-    const magOnV260Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x64, 0x05]); // 1380 ms (v2.6.0 Small)
+    const magOnV260Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x64, 0x05]); // 1380 ms (v2.6.0 provisional Small)
+    const magOn13cSmall = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x5e, 0x06]); // 1630 ms (Phase 13C final Small)
     const magOnV211Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x26, 0x07]); // 1830 ms (v2.1.1–v2.5.1 Large)
     const magOnV250Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xb6, 0x08]); // 2230 ms (v2.5.x Small)
     const magOnV210 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x38, 0x09]); // 2360 ms (v2.1.0)
@@ -231,6 +236,7 @@ describe('Spin-down calibration hook helpers', () => {
 
     expect(inferSpinDownModeFromProgress(magOnV260Large)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV260Small)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOn13cSmall)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV211Large)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV250Small)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV210)).toBe('mag_on');

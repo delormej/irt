@@ -4438,10 +4438,11 @@ export function App() {
                         </div>
                       </div>
                       <span className="md-muted" style={{ fontSize: '0.76rem' }}>
-                        Recommended small-magnet levels:{' '}
-                        <code>2000, 1400, 1300, 1200, 1100, 1000, 900</code> (persisting custom{' '}
-                        <code>servo_positions_t</code> requires a future firmware write command;
-                        runtime servo clamping to <code>900</code> keeps factory levels safe).
+                        Standard resistance levels:{' '}
+                        <code>2000, 1300, 1200, 1100, 1000, 900, 800</code> span 11%–100% of
+                        small-magnet braking cleanly across the full <code>800..1600</code> LUT
+                        (switching magnet type leaves saved <code>servo_positions_t</code>{' '}
+                        untouched).
                       </span>
                       {fecGapErr && <span className="md-field-error">{fecGapErr}</span>}
                     </fieldset>
