@@ -4601,6 +4601,55 @@ fieldset.md-field-group:disabled {
   margin-left: auto;
 }
 
+@media (max-width: 599px) {
+  .md-cal-controls {
+    gap: 8px;
+    align-items: center;
+  }
+
+  .md-cal-controls > .md-btn {
+    order: 4;
+  }
+
+  .md-cal-controls .md-btn.lg {
+    padding: 0 14px;
+    font-size: 0.875rem;
+  }
+
+  .md-cal-controls .md-cal-start-btn {
+    order: 1;
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .md-cal-controls .md-cal-primary-action {
+    order: 1;
+  }
+
+  .md-cal-controls .md-cal-secondary-action {
+    order: 2;
+  }
+
+  .md-cal-controls .md-cal-start-btn-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .md-cal-controls .md-cal-fullscreen-btn {
+    order: 3;
+    width: 48px;
+    min-width: 48px;
+    height: 48px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .md-cal-controls .md-cal-fullscreen-label {
+    display: none;
+  }
+}
+
 .md-cal-session-card:fullscreen,
 .md-cal-session-card.is-fullscreen {
   width: 100vw;

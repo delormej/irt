@@ -1743,7 +1743,7 @@ export function CalibrationLabView({
           {!isSessionActive ? (
             <button
               type="button"
-              className="md-btn md-btn-filled lg"
+              className="md-btn md-btn-filled lg md-cal-start-btn"
               onClick={() => void handleStart()}
               disabled={
                 busy ||
@@ -1755,27 +1755,33 @@ export function CalibrationLabView({
               }
             >
               <PlayIcon size={20} />
-              {preparingSession
-                ? 'Preparing Roller…'
-                : !selectedProtocol
-                  ? loadingShipped
-                    ? 'Loading Workouts…'
-                    : 'No Workout Selected'
-                  : session.status === 'completed' || session.status === 'aborted'
-                    ? `Restart ${selectedProtocol.shortName}`
-                    : `Start ${selectedProtocol.shortName}`}
+              <span className="md-cal-start-btn-label">
+                {preparingSession
+                  ? 'Preparing Roller…'
+                  : !selectedProtocol
+                    ? loadingShipped
+                      ? 'Loading Workouts…'
+                      : 'No Workout Selected'
+                    : session.status === 'completed' || session.status === 'aborted'
+                      ? `Restart ${selectedProtocol.shortName}`
+                      : `Start ${selectedProtocol.shortName}`}
+              </span>
             </button>
           ) : (
             <>
               <button
                 type="button"
-                className="md-btn md-btn-filled lg"
+                className="md-btn md-btn-filled lg md-cal-primary-action"
                 onClick={handlePauseResume}
               >
                 {session.status === 'running' ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
                 {session.status === 'running' ? 'Pause' : 'Resume'}
               </button>
-              <button type="button" className="md-btn md-btn-tonal lg" onClick={handleNext}>
+              <button
+                type="button"
+                className="md-btn md-btn-tonal lg md-cal-secondary-action"
+                onClick={handleNext}
+              >
                 <SkipNextIcon size={20} />
                 Next Step
               </button>
@@ -1827,6 +1833,7 @@ export function CalibrationLabView({
               className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-fullscreen-btn`}
               onClick={() => void handleToggleFullscreen()}
               aria-pressed={isFullscreen}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
               title={
                 isFullscreen
                   ? 'Exit fullscreen calibration cockpit (Esc)'
@@ -1834,7 +1841,9 @@ export function CalibrationLabView({
               }
             >
               {isFullscreen ? <FullscreenExitIcon size={18} /> : <FullscreenIcon size={18} />}
-              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              <span className="md-cal-fullscreen-label">
+                {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              </span>
             </button>
           </div>
 
