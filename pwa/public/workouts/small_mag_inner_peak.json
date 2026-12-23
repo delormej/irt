@@ -1,0 +1,554 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "small_mag_inner_peak",
+  "name": "Phase 13B Small-Magnet Inner-Rim Peak Test (Unclamped 800–1100)",
+  "shortName": "13B Inner Peak",
+  "description": "Targeted unclamped follow-up (~18 min; ~12 min if skipping warm-up & 25 mph) covering Mag-OFF baselines (10–25 mph) plus full 25-tick inner-rim holds (800, 825, 850, 875, 900, 950, 1000, 1100) at 10, 15, 20 mph and optional 25 mph checks, with speed-triggered Mag-OFF ramp-ups before every speed jump. IMPORTANT: Temporarily set magnet_type = LARGE_30MM before riding so 800–875 are not clamped to 900; switch back to SMALL_17MM afterward.",
+  "purpose": "Measures the unclamped 800–875 inner-rim eddy-current peak and droop for the 17×10 mm magnet while anchoring onto 900–1100 and Mag-OFF baselines to stitch cleanly onto the full Phase 13B sweep.",
+  "defaults": {
+    "standaloneRollerPm": true,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "tire_warmup",
+      "phase": "hold",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 2,
+      "durationSec": 180,
+      "cues": [
+        {
+          "offsetSec": 1,
+          "text": "IMPORTANT: SET MAGNET TYPE TO LARGE_30MM SO 800–875 ARE NOT CLAMPED TO 900"
+        },
+        {
+          "offsetSec": 15,
+          "text": "CONFIRM EXTERNAL PM IS PAIRED & LOGGING — PRESS NEXT STEP TO SKIP WARM-UP IF TIRES ARE ALREADY WARM"
+        }
+      ]
+    },
+    {
+      "id": "prep_10mph_off",
+      "phase": "rest",
+      "title": "Settle at 10 mph · Mag OFF",
+      "instruction": "SETTLE AT 10 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 2,
+      "durationSec": 10
+    },
+    {
+      "id": "mag_off_hold_10mph",
+      "phase": "hold",
+      "title": "Mag OFF Baseline · 10 mph",
+      "instruction": "HOLD 10 MPH STEADY (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "ramp_15mph_off",
+      "phase": "spinup",
+      "title": "Ramp to 15 mph · Mag OFF",
+      "instruction": "SPIN UP TO 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 14.5
+    },
+    {
+      "id": "mag_off_hold_15mph",
+      "phase": "hold",
+      "title": "Mag OFF Baseline · 15 mph",
+      "instruction": "HOLD 15 MPH STEADY (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "ramp_20mph_off",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
+    },
+    {
+      "id": "mag_off_hold_20mph",
+      "phase": "hold",
+      "title": "Mag OFF Baseline · 20 mph",
+      "instruction": "HOLD 20 MPH STEADY (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "ramp_25mph_off",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
+    },
+    {
+      "id": "mag_off_hold_25mph",
+      "phase": "hold",
+      "title": "Mag OFF Baseline · 25 mph",
+      "instruction": "HOLD 25 MPH STEADY (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "settle_10mph",
+      "phase": "rest",
+      "title": "Settle at 10 mph · Mag OFF",
+      "instruction": "EASE DOWN TO 10 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 2,
+      "durationSec": 20
+    },
+    {
+      "id": "servo_1100_mph_10",
+      "phase": "hold",
+      "title": "Servo 1100 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_1000_mph_10",
+      "phase": "hold",
+      "title": "Servo 1000 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 1000,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_950_mph_10",
+      "phase": "hold",
+      "title": "Servo 950 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 950,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_900_mph_10",
+      "phase": "hold",
+      "title": "Servo 900 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_10",
+      "phase": "hold",
+      "title": "Servo 875 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_850_mph_10",
+      "phase": "hold",
+      "title": "Servo 850 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 850,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_10",
+      "phase": "hold",
+      "title": "Servo 825 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_800_mph_10",
+      "phase": "hold",
+      "title": "Servo 800 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 800,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_before_15mph",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 2,
+      "durationSec": 25
+    },
+    {
+      "id": "ramp_15mph_a",
+      "phase": "spinup",
+      "title": "Ramp to 15 mph · Mag OFF",
+      "instruction": "SPIN UP TO 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 14.5
+    },
+    {
+      "id": "servo_1000_mph_15",
+      "phase": "hold",
+      "title": "Servo 1000 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1000,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_850_mph_15",
+      "phase": "hold",
+      "title": "Servo 850 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 850,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_950_mph_15",
+      "phase": "hold",
+      "title": "Servo 950 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 950,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_800_mph_15",
+      "phase": "hold",
+      "title": "Servo 800 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 800,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_mid_15mph",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 2,
+      "durationSec": 25
+    },
+    {
+      "id": "ramp_15mph_b",
+      "phase": "spinup",
+      "title": "Ramp to 15 mph · Mag OFF",
+      "instruction": "SPIN UP TO 15 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 14.5
+    },
+    {
+      "id": "servo_1100_mph_15",
+      "phase": "hold",
+      "title": "Servo 1100 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_15",
+      "phase": "hold",
+      "title": "Servo 875 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_900_mph_15",
+      "phase": "hold",
+      "title": "Servo 900 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_15",
+      "phase": "hold",
+      "title": "Servo 825 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_before_20mph_a",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 30
+    },
+    {
+      "id": "ramp_20mph_a",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
+    },
+    {
+      "id": "servo_1000_mph_20",
+      "phase": "hold",
+      "title": "Servo 1000 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1000,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_900_mph_20",
+      "phase": "hold",
+      "title": "Servo 900 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_850_mph_20",
+      "phase": "hold",
+      "title": "Servo 850 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 850,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_before_20mph_b",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_20mph_b",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
+    },
+    {
+      "id": "servo_950_mph_20",
+      "phase": "hold",
+      "title": "Servo 950 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 950,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_20",
+      "phase": "hold",
+      "title": "Servo 875 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_800_mph_20",
+      "phase": "hold",
+      "title": "Servo 800 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 800,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_before_20mph_c",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_20mph_c",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
+    },
+    {
+      "id": "servo_1100_mph_20",
+      "phase": "hold",
+      "title": "Servo 1100 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 1100,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_20",
+      "phase": "hold",
+      "title": "Servo 825 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
+    },
+    {
+      "id": "cool_before_25mph_900",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 40,
+      "cues": [
+        {
+          "offsetSec": 5,
+          "text": "OPTIONAL 25 MPH CHECKS NEXT (900, 850, 800) — SKIP TO COOL-DOWN IF LEGS ARE COOKED"
+        }
+      ]
+    },
+    {
+      "id": "ramp_25mph_900",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
+    },
+    {
+      "id": "servo_900_mph_25",
+      "phase": "hold",
+      "title": "Servo 900 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 900,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 12
+    },
+    {
+      "id": "cool_before_25mph_850",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 40
+    },
+    {
+      "id": "ramp_25mph_850",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
+    },
+    {
+      "id": "servo_850_mph_25",
+      "phase": "hold",
+      "title": "Servo 850 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 850,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 12
+    },
+    {
+      "id": "cool_before_25mph_800",
+      "phase": "rest",
+      "title": "Drum Cool & Easy Spin",
+      "instruction": "EASY SPIN 14 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetSpeedMph": 14,
+      "speedToleranceMph": 3,
+      "durationSec": 40
+    },
+    {
+      "id": "ramp_25mph_800",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
+    },
+    {
+      "id": "servo_800_mph_25",
+      "phase": "hold",
+      "title": "Servo 800 · 25 mph",
+      "instruction": "HOLD 25 MPH",
+      "targetServo": 800,
+      "targetSpeedMph": 25,
+      "speedToleranceMph": 1.5,
+      "durationSec": 12
+    },
+    {
+      "id": "cooldown",
+      "phase": "cooldown",
+      "title": "Cool-Down · Magnet Parked",
+      "instruction": "EASY COOL-DOWN SPIN",
+      "targetServo": 2000,
+      "targetSpeedMph": 12,
+      "speedToleranceMph": 3,
+      "durationSec": 60,
+      "cues": [
+        {
+          "offsetSec": 5,
+          "text": "SWITCH MAGNET TYPE BACK TO SMALL_17MM WHEN DONE"
+        }
+      ]
+    }
+  ]
+}

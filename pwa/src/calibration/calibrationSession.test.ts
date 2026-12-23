@@ -199,6 +199,58 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     }
   });
 
+  it('validates importable small_mag_inner_peak.json with unclamped 800..1100 holds and Mag-OFF ramps before every speed jump', () => {
+    const raw = readRepoFileSync('public/workouts/small_mag_inner_peak.json');
+    const proto = parseWorkoutJson(raw, {
+      defaultId: 'small_mag_inner_peak',
+      sourceFormat: 'json',
+    });
+    expect(proto.id).toBe('small_mag_inner_peak');
+    expect(proto.steps[0].id).toBe('tire_warmup');
+
+    // Full 25-tick 800..900 plus 950/1000/1100 anchors at 10, 15, and 20 mph
+    for (const mph of [10, 15, 20]) {
+      const servosAtSpeed = new Set(
+        proto.steps
+          .filter(
+            (s) =>
+              s.phase === 'hold' &&
+              s.targetSpeedMph === mph &&
+              s.targetServo !== undefined &&
+              s.targetServo < 1600,
+          )
+          .map((s) => s.targetServo),
+      );
+      for (const sv of [800, 825, 850, 875, 900, 950, 1000, 1100]) {
+        expect(servosAtSpeed.has(sv)).toBe(true);
+      }
+    }
+
+    // Every ramp_* step is a speed-triggered Mag-OFF spinup immediately before a hold
+    const rampIds = proto.steps
+      .filter((s) => s.phase === 'spinup' && s.id.startsWith('ramp_'))
+      .map((s) => s.id);
+    expect(rampIds).toEqual([
+      'ramp_15mph_off',
+      'ramp_20mph_off',
+      'ramp_25mph_off',
+      'ramp_15mph_a',
+      'ramp_15mph_b',
+      'ramp_20mph_a',
+      'ramp_20mph_b',
+      'ramp_20mph_c',
+      'ramp_25mph_900',
+      'ramp_25mph_850',
+      'ramp_25mph_800',
+    ]);
+    for (const id of rampIds) {
+      const idx = proto.steps.findIndex((s) => s.id === id);
+      expect(proto.steps[idx].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);
+      expect(proto.steps[idx].targetMinSpeedMph).toBeGreaterThanOrEqual(14.5);
+      expect(proto.steps[idx + 1]?.phase).toBe('hold');
+    }
+  });
+
   it('defines sprints protocol with 5-min tire warm-up and 3x (15s steady -> 5s sprint -> 10s coast) at servo 1100', () => {
     const proto = loadShippedProtocol('sprints');
     expect(proto.steps).toHaveLength(10);
