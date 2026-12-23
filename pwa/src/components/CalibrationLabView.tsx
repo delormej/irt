@@ -71,6 +71,9 @@ import {
   PlayIcon,
   ReplayIcon,
   ScienceIcon,
+  ScreenLockLandscapeIcon,
+  ScreenLockPortraitIcon,
+  ScreenRotationIcon,
   ShareIcon,
   SkipNextIcon,
   StopIcon,
@@ -78,6 +81,10 @@ import {
   WarningIcon,
 } from './m3/Icons';
 import { MdSwitch } from './m3/MdSwitch';
+import {
+  getOrientationLockLabel,
+  useFullscreenOrientation,
+} from '../hooks/useFullscreenOrientation';
 
 const SAMPLE_INTERVAL_MS = 250; // 4 Hz synchronized telemetry sampling
 
@@ -320,9 +327,6 @@ export function CalibrationLabView({
   const [preparingSession, setPreparingSession] = useState(false);
   const [servoError, setServoError] = useState<string | null>(null);
   const [activeCueText, setActiveCueText] = useState<string | null>(null);
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
-  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
 
   const voiceCuesRef = useRef(voiceCues);
   voiceCuesRef.current = voiceCues;
@@ -333,65 +337,14 @@ export function CalibrationLabView({
   onWritePowerAdjustRef.current = onWritePowerAdjust;
   const initialDefaultsAppliedRef = useRef(false);
   const sessionCardRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const onFullscreenChange = () => {
-      const active = document.fullscreenElement === sessionCardRef.current;
-      setIsNativeFullscreen(active);
-      if (active) {
-        setIsFallbackFullscreen(false);
-      }
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-      if (document.fullscreenElement === sessionCardRef.current && typeof document.exitFullscreen === 'function') {
-        void document.exitFullscreen().catch(() => {});
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isFallbackFullscreen || typeof window === 'undefined') return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        setIsFallbackFullscreen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFallbackFullscreen]);
-
-  const handleToggleFullscreen = useCallback(async () => {
-    const card = sessionCardRef.current;
-    if (!card || typeof document === 'undefined') return;
-
-    if (document.fullscreenElement === card) {
-      try {
-        await document.exitFullscreen();
-      } catch {
-        // Best-effort exit
-      }
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (isFallbackFullscreen) {
-      setIsFallbackFullscreen(false);
-      return;
-    }
-
-    if (typeof card.requestFullscreen === 'function') {
-      try {
-        await card.requestFullscreen();
-        return;
-      } catch {
-        // Fall through to CSS overlay fullscreen when browser rejects native fullscreen
-      }
-    }
-    setIsFallbackFullscreen(true);
-  }, [isFallbackFullscreen]);
+  const {
+    isFullscreen,
+    orientationLock,
+    orientationLockAvailable,
+    orientationNotice,
+    toggleFullscreen: handleToggleFullscreen,
+    cycleOrientationLock: handleCycleOrientationLock,
+  } = useFullscreenOrientation(sessionCardRef);
 
   const applyProtocolDefaults = useCallback((proto: CalibrationProtocol | null | undefined) => {
     if (!proto?.defaults) return;
@@ -1828,23 +1781,49 @@ export function CalibrationLabView({
               </button>
             )}
 
-            <button
-              type="button"
-              className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-fullscreen-btn`}
-              onClick={() => void handleToggleFullscreen()}
-              aria-pressed={isFullscreen}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              title={
-                isFullscreen
-                  ? 'Exit fullscreen calibration cockpit (Esc)'
-                  : 'Expand calibration cockpit to fullscreen'
-              }
-            >
-              {isFullscreen ? <FullscreenExitIcon size={18} /> : <FullscreenIcon size={18} />}
-              <span className="md-cal-fullscreen-label">
-                {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-              </span>
-            </button>
+            <div className="md-cal-fs-group">
+              {orientationLockAvailable && (
+                <button
+                  type="button"
+                  className={`md-btn ${orientationLock !== 'unlocked' ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-orient-btn`}
+                  onClick={() => void handleCycleOrientationLock()}
+                  aria-pressed={orientationLock !== 'unlocked'}
+                  aria-label={`Orientation lock: ${getOrientationLockLabel(orientationLock)}`}
+                  title={
+                    orientationNotice ??
+                    `Orientation: ${getOrientationLockLabel(orientationLock)} (tap to cycle Unlocked → Landscape → Portrait)`
+                  }
+                >
+                  {orientationLock === 'landscape' ? (
+                    <ScreenLockLandscapeIcon size={18} />
+                  ) : orientationLock === 'portrait' ? (
+                    <ScreenLockPortraitIcon size={18} />
+                  ) : (
+                    <ScreenRotationIcon size={18} />
+                  )}
+                  <span className="md-cal-orient-label">
+                    {getOrientationLockLabel(orientationLock)}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-fullscreen-btn`}
+                onClick={() => void handleToggleFullscreen()}
+                aria-pressed={isFullscreen}
+                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                title={
+                  isFullscreen
+                    ? 'Exit fullscreen calibration cockpit (Esc)'
+                    : 'Expand calibration cockpit to fullscreen'
+                }
+              >
+                {isFullscreen ? <FullscreenExitIcon size={18} /> : <FullscreenIcon size={18} />}
+                <span className="md-cal-fullscreen-label">
+                  {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Bike-Readable Live Telemetry */}

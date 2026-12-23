@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   BikePowerTelemetry,
   IrtExtraInfo,
@@ -26,15 +26,24 @@ import { LiveRideChart } from './LiveRideChart';
 import {
   BikeIcon,
   CheckIcon,
+  FullscreenExitIcon,
+  FullscreenIcon,
   InfoIcon,
   PauseIcon,
   PlayIcon,
   ReplayIcon,
+  ScreenLockLandscapeIcon,
+  ScreenLockPortraitIcon,
+  ScreenRotationIcon,
   SpeedIcon,
   SunIcon,
   TuneIcon,
   WarningIcon,
 } from './m3/Icons';
+import {
+  getOrientationLockLabel,
+  useFullscreenOrientation,
+} from '../hooks/useFullscreenOrientation';
 
 const MPS_TO_MPH = 2.23693629;
 const METERS_TO_MILES = 0.000621371;
@@ -345,6 +354,15 @@ export function RideView({
   const [showSpeed, setShowSpeed] = useState(true);
   const [showServo, setShowServo] = useState(true);
   const [showTarget, setShowTarget] = useState(true);
+  const rideCardRef = useRef<HTMLElement | null>(null);
+  const {
+    isFullscreen,
+    orientationLock,
+    orientationLockAvailable,
+    orientationNotice,
+    toggleFullscreen: handleToggleFullscreen,
+    cycleOrientationLock: handleCycleOrientationLock,
+  } = useFullscreenOrientation(rideCardRef);
 
   const speedMph = telemetry.speedMps !== undefined ? telemetry.speedMps * MPS_TO_MPH : null;
   const speedKph = telemetry.speedMps !== undefined ? telemetry.speedMps * 3.6 : null;
@@ -447,7 +465,10 @@ export function RideView({
   return (
     <div className="md-stack">
       {/* Hero Ride Metrics */}
-      <section className="md-card">
+      <section
+        ref={rideCardRef}
+        className={`md-card md-ride-hero-section${isFullscreen ? ' is-fullscreen' : ''}`}
+      >
         <div className="md-card-header">
           <div className="md-card-title-group">
             <span className="md-card-icon">
@@ -493,7 +514,42 @@ export function RideView({
               title="Reset ride stats and chart"
             >
               <ReplayIcon size={15} />
-              Reset
+              <span className="md-ride-btn-label">Reset</span>
+            </button>
+            {orientationLockAvailable && (
+              <button
+                type="button"
+                className={`md-btn ${orientationLock !== 'unlocked' ? 'md-btn-tonal' : 'md-btn-outlined'} sm md-ride-icon-btn`}
+                onClick={() => void handleCycleOrientationLock()}
+                aria-pressed={orientationLock !== 'unlocked'}
+                aria-label={`Orientation lock: ${getOrientationLockLabel(orientationLock)}`}
+                title={
+                  orientationNotice ??
+                  `Orientation: ${getOrientationLockLabel(orientationLock)} (tap to cycle Unlocked → Landscape → Portrait)`
+                }
+              >
+                {orientationLock === 'landscape' ? (
+                  <ScreenLockLandscapeIcon size={16} />
+                ) : orientationLock === 'portrait' ? (
+                  <ScreenLockPortraitIcon size={16} />
+                ) : (
+                  <ScreenRotationIcon size={16} />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} sm md-ride-icon-btn`}
+              onClick={() => void handleToggleFullscreen()}
+              aria-pressed={isFullscreen}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              title={
+                isFullscreen
+                  ? 'Exit fullscreen ride display (Esc)'
+                  : 'Expand live ride metrics to fullscreen'
+              }
+            >
+              {isFullscreen ? <FullscreenExitIcon size={16} /> : <FullscreenIcon size={16} />}
             </button>
           </div>
         </div>
