@@ -22,8 +22,10 @@
 //     into the plate's 56.5 x 56.5 mm holes.
 //   BATTERY — Plug battery into the extension lead, tuck wires in first, slide
 //     into rear_pod's floor-backed left bay, and push battery_door flush shut
-//     (dual concealed ±Y snap-arms click into rear_pod side-wall pockets; twin
-//     hold-down tabs seat the battery firmly against the floor for bolt headroom!).
+//     (dual wide ±Y click-tabs lock with 90° shoulders inside full-wall
+//     rear_pod windows; dual floor guide-rails + mild 45° detents align the
+//     rear edge straight in with snug top/bottom tension; twin hold-down tabs
+//     seat the battery on the floor!).
 //
 // Dimensions vs old big-case (~148.5 x 109.6 mm):
 //   - Outer footprint: ~103 mm waist x 77 mm main height (83.2 mm wing)
@@ -38,8 +40,8 @@
 //   "exploded"     - 2-step exploded view (rear_pod, plate, arm, front_shell...)
 //   "front_shell"  - Front box (auto-oriented logo-face down when print_oriented=true)
 //   "rear_pod"     - Rear box + spacers (auto-oriented back-face down)
-//   "battery_door" - Floor-clamping snap-in door (dual concealed ±Y click arms +
-//                    twin battery hold-down tabs; alias: "battery_tray")
+//   "battery_door" - Floor-clamping snap-in door (dual ±Y through-hole click-tabs
+//                    + floor guide-rails/detents + twin hold-down tabs; alias: "battery_tray")
 //   "button"       - Captive SW1 plunger button (flange-down)
 //   "light_pipe"   - Dual clear PETG LED light pipe (flat, 100% infill)
 //   "template"     - 2 mm quick-print fit-check template (print first!)
@@ -161,7 +163,7 @@ lip_defs = [
 // with inner wall Y=-0.4, 0.4 mm clear of plate) into matching upward-facing
 // notches cut inside rear_pod's 2.0 mm bottom wall (leaving 1.05 mm seamless
 // outer wall, zero plate collision, 0.0 mm² overhangs on both parts!).
-bot_nub_xs         = [4.5, 24.5]; // Clears battery_door (X<=-1.15), snap_bot pocket (9.8..14.2), & bay right (35.5)
+bot_nub_xs         = [4.5, 24.5]; // Clears battery_door (X<=-0.4), plate corners, & bay right (35.5); Z=-2.1..0.0 stays above snap window (Z<=-3.05)
 bot_nub_w          = 5.0;
 bot_nub_t_y        = 0.80;   // Exact 2x 0.4 mm perimeters (Y=-1.20..-0.40)
 bot_nub_d_z        = 1.8;    // Projects Z=-1.8..0.0 (tapered tip over final 0.6 mm)
@@ -232,8 +234,9 @@ led_tower_bot_y    = pcb_y0 + pcb_h + 0.4;                  // 54.71
 // + 5.4 mm headroom to plate (-8.4..-3.0):
 //     clears #10x1-1/2" (38.1 mm, tip -7.69) by 0.7 mm, measured 37.5 mm by 1.3 mm,
 //     and M5x35 mm (tip -4.45) by 3.9 mm!
-// Door clicks into rear_pod's inner top/bottom wall pockets via dual concealed
-// ±Y snap-arms (0 slots on outer face; Z=-7.5..-3.0 clears battery & lip-tabs).
+// Door clicks into full-wall through-hole windows in rear_pod's top/bottom
+// walls via dual wide ±Y cantilever tabs with 90° locking shoulders (Z=-7.55..
+// -3.35 clears battery & plate; zero cam-out under fore-aft roller surges!).
 // Twin hold-down finger tabs (Y=14..22 & Y=42..50, strictly BETWEEN Case_BL &
 // Case_TL bolts!) hold both 18650 cell crowns down against the floor.
 bat_w_x            = 38.0;    // Vertical Tenergy 31004 X width
@@ -253,23 +256,43 @@ hold_tab_gap_z     = 0.2;     // Bottom = -8.2 (19.7 mm above floor; gentle clam
 hold_tab_ramp_len  = 4.0;     // Lead-in ramp at tip for effortless slide-in
 hold_tab_ramp_dz   = 1.4;
 
-// Concealed ±Y side-wall snap-arms (outer door face stays 100% solid & slot-free!)
-// Beefed up for crisp retention (~14.2 N pull-out in PETG, 14.9 MPa < yield) while
-// remaining a 100% drop-in fit for the existing rear_pod detent pockets.
-snap_arm_t         = 2.0;     // Y thickness (5x 0.4 mm perimeters; 0.75% strain, 14.9 MPa in PETG)
-snap_arm_z0        = -7.5;    // Clears 19.5 mm battery by 0.9 mm (20.0 mm by 0.4 mm)
-snap_arm_z1        = -3.2;    // Clears plate back face (Z=-3.0) by 0.2 mm & lip_defs (Z=-2.6..0.0) by 0.6 mm
-snap_barb_out      = 1.10;    // Projects past arm outer edge (0.85 mm engagement, 0.10 mm clear of 0.95 mm pocket)
-snap_barb_flat     = 0.7;     // Flat peak land (keeps barb [x-1.04, x+1.76] cleanly inside ±2.2 mm pocket!)
-snap_barb_ang_in   = 38;      // Smooth entry ramp (~1.41 mm run; avoids hitting pocket back wall at x+2.2!)
-snap_barb_ang_out  = 58;      // Crisp release ramp (~0.69 mm run; ~3x higher pull-out than 50°!)
-snap_pocket_depth  = 0.95;    // Cut into rear_pod 2.0 mm wall -> leaves 1.05 mm solid outer wall
+// Wide 6.0 mm positive-locking press-pad (2.05 mm proud = 1.80 mm engagement,
+// 0.20 mm recessed flush) + 45° entry lead-in ramp + 1.8 -> 1.2 mm tapered beam.
+// Tapered 1.8 -> 1.2 mm arms keep PETG bending stress ~13-15 MPa across the
+// Z-layers while clearing bat_div_x (33.5 mm).
+snap_arm_t_root    = 1.8;     // Y thickness at curved door root (transitions cleanly to tip)
+snap_arm_t_tip     = 1.2;     // Y thickness at locking button & ramp (3x 0.4 mm perimeters)
+snap_arm_z0        = -7.55;   // Clears 19.5 mm battery by 0.8 mm (20.0 mm by 0.3 mm)
+snap_arm_z1        = -3.35;   // 4.2 mm tall; clears plate (-3.0) by 0.35 mm & bridge droop
+snap_barb_out      = 2.05;    // 1.80 mm engagement inside 2.0 mm wall (0.20 mm recessed flush)
+snap_btn_w         = 6.0;     // Wide flat press-pad in X (+2.05 mm 45° ramp = 8.05 mm exposed target!)
+snap_barb_ang_in   = 45;      // Crisp 45° entry lead-in (2.05 mm run; clears inside of window cleanly!)
+snap_win_z0        = -7.80;   // Window floor (0.25 mm clear below arm)
+snap_win_z1        = -3.05;   // Window ceiling (0.30 mm above arm; below plate & 0.95 mm under bot_nub)
+snap_win_tol_back  = 0.25;    // Tight -X shoulder clearance (prevents rattle)
+snap_win_tol_front = 0.0;     // Window reaches x_btn1 + ramp_run (0.25 mm past wall-entry crossing!)
 snap_bot_root_x    = -8.0;    // Clipped flush to rounded bottom-left door corner
-snap_bot_barb_x    = 12.0;    // Barb center X (L_arm = 18..20.5 mm to tip!)
-snap_bot_tip_x     = 15.5;
+snap_bot_anchor_x  = -2.6;    // Effective beam taper start (inside curved inner wall X=-3.06)
+snap_bot_btn_x0    = 20.5;    // 90° locking shoulder X (pad 20.5..26.5, ramp ..28.55, tip ~28.95 < 33.5)
 snap_top_root_x    = -6.8;    // Clipped flush to chamfered top-left door corner
-snap_top_barb_x    = 14.0;
-snap_top_tip_x     = 17.5;
+snap_top_anchor_x  = -0.2;    // Effective beam taper start (inside chamfered inner wall X=-0.66)
+snap_top_btn_x0    = 22.5;    // 90° locking shoulder X (pad 22.5..28.5, ramp ..30.55, tip ~30.95 < 33.5)
+
+// Floor-plane guide-rails + mild detent bumps (Z=-29.50..-28.05, inside rear_pod's
+// 1.6 mm floor — zero battery/bolt-headroom loss!). Guides the door straight in
+// and adds ~1.6 N snug rear-edge retention via 45° release / 35° entry ramps
+// (45° overhang prints support-free; pinch ONLY the two front 90° tabs to pull out!).
+floor_rail_t         = 1.6;   // Y thickness (4x 0.4 mm perimeters; ~13 MPa in PETG)
+floor_rail_z0        = pod_z_back;                          // -29.50 (flush on back face)
+floor_rail_z1        = pod_z_back + bat_floor_t - 0.15;     // -28.05 (1.45 mm tall; 0.20 mm clear of battery)
+floor_rail_barb_out  = 1.05;  // 0.80 mm engagement inside 0.95 mm blind pocket (1.05 mm solid outer wall)
+floor_rail_barb_flat = 0.8;   // Flat peak land
+floor_rail_ang_in    = 35;    // Entry ramp (~1.50 mm run)
+floor_rail_ang_out   = 45;    // Release ramp (~1.05 mm run; 45° overhang = support-free!)
+floor_rail_pocket_d  = 0.95;  // Blind detent pocket depth in rear_pod 2.0 mm wall
+floor_rail_slot_w    = 3.0;   // Floor groove width from bay inner wall (allows 0.80 mm flex + 0.35 mm margin)
+floor_rail_bot_barb_x = 15.0; // Bottom detent X (barb 13.55..16.90, slot to 18.0)
+floor_rail_top_barb_x = 17.0; // Top detent X (barb 15.55..18.90, slot to 20.0)
 
 // Tool-free fingernail pull notch on door's rear (-Z) edge
 pull_notch_y0      = 27.0;
@@ -584,7 +607,7 @@ module battery_door_shell_2d() {
         case_outer_2d();
         difference() {
             translate([case_x0 - 0.1, y0])
-                square([7.2, y1 - y0]);
+                square([8.2, y1 - y0]); // Reaches X=-0.4 past top chamfer inner curve (X=-0.66)
             offset(delta = -door_thick) case_outer_2d();
         }
     }
@@ -592,7 +615,7 @@ module battery_door_shell_2d() {
 
 // ============================================================================
 // PART 1: REAR BOX (100% support-free! Solid floor under battery bay,
-//         vertical side-wall detent pockets for battery_door click-in latches!)
+//         full-wall top/bottom through-hole windows for battery_door tabs!)
 // ============================================================================
 module rear_pod() {
     difference() {
@@ -640,14 +663,18 @@ module rear_pod() {
             linear_extrude(height = (spacer_len + plate_thick) + 1.0)
                 offset(delta = door_tol) battery_door_shell_2d();
 
-        // Dual vertical snap-detent pockets in inner bottom & top walls (Z=-7.9..+0.5).
-        // Bottom faces +Z UP -> 0.0 mm² overhangs; leaves 1.05 mm solid outer walls!
-        // Bottom pocket (around snap_bot_barb_x):
-        translate([snap_bot_barb_x - 2.2, case_y0 + pod_wall - snap_pocket_depth, snap_arm_z0 - 0.4])
-            cube([4.4, snap_pocket_depth + 0.2, -snap_arm_z0 + 0.9]);
-        // Top pocket (around snap_top_barb_x):
-        translate([snap_top_barb_x - 2.2, case_y1_main - pod_wall - 0.2, snap_arm_z0 - 0.4])
-            cube([4.4, snap_pocket_depth + 0.2, -snap_arm_z0 + 0.9]);
+        // Dual full-wall through-hole latch windows in bottom & top walls (Z=-7.80..-3.05).
+        // 8.30 mm wide flat bridge prints cleanly without supports; clears the entire
+        // 45° entry ramp (0.25 mm clear of wall-crossing!), stays strictly below plate
+        // (Z=-3.0), and leaves 0.95 mm floor under bot_nub pocket (Z=-2.1, X=21.75..27.25).
+        let (win_w = snap_win_tol_back + snap_btn_w + snap_barb_out / tan(snap_barb_ang_in) + snap_win_tol_front) {
+            // Bottom window:
+            translate([snap_bot_btn_x0 - snap_win_tol_back, case_y0 - 0.5, snap_win_z0])
+                cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
+            // Top window:
+            translate([snap_top_btn_x0 - snap_win_tol_back, case_y1_main - pod_wall - 0.5, snap_win_z0])
+                cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
+        }
 
         // Explicit upward-facing receiver slot for front_shell top-right lip-tab (X=35..45, Y=71.15..72.35)
         // Top-left tab nests directly inside the battery bay wall with tab_tol clearance.
@@ -660,6 +687,20 @@ module rear_pod() {
         for (xc = bot_nub_xs)
             translate([xc - bot_nub_w / 2 - bot_nub_tol_x, case_y0 + pod_wall - bot_nub_pocket_y, -bot_nub_pocket_z])
                 cube([bot_nub_w + 2 * bot_nub_tol_x, bot_nub_pocket_y + 0.1, bot_nub_pocket_z + 0.2]);
+
+        // Dual floor-plane guide-rail slots + blind detent pockets (Z=-29.50..-27.90,
+        // open on bed plate -> zero bridges on slots; tiny 4.4 x 0.95 mm pocket lip!).
+        // Leaves 67 mm central solid floor (Y=2.60..69.60) and 1.05 mm solid outer walls!
+        // Bottom slot & detent pocket:
+        translate([case_x0 - 0.5, case_y0 + pod_wall, pod_z_back - 0.5])
+            cube([(floor_rail_bot_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
+        translate([floor_rail_bot_barb_x - 2.0, case_y0 + pod_wall - floor_rail_pocket_d, pod_z_back - 0.5])
+            cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
+        // Top slot & detent pocket:
+        translate([case_x0 - 0.5, case_y1_main - pod_wall - floor_rail_slot_w, pod_z_back - 0.5])
+            cube([(floor_rail_top_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
+        translate([floor_rail_top_barb_x - 2.0, case_y1_main - pod_wall - 0.15, pod_z_back - 0.5])
+            cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
 
         // Both Step-1 frame mounting bolt through-holes
         for (sp = [frame_mid_hole, frame_top_hole])
@@ -679,40 +720,56 @@ module rear_pod() {
 }
 
 // ============================================================================
-// BATTERY DOOR: CONCEALED CLICK-IN LATCHES + HOLD-DOWN TABS (0 OUTER SLOTS!)
+// BATTERY DOOR: WIDE ±Y THROUGH-HOLE CLICK-TABS + HOLD-DOWN TABS
 // ============================================================================
 // Print outer-face down (X=-8.5 on Z=0): solid sleek door face lies flat while
 // the inner X push-pad, twin battery hold-down finger tabs (holding both 18650
 // cell crowns flat on rear_pod's floor away from Case_BL/TL bolts!), and dual
-// concealed ±Y snap-arms rise straight up with 0.0 mm² overhangs!
-module snap_arm_2d(x_root, x_barb, x_tip, y_outer, dir_y) {
-    // dir_y = -1 for bottom arm (barb projects -Y), +1 for top arm (barb projects +Y)
-    y_in = y_outer - dir_y * snap_arm_t;
-    dx_in = snap_barb_out / tan(snap_barb_ang_in);   // Entry lead-in ramp (~1.41 mm)
-    dx_out = snap_barb_out / tan(snap_barb_ang_out); // Crisp release ramp (~0.69 mm)
-    hf = snap_barb_flat / 2;
-    union() {
-        // Main cantilever beam
-        polygon([
-            [x_root, y_outer],
-            [x_tip,  y_outer],
-            [x_tip,  y_in],
-            [x_root, y_in],
-        ]);
-        // Asymmetric V-detent barb (38° entry / 58° release, 0.7 mm flat peak)
-        polygon([
-            [x_barb - hf - dx_out, y_outer],
-            [x_barb - hf,          y_outer + dir_y * snap_barb_out],
-            [x_barb + hf,          y_outer + dir_y * snap_barb_out],
-            [x_barb + hf + dx_in,  y_outer],
-        ]);
-        // Stress-relief root gusset (3.0 x 1.6 mm triangular fillet on battery-facing side)
-        polygon([
-            [x_root,       y_in],
-            [x_root + 3.0, y_in],
-            [x_root,       y_in - dir_y * 1.6],
-        ]);
-    }
+// ±Y click-tab arms rise straight up (use small build-plate supports only
+// under the two 2.05 x 4.2 mm 90° locking shoulders at print Z=29 & 31 mm).
+module snap_arm_2d(x_root, x_anchor, x_btn0, y_outer, dir_y) {
+    // dir_y = -1 for bottom arm (button projects -Y), +1 for top arm (button projects +Y)
+    // Single simple closed polygon (zero touching/collinear seams for clean CGAL extrusion).
+    y_in_root  = y_outer - dir_y * snap_arm_t_root;
+    y_in_tip   = y_outer - dir_y * snap_arm_t_tip;
+    x_btn1     = x_btn0 + snap_btn_w;
+    dx_in      = snap_barb_out / tan(snap_barb_ang_in); // 45° entry lead-in (~2.05 mm)
+    x_ramp_end = x_btn1 + dx_in;
+    x_tip      = x_ramp_end + 0.4;                      // Blunt 0.4 mm tip (no knife-edge)
+    polygon([
+        [x_root,         y_outer],
+        [x_btn0,         y_outer],
+        [x_btn0,         y_outer + dir_y * snap_barb_out],
+        [x_btn1,         y_outer + dir_y * snap_barb_out],
+        [x_ramp_end,     y_outer],
+        [x_tip,          y_outer],
+        [x_tip,          y_in_tip],
+        [x_btn0,         y_in_tip],
+        [x_anchor + 1.4, y_in_root],
+        [x_anchor - 0.6, y_in_root - dir_y * 1.0],
+        [x_root,         y_in_root - dir_y * 1.0],
+    ]);
+}
+
+// Single simple closed polygon for rear floor-plane guide-rail + mild 45°/35° detent.
+module floor_rail_2d(x_root, x_anchor, x_barb, y_outer, dir_y) {
+    y_in      = y_outer - dir_y * floor_rail_t;
+    hf        = floor_rail_barb_flat / 2;
+    dx_out    = floor_rail_barb_out / tan(floor_rail_ang_out); // 1.05 mm (45° = support-free!)
+    dx_in     = floor_rail_barb_out / tan(floor_rail_ang_in);  // 1.50 mm
+    x_tip     = x_barb + hf + dx_in + 0.3;                     // Blunt 0.3 mm tip
+    polygon([
+        [x_root,               y_outer],
+        [x_barb - hf - dx_out, y_outer],
+        [x_barb - hf,          y_outer + dir_y * floor_rail_barb_out],
+        [x_barb + hf,          y_outer + dir_y * floor_rail_barb_out],
+        [x_barb + hf + dx_in,  y_outer],
+        [x_tip,                y_outer],
+        [x_tip,                y_in],
+        [x_anchor + 1.2,       y_in],
+        [x_anchor - 0.4,       y_in - dir_y * 0.8],
+        [x_root,               y_in - dir_y * 0.8],
+    ]);
 }
 
 module battery_door_mounted() {
@@ -755,15 +812,32 @@ module battery_door_mounted() {
                             ]);
             }
 
-            // Dual concealed ±Y flexing snap-arms (click into rear_pod side-wall pockets!)
-            // Root ends clip cleanly to case_outer_2d() so arm + gusset fuse seamlessly
+            // Dual ±Y through-hole click-tab arms (lock inside rear_pod wall windows!)
+            // Root ends clip cleanly to case_outer_2d() so arm + fillet fuse seamlessly
             // into the curved/chamfered door face with zero floating root overhang!
             translate([0, 0, snap_arm_z0])
                 linear_extrude(height = snap_arm_z1 - snap_arm_z0)
                     intersection() {
                         union() {
-                            snap_arm_2d(snap_bot_root_x, snap_bot_barb_x, snap_bot_tip_x, y0, -1);
-                            snap_arm_2d(snap_top_root_x, snap_top_barb_x, snap_top_tip_x, y1,  1);
+                            snap_arm_2d(snap_bot_root_x, snap_bot_anchor_x, snap_bot_btn_x0, y0, -1);
+                            snap_arm_2d(snap_top_root_x, snap_top_anchor_x, snap_top_btn_x0, y1,  1);
+                        }
+                        union() {
+                            case_outer_2d();
+                            translate([-1.5, case_y0 - 2.0])
+                                square([40.0, (case_y1_main - case_y0) + 4.0]);
+                        }
+                    }
+
+            // Dual floor-plane guide-rails + mild 45°/35° detents (Z=-29.50..-28.05)
+            // Ride inside rear_pod's 1.6 mm floor slots so the door slides in straight
+            // with snug tension along both front & back edges (zero bolt-headroom loss!).
+            translate([0, 0, floor_rail_z0])
+                linear_extrude(height = floor_rail_z1 - floor_rail_z0)
+                    intersection() {
+                        union() {
+                            floor_rail_2d(snap_bot_root_x, snap_bot_anchor_x, floor_rail_bot_barb_x, y0, -1);
+                            floor_rail_2d(snap_top_root_x, snap_top_anchor_x, floor_rail_top_barb_x, y1,  1);
                         }
                         union() {
                             case_outer_2d();
