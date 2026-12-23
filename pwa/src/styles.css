@@ -667,81 +667,204 @@ a:hover {
   }
 }
 
-.md-ride-hero-section:fullscreen,
-.md-ride-hero-section.is-fullscreen {
+.md-ride-cockpit {
+  display: contents;
+}
+
+.md-ride-fs-quickbar {
+  display: none;
+}
+
+.md-ride-cockpit:fullscreen,
+.md-ride-cockpit.is-fullscreen {
   width: 100vw;
   height: 100dvh;
   max-width: none;
   margin: 0;
-  border-radius: 0;
-  box-shadow: none;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   overflow-y: auto;
-  padding: max(12px, env(safe-area-inset-top, 12px))
-    max(16px, env(safe-area-inset-right, 16px))
-    max(12px, env(safe-area-inset-bottom, 12px))
-    max(16px, env(safe-area-inset-left, 16px));
+  padding: max(8px, env(safe-area-inset-top, 8px))
+    max(12px, env(safe-area-inset-right, 12px))
+    max(8px, env(safe-area-inset-bottom, 8px))
+    max(12px, env(safe-area-inset-left, 12px));
 }
 
-.md-ride-hero-section.is-fullscreen {
+.md-ride-cockpit.is-fullscreen {
   position: fixed;
   inset: 0;
   z-index: 1000;
 }
 
-.md-ride-hero-section:fullscreen::backdrop {
+.md-ride-cockpit:fullscreen::backdrop {
   background: var(--md-sys-color-surface);
 }
 
-.md-ride-hero-section:fullscreen .md-ride-metrics,
-.md-ride-hero-section.is-fullscreen .md-ride-metrics {
-  flex: 1 1 auto;
-  min-height: 0;
-  align-content: stretch;
-  grid-auto-rows: minmax(0, 1fr);
+.md-ride-cockpit:fullscreen .md-ride-hero-section,
+.md-ride-cockpit.is-fullscreen .md-ride-hero-section {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  gap: 8px;
+  border-radius: var(--md-sys-shape-corner-large);
+  box-shadow: none;
 }
 
-.md-ride-hero-section:fullscreen .md-metric,
-.md-ride-hero-section.is-fullscreen .md-metric {
-  justify-content: center;
-  padding: 16px 20px;
+.md-ride-cockpit:fullscreen .md-ride-metrics,
+.md-ride-cockpit.is-fullscreen .md-ride-metrics {
+  gap: 8px;
 }
 
-.md-ride-hero-section:fullscreen .md-metric-value,
-.md-ride-hero-section.is-fullscreen .md-metric-value {
-  font-size: clamp(2rem, 5vw, 3.5rem);
+.md-ride-cockpit:fullscreen .md-metric,
+.md-ride-cockpit.is-fullscreen .md-metric {
+  padding: 8px 12px;
+  gap: 2px;
+}
+
+.md-ride-cockpit:fullscreen .md-metric-value,
+.md-ride-cockpit.is-fullscreen .md-metric-value {
+  font-size: clamp(1.35rem, 3.2vw, 2.25rem);
   line-height: 1.05;
 }
 
-.md-ride-hero-section:fullscreen .md-metric-value.hero,
-.md-ride-hero-section.is-fullscreen .md-metric-value.hero {
-  font-size: clamp(2.5rem, 6.5vw, 4.5rem);
+.md-ride-cockpit:fullscreen .md-metric-value.hero,
+.md-ride-cockpit.is-fullscreen .md-metric-value.hero {
+  font-size: clamp(1.65rem, 4vw, 2.75rem);
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-section,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-section {
+  flex: 1 1 auto;
+  min-height: 120px;
+  padding: 10px 14px;
+  gap: 6px;
+  border-radius: var(--md-sys-shape-corner-large);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header {
+  gap: 6px;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header h2,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header h2 {
+  font-size: 0.9rem;
+}
+
+.md-ride-cockpit:fullscreen .md-chart-wrap,
+.md-ride-cockpit.is-fullscreen .md-chart-wrap,
+.md-ride-cockpit:fullscreen .md-chart-empty,
+.md-ride-cockpit.is-fullscreen .md-chart-empty {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-svg,
+.md-ride-cockpit.is-fullscreen .md-ride-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-fs-quickbar,
+.md-ride-cockpit.is-fullscreen .md-ride-fs-quickbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.md-ride-fs-quick-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.md-ride-fs-quick-value {
+  font-family: var(--md-ref-typeface-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  font-weight: 700;
+  min-width: 64px;
+  text-align: center;
+  color: var(--md-sys-color-on-surface);
 }
 
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
-  .md-ride-hero-section:fullscreen .md-ride-metrics,
-  .md-ride-hero-section.is-fullscreen .md-ride-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+  .md-ride-cockpit:fullscreen,
+  .md-ride-cockpit.is-fullscreen {
+    gap: 6px;
   }
 
-  .md-ride-hero-section:fullscreen .md-metric,
-  .md-ride-hero-section.is-fullscreen .md-metric {
-    padding: 10px 14px;
+  .md-ride-cockpit:fullscreen .md-ride-hero-section,
+  .md-ride-cockpit.is-fullscreen .md-ride-hero-section {
+    padding: 6px 10px;
+    gap: 5px;
   }
 
-  .md-ride-hero-section:fullscreen .md-metric-value,
-  .md-ride-hero-section.is-fullscreen .md-metric-value {
-    font-size: clamp(1.75rem, 4.5vw, 2.75rem);
+  .md-ride-cockpit:fullscreen .md-ride-hero-section > .md-card-header h2,
+  .md-ride-cockpit.is-fullscreen .md-ride-hero-section > .md-card-header h2 {
+    font-size: 0.85rem;
   }
 
-  .md-ride-hero-section:fullscreen .md-metric-value.hero,
-  .md-ride-hero-section.is-fullscreen .md-metric-value.hero {
-    font-size: clamp(2.15rem, 5.5vw, 3.25rem);
+  .md-ride-cockpit:fullscreen .md-ride-metrics,
+  .md-ride-cockpit.is-fullscreen .md-ride-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    gap: 6px;
+  }
+
+  .md-ride-cockpit:fullscreen .md-metric,
+  .md-ride-cockpit.is-fullscreen .md-metric {
+    padding: 5px 9px;
+  }
+
+  .md-ride-cockpit:fullscreen .md-metric-label,
+  .md-ride-cockpit.is-fullscreen .md-metric-label {
+    font-size: 0.64rem;
+  }
+
+  .md-ride-cockpit:fullscreen .md-metric-sub,
+  .md-ride-cockpit.is-fullscreen .md-metric-sub {
+    font-size: 0.66rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .md-ride-cockpit:fullscreen .md-metric-value,
+  .md-ride-cockpit.is-fullscreen .md-metric-value {
+    font-size: clamp(1.15rem, 2.8vw, 1.55rem);
+  }
+
+  .md-ride-cockpit:fullscreen .md-metric-value.hero,
+  .md-ride-cockpit.is-fullscreen .md-metric-value.hero {
+    font-size: clamp(1.3rem, 3.2vw, 1.8rem);
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-chart-section,
+  .md-ride-cockpit.is-fullscreen .md-ride-chart-section {
+    padding: 6px 10px;
+    min-height: 96px;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-fs-quickbar,
+  .md-ride-cockpit.is-fullscreen .md-ride-fs-quickbar {
+    padding: 5px 10px;
   }
 }
 

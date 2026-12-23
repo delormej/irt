@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { useRef, useState } from 'react';
 import {
   BikePowerTelemetry,
@@ -461,14 +462,61 @@ export function RideView({
   };
 
   const bleModeLabel = trainerMode ? TRAINER_MODE_LABELS[trainerMode] : '—';
+  const showQuickSim = trainerMode === 'simulation';
+  const showQuickBasic = trainerMode === 'resistance';
+
+  const handleQuickStepDown = () => {
+    if (showQuickSim) {
+      const next = clampRideGradePct(gradePct - 1);
+      onGradePctChange(next);
+      void onSetTrackResistance(next, parsedCrr).catch(() => {});
+    } else if (showQuickBasic) {
+      const next = clampRideBasicPct(basicPct - 5);
+      onBasicPctChange(next);
+      void onSetBasicResistance(next).catch(() => {});
+    } else {
+      const next = clampRideErgWatts(ergWatts - 10);
+      onErgWattsChange(next);
+      void onSetTargetPower(next).catch(() => {});
+    }
+  };
+
+  const handleQuickStepUp = () => {
+    if (showQuickSim) {
+      const next = clampRideGradePct(gradePct + 1);
+      onGradePctChange(next);
+      void onSetTrackResistance(next, parsedCrr).catch(() => {});
+    } else if (showQuickBasic) {
+      const next = clampRideBasicPct(basicPct + 5);
+      onBasicPctChange(next);
+      void onSetBasicResistance(next).catch(() => {});
+    } else {
+      const next = clampRideErgWatts(ergWatts + 10);
+      onErgWattsChange(next);
+      void onSetTargetPower(next).catch(() => {});
+    }
+  };
+
+  const quickControlDisabled =
+    controlsDisabled ||
+    (showQuickSim ? !canControlSim : showQuickBasic ? !canControlBasicResistance : !canControlErg);
+  const quickModeLabel = showQuickSim ? 'SIM' : showQuickBasic ? 'RES' : 'ERG';
+  const quickValueLabel = showQuickSim
+    ? `${gradePct > 0 ? '+' : ''}${gradePct.toFixed(1)}%`
+    : showQuickBasic
+      ? `${Math.round(basicPct)}%`
+      : `${ergWatts} W`;
+  const quickDownLabel = showQuickSim ? '−1%' : showQuickBasic ? '−5%' : '−10W';
+  const quickUpLabel = showQuickSim ? '+1%' : showQuickBasic ? '+5%' : '+10W';
 
   return (
     <div className="md-stack">
-      {/* Hero Ride Metrics */}
-      <section
-        ref={rideCardRef}
-        className={`md-card md-ride-hero-section${isFullscreen ? ' is-fullscreen' : ''}`}
+      <div
+        ref={rideCardRef as RefObject<HTMLDivElement>}
+        className={`md-ride-cockpit${isFullscreen ? ' is-fullscreen' : ''}`}
       >
+      {/* Hero Ride Metrics */}
+      <section className="md-card md-ride-hero-section">
         <div className="md-card-header">
           <div className="md-card-title-group">
             <span className="md-card-icon">
@@ -740,7 +788,7 @@ export function RideView({
       </section>
 
       {/* Live Chart */}
-      <section className="md-card">
+      <section className="md-card md-ride-chart-section">
         <div className="md-card-header">
           <div className="md-card-title-group">
             <span className="md-card-icon">
@@ -792,6 +840,59 @@ export function RideView({
           showTarget={showTarget}
         />
       </section>
+
+      {/* Compact Fullscreen Quick Resistance Bar (visible only in fullscreen) */}
+      <div className="md-ride-fs-quickbar" aria-label="Fullscreen quick resistance controls">
+        <div className="md-ride-fs-quick-group">
+          <span className="md-chip sm primary">{quickModeLabel}</span>
+          <button
+            type="button"
+            className="md-btn md-btn-tonal sm"
+            disabled={quickControlDisabled}
+            onClick={handleQuickStepDown}
+            aria-label={`Decrease ${quickModeLabel} target`}
+          >
+            {quickDownLabel}
+          </button>
+          <span className="md-ride-fs-quick-value">{quickValueLabel}</span>
+          <button
+            type="button"
+            className="md-btn md-btn-tonal sm"
+            disabled={quickControlDisabled}
+            onClick={handleQuickStepUp}
+            aria-label={`Increase ${quickModeLabel} target`}
+          >
+            {quickUpLabel}
+          </button>
+        </div>
+
+        {canControlPauseResume && (
+          <div className="md-ride-fs-quick-group">
+            {trainerPaused ? (
+              <button
+                type="button"
+                className="md-btn md-btn-filled sm"
+                disabled={controlsDisabled}
+                onClick={() => void Promise.resolve(onResumeTrainer?.()).catch(() => {})}
+              >
+                <PlayIcon size={15} />
+                Resume
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="md-btn md-btn-outlined sm"
+                disabled={controlsDisabled}
+                onClick={() => void Promise.resolve(onPauseTrainer?.()).catch(() => {})}
+              >
+                <PauseIcon size={15} />
+                Pause
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      </div>
 
       {/* Quick In-Ride Resistance Controls */}
       <section className="md-card">
