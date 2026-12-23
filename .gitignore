@@ -34,6 +34,8 @@ cli/dist/
 # =========================
 data/research/
 data/photos/
+data/*.csv
+data/*.jsonl
 data/bench_2026/*.csv
 data/bench_2026/*.jsonl
 docs/**/*.stl
