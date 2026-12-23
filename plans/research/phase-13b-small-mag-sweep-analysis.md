@@ -37,6 +37,7 @@
 
 - **Quarq CPS torque validation:** Exact crank-torque power $P_{\text{tq}} = \frac{2\pi (\Delta \tau / 32)}{\Delta t_{\text{crank}} / 1024}$ agreed with `instantPowerW` to **`+0.51 ± 0.32 W`** (`ratio = 1.0028`, `n = 1,926`).
 - **Flywheel tick calibration:** Over `t = 320..515 s` (`194.05 s`), cumulative `flywheelRevs / 17.391304` = `1458.37 m` vs integrated `0x2AD2` speed = `1447.51 m` (`ratio = 1.0075`). Note that BLE host notification intervals alternate `0.96 / 0.96 / 1.08 s` (`60 ms` connection-interval quantization around the firmware's exact `1.000 s` `tick_1hz()` cadence).
+- **BLE 1 Hz coastdown exclusion (data-hygiene boundary):** BLE FTMS `0x2AD2` and Admin `0xF1` are throttled to `1 Hz` (`0.96 / 0.96 / 1.08 s` host intervals sampling one 0.25 s `v_raw` window per second, with no `1/2048 s` hardware edge timestamps). That is high-fidelity for `10–20 s` steady-state holds (paired with `~2 Hz` Quarq `0x2A63` crank-torque frames) and for reading back **on-device** `calibration.c` spin-down results (`Page 0x01` / `0xF5`), **but severely undersamples rapid coastdowns** (only ~1–2 samples across a `1.5 s` Mag-ON coast). Accordingly, all host-logged BLE coastdown traces (`3×` Mag-OFF + `2×` Mag-ON + pre-sweep coast curves) are **excluded from all physics fits and quantitative claims** below; [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py) strictly skips `phase in ("spinup", "coastdown")`, so zero BLE coastdown samples enter any fitted `K_drag`, `F_rr`, `v_pk0`, `A(x)`, or `MAG_SMALL_TARGET_TIME_MAG_ON_MS` constant.
 - **Physical `900` clamping proof:** Actual servo positions observed across all `1,579` Page `0xF1` packets were strictly `{900, 950, 1000, 1100, 1200, 1300, 1400, 1500, 2000}`. Across every speed block, `target = 900 / 850 / 800` delivered identical steady-state power:
   - **10 mph:** `177.4 W` (`900`), `178.4 W` (`850`)
   - **15 mph:** `236.0 W` (`900`), `233.9 W` (`850`), `237.2 W` (`800`)
@@ -49,33 +50,33 @@
 
 ## 2. Phase 16 (`v2.6.0`) Pre-Sweep Spin-Down Verification
 
-| Run | Mode | Time (s) | Target Speed | Reported (ms) | Continuous Polyfit (ms) | Flashed Result | Behavior Verified |
-|---|---|---:|---:|---:|---:|---|---|
-| #1 | Mag-OFF (`2000`) | `174.5` | `11.180 m/s` (`25.0 mph`) | `4000` | `4166` (`10→4 m/s`) | `F_rr = 15.520 N` (`23.5 °C`) | Exact `16 × 250 ms` quantized duration; clean pass |
-| #2 | Mag-ON (`1100`) | `195.5` | `12.070 m/s` (`27.0 mph`) | `1504` | `1588` (`8→4 m/s`) | `gapOffset = -305` (**`k_gap = 0.695`**) | Edge-triggered `0x02` `cond=0xA0` at `190.3 s`; stayed `2000` at `29.0 mph`; engaged `1100` on freewheel (`24.3 mph`); parked `2000` immediately on finish |
-| #3 | Mag-ON (`1100`) | `229.4` | `12.070 m/s` (`27.0 mph`) | `1501` | `1628` (`8→4 m/s`) | `gapOffset = -325` (**`k_gap = 0.675`**) | Identical freewheel behavior (`29.5 mph` peak, `3 ms` repeatability), immediate park |
+| Run | Mode | Time (s) | Target Speed | On-Device Reported (ms) | Flashed Result | Behavior Verified |
+|---|---|---:|---:|---:|---|---|
+| #1 | Mag-OFF (`2000`) | `174.5` | `11.180 m/s` (`25.0 mph`) | `4000` | `F_rr = 15.520 N` (`23.5 °C`) | Exact `16 × 250 ms` quantized duration; clean pass |
+| #2 | Mag-ON (`1100`) | `195.5` | `12.070 m/s` (`27.0 mph`) | `1504` | `gapOffset = -305` (**`k_gap = 0.695`**) | Edge-triggered `0x02` `cond=0xA0` at `190.3 s`; stayed `2000` at `29.0 mph`; engaged `1100` on freewheel (`24.3 mph`); parked `2000` immediately on finish |
+| #3 | Mag-ON (`1100`) | `229.4` | `12.070 m/s` (`27.0 mph`) | `1501` | `gapOffset = -325` (**`k_gap = 0.675`**) | Identical freewheel behavior (`29.5 mph` peak, `3 ms` repeatability), immediate park |
+
+*(Note: All reported durations and flashed `F_rr` / `k_gap` values above were computed **on-device** inside `calibration.c` from hardware `1/2048 s` GPIOTE flywheel edge timestamps—zero BLE fidelity loss. Host-side polyfits of the `1 Hz` BLE `0x2AD2` coast trace are intentionally omitted because `1 Hz` BLE captures only ~1–2 samples across a `1.5 s` Mag-ON coast.)*
 
 ---
 
 ## 3. Physics Findings
 
-### 3.1 Base Drag (`K_drag ≈ 0.025–0.026`), Tire Warm-Up & Rotational Inertia (`M_eff = 11.2 kg`)
+### 3.1 Base Drag (`K_drag ≈ 0.025–0.026`) & Tire Warm-Up
 
-- **Consecutive 80 s Run-1 Mag-OFF block (`t = 449..508 s`, `10.9, 14.6, 19.8, 25.7 mph`):**
+- **Consecutive 80 s Run-1 Mag-OFF steady-hold block (`t = 449..508 s`, `10.9, 14.6, 19.8, 25.7 mph`):**
   - Free fit: **`K_drag = 0.025092 N·s²/m²`, `F_rr = 15.226 N`, RMSE = `1.09 W`** (`+1.7, -0.7, -1.0, +0.5 W` across `11–26 mph`).
   - Under firmware's `ca_drag = 0.015728` (`F_rr = 15.520 N`), Mag-OFF underpredicts by `-4.9 W` at `20 mph` and **`-10.4 W` at `25.7 mph`**.
-- **Pooled 4 Mag-OFF coastdowns (zero drivetrain loss, `v > 2.8 m/s`, `n = 24` exact 1 s intervals):**
-  - Freewheel force $F = -M_{\text{eff}} \frac{dv}{dt}$ rises monotonically from `13.91 N @ 3.0 m/s` to `18.82 N @ 11.63 m/s` (`K_drag = 0.0363`, `F_rr = 14.03 N`, `F_RMSE = 0.27 N`).
-  - Comparing pedaling $F_{\text{ped}}(v)$ from the Run-1 Mag-OFF block against coastdown deceleration gives $M_{\text{eff,raw}} = 11.54\text{ kg}$; accounting for `97.5%` chain/drivetrain efficiency yields **`M_eff = 11.25 kg`**, matching firmware's **`ROLLER_INERTIA_KG = 11.2 kg`** to `0.4%`.
-- **Why Phase 2 got `K_drag = 0.015728` (Simpson's Paradox):** Re-fitting the three Dec 15 Large-Magnet logs individually also yields **`K_drag = 0.025860` (`07-34-17`), `0.028487` (`07-17-19`), and `0.030790` (`06-51-24`)** (consistent with legacy firmware's `0.024406`). Pooling cold low-speed holds (`F_rr = 14.35 N`) with hot high-speed holds (`F_rr = 14.01 N`) pulled the pooled slope down to `0.015728`. On this evening sweep, tire warm-up likewise lowered `F_rr` by ~`0.7 N` between `t = 468 s` (`15.74 N`) and `t = 1250 s` (`14.91 N`).
+- **BLE Mag-OFF coastdowns excluded from `K_drag` / `F_rr` / `M_eff` math:** Because BLE `0x2AD2` is `1 Hz` with `60 ms` connection-interval jitter and no hardware edge timestamps, the Run-1 BLE Mag-OFF coastdowns are excluded from deceleration-based `K_drag`, `F_rr`, and `M_eff` fitting. All inertia corrections in this report use firmware's established **`ROLLER_INERTIA_KG = 11.2 kg`** (from Phase 2 ANT+ coastdowns); any independent coastdown-based `K_drag` or `M_eff` cross-check requires `4 Hz` ANT+ captures.
+- **Why Phase 2 got `K_drag = 0.015728` (Simpson's Paradox):** Re-fitting the three Dec 15 Large-Magnet ANT+ logs individually also yields **`K_drag = 0.025860` (`07-34-17`), `0.028487` (`07-17-19`), and `0.030790` (`06-51-24`)** (consistent with legacy firmware's `0.024406`). Pooling cold low-speed holds (`F_rr = 14.35 N`) with hot high-speed holds (`F_rr = 14.01 N`) pulled the pooled slope down to `0.015728`. On this evening sweep, tire warm-up likewise lowered steady-hold `F_rr` by ~`0.7 N` between `t = 468 s` (`15.74 N`) and `t = 1250 s` (`14.91 N`).
 
 ### 3.2 Eddy-Current Curve (`900..1500`), Separability & Unmeasured `< 900` Peak
 
-Jointly fitting all **59 clean steady holds** (`16` Mag-OFF + `43` Mag-ON, `|dv/dt| ≤ 0.15 m/s²`, with self-consistent 1-state virtual drum thermal ODE `C_drum = 2383 J/K`, `h0 = 1.14`, `h1 = 0.504`, `α_Al = 0.0040 /K`) yields:
+Jointly fitting all **59 clean steady holds** (`16` Mag-OFF + `43` Mag-ON, `|dv/dt| ≤ 0.15 m/s²`, **zero coastdown samples**, with self-consistent 1-state virtual drum thermal ODE `C_drum = 2383 J/K`, `h0 = 1.14`, `h1 = 0.504`, `α_Al = 0.0040 /K`) yields:
 - **Joint physical fit:** `K_drag = 0.026312`, `F_rr(700 s) = 15.136 N` (`-0.21 N/1000 s`), **`v_pk0 = 9.588 m/s` (`21.45 mph`)**, overall **RMSE = `2.86 W`**, max error **`6.9 W`** across `71–570 W`.
 - **Separability confirmed:** Independent per-servo `v_pk0` fits give `9.59 m/s` (`900`, `n=14`), `9.28 m/s` (`950`, `n=4`), `9.73 m/s` (`1000`, `n=4`), and `9.83 m/s` (`1100`, `n=4`).
 - **Pure Smythe (`α = 1.0`) confirmed:** Freeing `α` only lowers Mag-ON RMSE from `2.91 → 2.57 W` (`0.34 W`).
-- **Thermal ODE confirmed on Run-2 hot Mag-ON coastdowns:** Pre-sweep cold Mag-ON `1100` coasts (`ΔT ≈ 0 °C`) took `1588–1628 ms` (`8→4 m/s` polyfit, `F_tot = 31.1 N @ 9.5 m/s`), whereas Run-2 hot coasts right after the 30 mph `900` sprints (`ΔT ≈ 10 °C`, warm tires) slowed to `1737–1743 ms` (`+130 ms`, `F_tot = 29.2 N @ 9.25 m/s`), matching the thermal ODE + tire warm-up prediction to within `0.1 N`.
+- **Thermal ODE basis (steady-state only — BLE hot coastdowns excluded):** The Run-2 BLE Mag-ON `1100` coastdown traces are excluded due to `1 Hz` BLE undersampling (`~1–2` points per coast). Virtual drum thermal ODE validation rests on steady-state hold fits (this 59-hold sweep plus the 84-min ANT+ ride in [Pre-Sweep Ride Analysis](phase-13b-small-mag-ride-analysis.md), where thermal-compensated `k_eff(ΔT_sim)` stayed flat within `±0.5%` across `ΔT = 0 → 15.6 °C`). *(Note: integrating the slow thermal ODE `C_drum = 2383 J/K` across the full `26 min` session at `1 Hz` is unaffected by brief coastdown intervals, which shift `ΔT` by `< 0.2 °C`.)*
 
 | Servo | Fitted $A(x)$ (`v_pk0 = 9.588`, Physical) | Norm ($A/A_{900}$) | Slope per 50 ticks | Provisional `v2.6.0` $A_{\text{prov}}$ | Provisional Norm |
 |---:|---:|---:|---:|---:|---:|
@@ -136,6 +137,7 @@ Comparing smooth 29-pt generalized-logistic LUT candidates (`900..1600`, step `2
 1. **Run updated [small_mag_sweep.json](../../pwa/public/workouts/small_mag_sweep.json) unclamped (`magnet_type = LARGE_30MM`):**
    - Temporarily switch `magnet_type` to `LARGE_30MM` before starting so firmware allows `servo = 875, 850, 825, 800` without clamping to `900`.
    - Updated workout adds speed-triggered Mag-OFF `spinup` transitions before each `20 / 25 / 30 mph` block (no more accelerating during timed holds), slightly longer steady holds (`15 s` at 10–20 mph, `12 s` at 25 mph, `10 s` at 30 mph starting at speed), and 25-tick resolution across `800..900` (`875` & `825` at 15 and 20 mph).
+   - **Transport note:** BLE is fully valid for locking the steady-state `800..1500` LUT / `x_peak` / `v_pk0` fit (and for running on-device `v2.6.0` spin-downs via BLE Admin), since [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py) strictly excludes `coastdown` steps. Record over **ANT+ USB (`4 Hz`)** instead if you also want to analyze offline coastdown deceleration curves (`K_drag`, `M_eff`, or hot-vs-cold coastdown timing).
    - Switch `magnet_type` back to `SMALL_17MM` afterward.
 2. **Re-run [analyze_small_mag_sweep.py](../../cli/scripts/analyze_small_mag_sweep.py)** on the unclamped `.jsonl` log to lock final `x_peak` (`800..900`), `MAG_LUT_SMALL_A10`, `MAG_SMALL_V_PK0_MPS`, and `MAG_SMALL_TARGET_TIME_MAG_ON_MS`.
 3. **Execute Phase 13C (data-only swap)** across `magnet.c/.h`, `pwa/src/model/magnetServoModel.ts`, and `cli/src/irt_cli/model/`, followed by Mag-OFF + Mag-ON spin-down (`k_gap ≈ 1.00`) and a 10–15 min PM-paired verification ride (`RMSE < 10 W`).

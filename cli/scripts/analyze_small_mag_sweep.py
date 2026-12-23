@@ -250,6 +250,8 @@ def extract_holds(
             phase = det.get("phase", "")
             step_id = str(det.get("stepId", f"step_{i}"))
             tgt_sv = det.get("targetServo")
+            # Strictly exclude transient spin-up and coastdown steps from steady-state fitting
+            # (critical for BLE logs, where 1 Hz 0x2AD2/0xF1 severely undersamples coastdowns).
             if dur < min_dur_s or phase in ("spinup", "coastdown") or tgt_sv is None:
                 continue
 
@@ -501,6 +503,11 @@ def main() -> None:
     data = load_sweep_jsonl(args.log_path)
     sess = data["session"]
     print(f"Log: {args.log_path} (transport={data['transport']})")
+    if data["transport"] == "ble":
+        print(
+            "NOTE: BLE 0x2AD2/0xF1 is 1 Hz; coastdown steps are strictly excluded from all fits "
+            "(only steady-state holds and on-device Page 0x01 spin-down results are used)."
+        )
     print(
         f"FW: {(sess.get('productInfo') or {}).get('swRevision')} | "
         f"fecSettings: {sess.get('fecSettings')} | fecMagCal: {sess.get('fecMagCal')}"

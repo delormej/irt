@@ -51,6 +51,10 @@ Verify each of the following in the script output before trusting any fit:
    - Remember Page `0x01` `spinDownTimeMs` is 4 Hz tick-quantized (`±125 ms`), while `calibration.c` computes `F_rr`/`k_gap` from exact edge-interpolated `event_time_2048` timestamps.
 4. **Ramping / rushed holds:**
    - Check how many holds failed `|dv/dt| <= 0.15 m/s^2`. High-speed holds without a preceding Mag-OFF `spinup` transition often ramp through half the hold and should stay excluded from steady-state fitting.
+5. **BLE `1 Hz` coastdown exclusion (do NOT use BLE coastdown traces in math):**
+   - BLE `0x2AD2` and Admin `0xF1` notify at `1 Hz` (subsampling one 0.25 s `v_raw` tick per second with `~60 ms` connection-interval jitter and no `1/2048 s` edge timestamps).
+   - **Never** fit `K_drag`, `F_rr`, `M_eff`, polyfit coastdown durations, or thermal deceleration forces from host-captured BLE coastdown traces—especially `1.1–1.7 s` Mag-ON coasts (~1–2 BLE samples).
+   - For BLE logs, rely strictly on steady-state holds (`analyze_small_mag_sweep.py` skips `phase in ("spinup", "coastdown")`) and on-device firmware Page `0x01`/`0xF5` spin-down results (computed on the nRF51 at `1/2048 s` resolution). Use `4 Hz` ANT+ logs whenever offline coastdown curve analysis is needed.
 
 ### 3. Evaluate Physics Fit & `x_peak`
 
