@@ -163,6 +163,42 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     expect(sweep.steps.some((s) => s.id === 'servo_900_mph_30')).toBe(false);
   });
 
+  it('defines small_mag_sweep with 25-tick 800..900 coverage and Mag-OFF spin-up transitions before 20/25/30 mph holds', () => {
+    const proto = loadShippedProtocol('small_mag_sweep');
+    expect(proto.steps[0].id).toBe('tire_warmup');
+    const holdServos = new Set(
+      proto.steps
+        .filter((s) => s.phase === 'hold' && s.targetServo !== undefined && s.targetServo < 1600)
+        .map((s) => s.targetServo),
+    );
+    for (const sv of [800, 825, 850, 875, 900, 950, 1000, 1100, 1200, 1300, 1400, 1500]) {
+      expect(holdServos.has(sv)).toBe(true);
+    }
+
+    // Every 30 mph hold and every post-rest 20/25 mph block starts after a Mag-OFF spinup step
+    const rampIds = proto.steps
+      .filter((s) => s.phase === 'spinup' && s.id.startsWith('ramp_'))
+      .map((s) => s.id);
+    expect(rampIds).toEqual([
+      'ramp_20mph_a',
+      'ramp_20mph_b',
+      'ramp_25mph_a',
+      'ramp_25mph_b',
+      'ramp_25mph_c',
+      'ramp_30mph_1300',
+      'ramp_30mph_1100',
+      'ramp_30mph_900',
+      'ramp_30mph_850',
+      'ramp_30mph_800',
+    ]);
+    for (const id of rampIds) {
+      const idx = proto.steps.findIndex((s) => s.id === id);
+      expect(proto.steps[idx].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);
+      expect(proto.steps[idx].targetMinSpeedMph).toBeGreaterThanOrEqual(19.5);
+      expect(proto.steps[idx + 1]?.phase).toBe('hold');
+    }
+  });
+
   it('defines sprints protocol with 5-min tire warm-up and 3x (15s steady -> 5s sprint -> 10s coast) at servo 1100', () => {
     const proto = loadShippedProtocol('sprints');
     expect(proto.steps).toHaveLength(10);

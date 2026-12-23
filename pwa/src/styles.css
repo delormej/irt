@@ -4592,6 +4592,51 @@ fieldset.md-field-group:disabled {
   margin-top: 2px;
 }
 
+.md-cal-live-cockpit,
+.md-cal-cockpit-primary {
+  display: contents;
+}
+
+.md-cal-fullscreen-btn {
+  margin-left: auto;
+}
+
+.md-cal-session-card:fullscreen,
+.md-cal-session-card.is-fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow-y: auto;
+  padding: max(12px, env(safe-area-inset-top, 12px))
+    max(16px, env(safe-area-inset-right, 16px))
+    max(12px, env(safe-area-inset-bottom, 12px))
+    max(16px, env(safe-area-inset-left, 16px));
+}
+
+.md-cal-session-card.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+
+.md-cal-session-card:fullscreen::backdrop {
+  background: var(--md-sys-color-surface);
+}
+
+.md-cal-session-card:fullscreen .md-cal-hero,
+.md-cal-session-card.is-fullscreen .md-cal-hero {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
 .md-cal-lab-icon {
   width: 34px;
   height: 34px;
@@ -4602,5 +4647,298 @@ fieldset.md-field-group:disabled {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Mobile-Only Landscape Calibration Cockpit (e.g., Pixel 10 ~915x412 px)
+   Leaves desktop/laptop (>= 650px tall) and portrait phones untouched.
+   ========================================================================== */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
+  :root {
+    --md-nav-rail-width: 60px;
+  }
+
+  .md-nav-rail {
+    padding: 4px 4px 6px;
+    gap: 4px;
+    overflow-y: auto;
+  }
+
+  .md-rail-brand {
+    min-height: 32px;
+    padding: 2px;
+  }
+
+  .md-brand-mark {
+    width: 30px;
+    height: 30px;
+  }
+
+  .md-rail-item {
+    font-size: 0.65rem;
+    gap: 2px;
+  }
+
+  .md-rail-indicator {
+    width: 44px;
+    height: 24px;
+  }
+
+  .md-top-app-bar {
+    min-height: 36px;
+    padding: 2px 12px;
+    gap: 8px;
+  }
+
+  .md-top-bar-title {
+    font-size: 0.95rem;
+  }
+
+  .md-content {
+    padding: 6px 10px 14px;
+    gap: 8px;
+  }
+
+  .md-cal-advanced-body {
+    padding: 6px 8px 8px;
+    gap: 8px;
+  }
+
+  .md-cal-session-card {
+    padding: 8px 10px;
+    gap: 6px;
+    scroll-margin-top: 38px;
+  }
+
+  .md-cal-session-card > .md-card-header {
+    gap: 6px;
+    align-items: center;
+  }
+
+  .md-cal-session-card > .md-card-header h2 {
+    font-size: 0.85rem;
+    line-height: 1.15;
+  }
+
+  .md-cal-session-card > .md-card-header .md-chip {
+    padding: 2px 7px;
+    font-size: 0.68rem;
+  }
+
+  .md-cal-session-card > .md-progress-track {
+    height: 4px;
+  }
+
+  .md-cal-live-cockpit {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: 6px 8px;
+    align-items: stretch;
+  }
+
+  .md-cal-cockpit-primary {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .md-cal-session-card .md-cal-hero {
+    flex: 1 1 auto;
+    padding: 8px 10px;
+    gap: 4px;
+    border-radius: 14px;
+    justify-content: space-between;
+  }
+
+  .md-cal-session-card .md-cal-hero-phase {
+    font-size: 0.68rem;
+    line-height: 1.15;
+  }
+
+  .md-cal-session-card .md-cal-hero-instruction {
+    font-size: clamp(1rem, 2.2vw, 1.35rem);
+    line-height: 1.05;
+  }
+
+  .md-cal-session-card .md-cal-hero-sub {
+    font-size: 0.74rem;
+    line-height: 1.2;
+  }
+
+  .md-cal-session-card .md-cal-hero-cue {
+    padding: 2px 8px;
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+
+  .md-cal-session-card .md-cal-hero-target-row {
+    gap: 8px;
+    margin-top: 0;
+  }
+
+  .md-cal-session-card .md-cal-hero-timer {
+    font-size: clamp(1.45rem, 3.6vw, 2.05rem);
+  }
+
+  .md-cal-session-card .md-cal-hero-badge {
+    padding: 4px 10px;
+    font-size: 0.76rem;
+  }
+
+  .md-cal-session-card .md-cal-upnext {
+    margin-top: 2px;
+    padding: 5px 8px;
+    gap: 4px 8px;
+    border-radius: 10px;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .md-cal-session-card .md-cal-upnext-leading {
+    gap: 6px;
+  }
+
+  .md-cal-session-card .md-cal-upnext-label {
+    font-size: 0.64rem;
+  }
+
+  .md-cal-session-card .md-cal-upnext-pill {
+    padding: 2px 7px;
+    font-size: 0.62rem;
+  }
+
+  .md-cal-session-card .md-cal-upnext-body {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .md-cal-session-card .md-cal-upnext-title {
+    font-size: 0.76rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .md-cal-session-card .md-cal-upnext-action {
+    display: none;
+  }
+
+  .md-cal-session-card .md-cal-upnext-meta {
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .md-cal-session-card .md-cal-controls {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 1px;
+  }
+
+  .md-cal-session-card .md-cal-controls .md-btn.lg {
+    min-height: 32px;
+    height: 32px;
+    padding: 0 11px;
+    font-size: 0.76rem;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: auto;
+    gap: 6px;
+    align-content: stretch;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-metric {
+    padding: 6px 9px;
+    gap: 1px;
+    border-radius: 12px;
+    justify-content: center;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-metric-label {
+    font-size: 0.66rem;
+    letter-spacing: 0.04em;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-cal-metric-xl {
+    font-size: clamp(1.45rem, 3.6vw, 2.05rem);
+    line-height: 1.05;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-unit {
+    font-size: 0.78rem;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-metric-sub {
+    font-size: 0.68rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .md-cal-session-card .md-cal-tile-speed {
+    order: 1;
+  }
+
+  .md-cal-session-card .md-cal-tile-pm-watts {
+    order: 2;
+  }
+
+  .md-cal-session-card .md-cal-tile-trainer-watts {
+    order: 3;
+  }
+
+  .md-cal-session-card .md-cal-tile-servo {
+    order: 4;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-cal-tile-temp {
+    order: 5;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 10px;
+  }
+
+  .md-cal-session-card .md-cal-telemetry-grid .md-cal-tile-temp .md-cal-metric-xl {
+    font-size: 0.85rem;
+  }
+
+  .md-cal-session-card:fullscreen,
+  .md-cal-session-card.is-fullscreen {
+    padding: max(8px, env(safe-area-inset-top, 8px))
+      max(12px, env(safe-area-inset-right, 12px))
+      max(8px, env(safe-area-inset-bottom, 8px))
+      max(12px, env(safe-area-inset-left, 12px));
+    gap: 6px;
+  }
+
+  .md-cal-session-card:fullscreen .md-cal-live-cockpit,
+  .md-cal-session-card.is-fullscreen .md-cal-live-cockpit {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .md-cal-session-card:fullscreen .md-cal-hero,
+  .md-cal-session-card.is-fullscreen .md-cal-hero {
+    justify-content: space-between;
+  }
 }
 

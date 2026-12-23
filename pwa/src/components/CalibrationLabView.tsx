@@ -64,6 +64,8 @@ import {
   CheckIcon,
   DeleteIcon,
   DownloadIcon,
+  FullscreenExitIcon,
+  FullscreenIcon,
   InfoIcon,
   PauseIcon,
   PlayIcon,
@@ -318,6 +320,9 @@ export function CalibrationLabView({
   const [preparingSession, setPreparingSession] = useState(false);
   const [servoError, setServoError] = useState<string | null>(null);
   const [activeCueText, setActiveCueText] = useState<string | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isFallbackFullscreen;
 
   const voiceCuesRef = useRef(voiceCues);
   voiceCuesRef.current = voiceCues;
@@ -327,6 +332,66 @@ export function CalibrationLabView({
   const onWritePowerAdjustRef = useRef(onWritePowerAdjust);
   onWritePowerAdjustRef.current = onWritePowerAdjust;
   const initialDefaultsAppliedRef = useRef(false);
+  const sessionCardRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      const active = document.fullscreenElement === sessionCardRef.current;
+      setIsNativeFullscreen(active);
+      if (active) {
+        setIsFallbackFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      if (document.fullscreenElement === sessionCardRef.current && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFallbackFullscreen || typeof window === 'undefined') return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setIsFallbackFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFallbackFullscreen]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const card = sessionCardRef.current;
+    if (!card || typeof document === 'undefined') return;
+
+    if (document.fullscreenElement === card) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Best-effort exit
+      }
+      setIsFallbackFullscreen(false);
+      return;
+    }
+
+    if (isFallbackFullscreen) {
+      setIsFallbackFullscreen(false);
+      return;
+    }
+
+    if (typeof card.requestFullscreen === 'function') {
+      try {
+        await card.requestFullscreen();
+        return;
+      } catch {
+        // Fall through to CSS overlay fullscreen when browser rejects native fullscreen
+      }
+    }
+    setIsFallbackFullscreen(true);
+  }, [isFallbackFullscreen]);
 
   const applyProtocolDefaults = useCallback((proto: CalibrationProtocol | null | undefined) => {
     if (!proto?.defaults) return;
@@ -858,6 +923,16 @@ export function CalibrationLabView({
       }
 
       applyTransition(startSession(selectedProtocol, Date.now()));
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(orientation: landscape) and (max-height: 500px) and (max-width: 1024px)')
+          .matches
+      ) {
+        requestAnimationFrame(() => {
+          sessionCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
     } finally {
       setPreparingSession(false);
     }
@@ -1440,7 +1515,10 @@ export function CalibrationLabView({
       </section>
 
       {/* Active Bike-Readable Instruction Hero & Controls */}
-      <section className="md-card">
+      <section
+        ref={sessionCardRef}
+        className={`md-card md-cal-session-card${isFullscreen ? ' is-fullscreen' : ''}`}
+      >
         <div className="md-card-header">
           <div className="md-card-title-group">
             <h2>{activeProtocol.name}</h2>
@@ -1475,8 +1553,10 @@ export function CalibrationLabView({
           <div className="md-progress-fill" style={{ width: `${progressPct}%` }} />
         </div>
 
-        {/* Big Bike-Readable Instruction Banner */}
-        <div className={`md-cal-hero ${heroPhaseClass}`}>
+        {/* Big Bike-Readable Instruction Banner + Live Telemetry Cockpit */}
+        <div className="md-cal-live-cockpit">
+          <div className="md-cal-cockpit-primary">
+            <div className={`md-cal-hero ${heroPhaseClass}`}>
           {session.status === 'completed' ? (
             <>
               <div className="md-cal-hero-phase">
@@ -1644,21 +1724,22 @@ export function CalibrationLabView({
           ) : null}
         </div>
 
-        {startBlockedByTransport && !isSessionActive && (
-          <div className="md-banner warn" role="status">
-            <span className="md-banner-icon">
-              <WarningIcon size={18} />
-            </span>
-            <span>
-              <strong>ANT+ USB or IRT Admin BLE required:</strong> This protocol uses direct servo
-              positioning and cannot run over plain BLE FTMS. Select an ERG, Simulation, or Basic
-              Resistance workout above, or connect via ANT+ USB / IRT Admin BLE.
-            </span>
+            {startBlockedByTransport && !isSessionActive && (
+              <div className="md-banner warn" role="status">
+                <span className="md-banner-icon">
+                  <WarningIcon size={18} />
+                </span>
+                <span>
+                  <strong>ANT+ USB or IRT Admin BLE required:</strong> This protocol uses direct servo
+                  positioning and cannot run over plain BLE FTMS. Select an ERG, Simulation, or Basic
+                  Resistance workout above, or connect via ANT+ USB / IRT Admin BLE.
+                </span>
+              </div>
+            )}
           </div>
-        )}
 
-        {/* Session Control Buttons */}
-        <div className="md-cal-controls">
+          {/* Session Control Buttons */}
+          <div className="md-cal-controls">
           {!isSessionActive ? (
             <button
               type="button"
@@ -1730,21 +1811,36 @@ export function CalibrationLabView({
             </button>
           )}
 
-          {!isSessionActive && recording && onStopRecording && (
+            {!isSessionActive && recording && onStopRecording && (
+              <button
+                type="button"
+                className="md-btn md-btn-outlined lg"
+                onClick={() => void onStopRecording()}
+              >
+                <DownloadIcon size={18} />
+                Stop &amp; Save {isBle ? 'BLE' : 'ANT+'} Log (.jsonl)
+              </button>
+            )}
+
             <button
               type="button"
-              className="md-btn md-btn-outlined lg"
-              onClick={() => void onStopRecording()}
+              className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-fullscreen-btn`}
+              onClick={() => void handleToggleFullscreen()}
+              aria-pressed={isFullscreen}
+              title={
+                isFullscreen
+                  ? 'Exit fullscreen calibration cockpit (Esc)'
+                  : 'Expand calibration cockpit to fullscreen'
+              }
             >
-              <DownloadIcon size={18} />
-              Stop &amp; Save {isBle ? 'BLE' : 'ANT+'} Log (.jsonl)
+              {isFullscreen ? <FullscreenExitIcon size={18} /> : <FullscreenIcon size={18} />}
+              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
             </button>
-          )}
-        </div>
+          </div>
 
-        {/* Bike-Readable Live Telemetry */}
-        <div className="md-cal-telemetry-grid">
-          <div className="md-metric">
+          {/* Bike-Readable Live Telemetry */}
+          <div className="md-cal-telemetry-grid">
+          <div className="md-metric md-cal-tile-speed">
             <div className="md-metric-label">Live Speed</div>
             <div className="md-metric-value md-cal-metric-xl tone-success">
               {liveSpeedMph !== null ? liveSpeedMph.toFixed(1) : '—'}
@@ -1762,7 +1858,7 @@ export function CalibrationLabView({
             </div>
           </div>
 
-          <div className="md-metric">
+          <div className="md-metric md-cal-tile-trainer-watts">
             <div className="md-metric-label">Trainer Watts</div>
             <div className="md-metric-value md-cal-metric-xl tone-primary">
               {telemetry.instantPowerW !== undefined ? telemetry.instantPowerW : '—'}
@@ -1779,7 +1875,7 @@ export function CalibrationLabView({
 
           {hasExtraInfo ? (
             <>
-              <div className="md-metric">
+              <div className="md-metric md-cal-tile-pm-watts">
                 <div className="md-metric-label">Reference PM Watts</div>
                 <div className="md-metric-value md-cal-metric-xl tone-tertiary">
                   {powerMeterTelemetry?.instantPowerW !== undefined
@@ -1793,7 +1889,7 @@ export function CalibrationLabView({
                 </div>
               </div>
 
-              <div className="md-metric">
+              <div className="md-metric md-cal-tile-servo">
                 <div className="md-metric-label">Servo (Actual / Target)</div>
                 <div className="md-metric-value md-cal-metric-xl tone-warning">
                   {extraInfo ? extraInfo.servoPosition : '—'}
@@ -1828,7 +1924,7 @@ export function CalibrationLabView({
                 </div>
               </div>
 
-              <div className="md-metric">
+              <div className="md-metric md-cal-tile-temp">
                 <div className="md-metric-label">PCB Temp &amp; Ticks</div>
                 <div className="md-metric-value md-cal-metric-xl">
                   {extraInfo ? `${extraInfo.temperature}` : '—'}
@@ -1842,7 +1938,7 @@ export function CalibrationLabView({
           ) : (
             <>
               {pmConnected && (
-                <div className="md-metric">
+                <div className="md-metric md-cal-tile-pm-watts">
                   <div className="md-metric-label">Reference PM Watts</div>
                   <div className="md-metric-value md-cal-metric-xl tone-tertiary">
                     {powerMeterTelemetry?.instantPowerW !== undefined
@@ -1856,7 +1952,7 @@ export function CalibrationLabView({
                   </div>
                 </div>
               )}
-              <div className="md-metric">
+              <div className="md-metric md-cal-tile-servo">
                 <div className="md-metric-label">Resistance / Mode</div>
                 <div className="md-metric-value md-cal-metric-xl tone-warning">
                   {telemetry.resistancePct !== undefined
@@ -1875,6 +1971,7 @@ export function CalibrationLabView({
               </div>
             </>
           )}
+        </div>
         </div>
       </section>
 

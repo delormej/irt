@@ -1,10 +1,10 @@
 {
   "schema": "irt-workout/v1",
   "id": "small_mag_sweep",
-  "name": "Phase 13B Small-Magnet (17\u00d710 mm) Sweep",
+  "name": "Phase 13B Small-Magnet (17×10 mm) Unclamped Sweep",
   "shortName": "13B Small Mag",
-  "description": "5 min Mag-OFF tire warm-up, 20 s Mag-OFF holds (10\u201325 mph), 3\u00d7 Mag-OFF coastdowns, interleaved brief Mag-ON holds across 800..1500 & 10\u201330 mph (to keep the drum cool), and 2\u00d7 Mag-ON 1100 coastdowns. Temporarily set magnet_type = LARGE_30MM before riding so 800 & 850 are not clamped to 900; switch back to SMALL_17MM afterward.",
-  "purpose": "Collects Phase 13B reference-PM data to lock final MAG_LUT_SMALL_A10, x_peak, cold v_pk0, and Mag-ON spin-down time for the 17\u00d710 mm magnet.",
+  "description": "5 min Mag-OFF tire warm-up, 20 s Mag-OFF holds (10–25 mph), 3× Mag-OFF coastdowns, unhurried interleaved Mag-ON holds across 800..1500 (including 825 & 875 to pin x_peak) & 10–30 mph with speed-triggered Mag-OFF ramp-ups before every 20/25/30 mph block, and 2× Mag-ON 1100 coastdowns. IMPORTANT: Temporarily set magnet_type = LARGE_30MM before riding so 800–875 are not clamped to 900; switch back to SMALL_17MM afterward.",
+  "purpose": "Collects unclamped Phase 13B reference-PM data across 800..1500 to lock final MAG_LUT_SMALL_A10, x_peak, cold v_pk0, and Mag-ON spin-down time for the 17×10 mm magnet.",
   "defaults": {
     "standaloneRollerPm": true,
     "autoRecordAntLog": true
@@ -13,19 +13,19 @@
     {
       "id": "tire_warmup",
       "phase": "hold",
-      "title": "Tire Warm-Up \u00b7 Magnet Parked",
-      "instruction": "WARM UP TIRES \u00b7 SPIN 15 MPH (MAG OFF)",
+      "title": "Tire Warm-Up · Magnet Parked",
+      "instruction": "WARM UP TIRES · SPIN 15 MPH (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
       "durationSec": 300,
       "cues": [
         {
-          "offsetSec": 10,
-          "text": "SET MAGNET TYPE TO LARGE_30MM SO 800 & 850 ARE NOT CLAMPED TO 900"
+          "offsetSec": 1,
+          "text": "IMPORTANT: SET MAGNET TYPE TO LARGE_30MM SO 800–875 ARE NOT CLAMPED TO 900"
         },
         {
-          "offsetSec": 30,
+          "offsetSec": 20,
           "text": "CONFIRM EXTERNAL REFERENCE POWER METER IS PAIRED & RECORDING"
         }
       ]
@@ -33,7 +33,7 @@
     {
       "id": "mag_off_hold_10mph",
       "phase": "hold",
-      "title": "Mag OFF Baseline \u00b7 10 mph",
+      "title": "Mag OFF Baseline · 10 mph",
       "instruction": "HOLD 10 MPH STEADY (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 10,
@@ -43,7 +43,7 @@
     {
       "id": "mag_off_hold_15mph",
       "phase": "hold",
-      "title": "Mag OFF Baseline \u00b7 15 mph",
+      "title": "Mag OFF Baseline · 15 mph",
       "instruction": "HOLD 15 MPH STEADY (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 15,
@@ -53,7 +53,7 @@
     {
       "id": "mag_off_hold_20mph",
       "phase": "hold",
-      "title": "Mag OFF Baseline \u00b7 20 mph",
+      "title": "Mag OFF Baseline · 20 mph",
       "instruction": "HOLD 20 MPH STEADY (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 20,
@@ -63,7 +63,7 @@
     {
       "id": "mag_off_hold_25mph",
       "phase": "hold",
-      "title": "Mag OFF Baseline \u00b7 25 mph",
+      "title": "Mag OFF Baseline · 25 mph",
       "instruction": "HOLD 25 MPH STEADY (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 25,
@@ -92,164 +92,204 @@
       ]
     },
     {
+      "id": "prep_10mph",
+      "phase": "rest",
+      "title": "Settle at 10 mph · Mag OFF",
+      "instruction": "SETTLE AT 10 MPH BEFORE SWEEP",
+      "targetServo": 2000,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 2,
+      "durationSec": 10
+    },
+    {
       "id": "servo_1500_mph_10",
       "phase": "hold",
-      "title": "Servo 1500 \u00b7 10 mph",
+      "title": "Servo 1500 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1500,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1400_mph_10",
       "phase": "hold",
-      "title": "Servo 1400 \u00b7 10 mph",
+      "title": "Servo 1400 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1400,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1300_mph_10",
       "phase": "hold",
-      "title": "Servo 1300 \u00b7 10 mph",
+      "title": "Servo 1300 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1300,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1200_mph_10",
       "phase": "hold",
-      "title": "Servo 1200 \u00b7 10 mph",
+      "title": "Servo 1200 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1200,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1100_mph_10",
       "phase": "hold",
-      "title": "Servo 1100 \u00b7 10 mph",
+      "title": "Servo 1100 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1100,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1000_mph_10",
       "phase": "hold",
-      "title": "Servo 1000 \u00b7 10 mph",
+      "title": "Servo 1000 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 1000,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_950_mph_10",
       "phase": "hold",
-      "title": "Servo 950 \u00b7 10 mph",
+      "title": "Servo 950 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 950,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_900_mph_10",
       "phase": "hold",
-      "title": "Servo 900 \u00b7 10 mph",
+      "title": "Servo 900 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 900,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_10",
+      "phase": "hold",
+      "title": "Servo 875 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "servo_850_mph_10",
       "phase": "hold",
-      "title": "Servo 850 \u00b7 10 mph",
+      "title": "Servo 850 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 850,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_10",
+      "phase": "hold",
+      "title": "Servo 825 · 10 mph",
+      "instruction": "HOLD 10 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 10,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "servo_800_mph_10",
       "phase": "hold",
-      "title": "Servo 800 \u00b7 10 mph",
+      "title": "Servo 800 · 10 mph",
       "instruction": "HOLD 10 MPH",
       "targetServo": 800,
       "targetSpeedMph": 10,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "cool_after_10mph",
       "phase": "rest",
-      "title": "Drum Cool & Easy Spin",
+      "title": "Drum Cool & Settle at 15 mph",
       "instruction": "EASY SPIN 15 MPH (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 15,
-      "speedToleranceMph": 3,
-      "durationSec": 20
+      "speedToleranceMph": 2,
+      "durationSec": 25
     },
     {
       "id": "servo_1500_mph_15",
       "phase": "hold",
-      "title": "Servo 1500 \u00b7 15 mph",
+      "title": "Servo 1500 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1500,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_900_mph_15",
       "phase": "hold",
-      "title": "Servo 900 \u00b7 15 mph",
+      "title": "Servo 900 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 900,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1300_mph_15",
       "phase": "hold",
-      "title": "Servo 1300 \u00b7 15 mph",
+      "title": "Servo 1300 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1300,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_850_mph_15",
       "phase": "hold",
-      "title": "Servo 850 \u00b7 15 mph",
+      "title": "Servo 850 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 850,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1100_mph_15",
       "phase": "hold",
-      "title": "Servo 1100 \u00b7 15 mph",
+      "title": "Servo 1100 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1100,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_15",
+      "phase": "hold",
+      "title": "Servo 875 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "cool_mid_15mph",
@@ -258,58 +298,68 @@
       "instruction": "EASY SPIN 15 MPH (MAG OFF)",
       "targetServo": 2000,
       "targetSpeedMph": 15,
-      "speedToleranceMph": 3,
+      "speedToleranceMph": 2,
       "durationSec": 25
     },
     {
       "id": "servo_1400_mph_15",
       "phase": "hold",
-      "title": "Servo 1400 \u00b7 15 mph",
+      "title": "Servo 1400 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1400,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_800_mph_15",
       "phase": "hold",
-      "title": "Servo 800 \u00b7 15 mph",
+      "title": "Servo 800 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 800,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1200_mph_15",
       "phase": "hold",
-      "title": "Servo 1200 \u00b7 15 mph",
+      "title": "Servo 1200 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1200,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_15",
+      "phase": "hold",
+      "title": "Servo 825 · 15 mph",
+      "instruction": "HOLD 15 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 15,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "servo_950_mph_15",
       "phase": "hold",
-      "title": "Servo 950 \u00b7 15 mph",
+      "title": "Servo 950 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 950,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1000_mph_15",
       "phase": "hold",
-      "title": "Servo 1000 \u00b7 15 mph",
+      "title": "Servo 1000 · 15 mph",
       "instruction": "HOLD 15 MPH",
       "targetServo": 1000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "cool_after_15mph",
@@ -319,57 +369,75 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 3,
-      "durationSec": 25
+      "durationSec": 30
+    },
+    {
+      "id": "ramp_20mph_a",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
     },
     {
       "id": "servo_1500_mph_20",
       "phase": "hold",
-      "title": "Servo 1500 \u00b7 20 mph",
+      "title": "Servo 1500 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1500,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_950_mph_20",
       "phase": "hold",
-      "title": "Servo 950 \u00b7 20 mph",
+      "title": "Servo 950 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 950,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1300_mph_20",
       "phase": "hold",
-      "title": "Servo 1300 \u00b7 20 mph",
+      "title": "Servo 1300 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1300,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_850_mph_20",
       "phase": "hold",
-      "title": "Servo 850 \u00b7 20 mph",
+      "title": "Servo 850 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 850,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1100_mph_20",
       "phase": "hold",
-      "title": "Servo 1100 \u00b7 20 mph",
+      "title": "Servo 1100 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1100,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_875_mph_20",
+      "phase": "hold",
+      "title": "Servo 875 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 875,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "cool_mid_20mph",
@@ -379,57 +447,75 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_20mph_b",
+      "phase": "spinup",
+      "title": "Ramp to 20 mph · Mag OFF",
+      "instruction": "SPIN UP TO 20 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 19.5
     },
     {
       "id": "servo_1400_mph_20",
       "phase": "hold",
-      "title": "Servo 1400 \u00b7 20 mph",
+      "title": "Servo 1400 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1400,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_900_mph_20",
       "phase": "hold",
-      "title": "Servo 900 \u00b7 20 mph",
+      "title": "Servo 900 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 900,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1200_mph_20",
       "phase": "hold",
-      "title": "Servo 1200 \u00b7 20 mph",
+      "title": "Servo 1200 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1200,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_800_mph_20",
       "phase": "hold",
-      "title": "Servo 800 \u00b7 20 mph",
+      "title": "Servo 800 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 800,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
     },
     {
       "id": "servo_1000_mph_20",
       "phase": "hold",
-      "title": "Servo 1000 \u00b7 20 mph",
+      "title": "Servo 1000 · 20 mph",
       "instruction": "HOLD 20 MPH",
       "targetServo": 1000,
       "targetSpeedMph": 20,
       "speedToleranceMph": 1.5,
-      "durationSec": 12
+      "durationSec": 15
+    },
+    {
+      "id": "servo_825_mph_20",
+      "phase": "hold",
+      "title": "Servo 825 · 20 mph",
+      "instruction": "HOLD 20 MPH",
+      "targetServo": 825,
+      "targetSpeedMph": 20,
+      "speedToleranceMph": 1.5,
+      "durationSec": 15
     },
     {
       "id": "cool_after_20mph",
@@ -439,57 +525,65 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_25mph_a",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
     },
     {
       "id": "servo_1500_mph_25",
       "phase": "hold",
-      "title": "Servo 1500 \u00b7 25 mph",
+      "title": "Servo 1500 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1500,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_1000_mph_25",
       "phase": "hold",
-      "title": "Servo 1000 \u00b7 25 mph",
+      "title": "Servo 1000 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1000,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_1400_mph_25",
       "phase": "hold",
-      "title": "Servo 1400 \u00b7 25 mph",
+      "title": "Servo 1400 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1400,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_950_mph_25",
       "phase": "hold",
-      "title": "Servo 950 \u00b7 25 mph",
+      "title": "Servo 950 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 950,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_1300_mph_25",
       "phase": "hold",
-      "title": "Servo 1300 \u00b7 25 mph",
+      "title": "Servo 1300 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1300,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "cool_mid_25mph_a",
@@ -499,47 +593,55 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_25mph_b",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
     },
     {
       "id": "servo_1200_mph_25",
       "phase": "hold",
-      "title": "Servo 1200 \u00b7 25 mph",
+      "title": "Servo 1200 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1200,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_900_mph_25",
       "phase": "hold",
-      "title": "Servo 900 \u00b7 25 mph",
+      "title": "Servo 900 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 900,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_1100_mph_25",
       "phase": "hold",
-      "title": "Servo 1100 \u00b7 25 mph",
+      "title": "Servo 1100 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 1100,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "servo_850_mph_25",
       "phase": "hold",
-      "title": "Servo 850 \u00b7 25 mph",
+      "title": "Servo 850 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 850,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "cool_mid_25mph_b",
@@ -549,17 +651,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_25mph_c",
+      "phase": "spinup",
+      "title": "Ramp to 25 mph · Mag OFF",
+      "instruction": "SPIN UP TO 25 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 24.5
     },
     {
       "id": "servo_800_mph_25",
       "phase": "hold",
-      "title": "Servo 800 \u00b7 25 mph",
+      "title": "Servo 800 · 25 mph",
       "instruction": "HOLD 25 MPH",
       "targetServo": 800,
       "targetSpeedMph": 25,
       "speedToleranceMph": 1.5,
-      "durationSec": 10
+      "durationSec": 12
     },
     {
       "id": "cool_after_25mph",
@@ -569,17 +679,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 40
+    },
+    {
+      "id": "ramp_30mph_1300",
+      "phase": "spinup",
+      "title": "Ramp to 30 mph · Mag OFF",
+      "instruction": "SPIN UP TO 29–30 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 29
     },
     {
       "id": "servo_1300_mph_30",
       "phase": "hold",
-      "title": "Servo 1300 \u00b7 30 mph",
+      "title": "Servo 1300 · 30 mph",
       "instruction": "HOLD 30 MPH",
       "targetServo": 1300,
       "targetSpeedMph": 30,
       "speedToleranceMph": 1.5,
-      "durationSec": 8
+      "durationSec": 10
     },
     {
       "id": "cool_after_30mph_1300",
@@ -589,17 +707,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 25
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_30mph_1100",
+      "phase": "spinup",
+      "title": "Ramp to 30 mph · Mag OFF",
+      "instruction": "SPIN UP TO 29–30 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 29
     },
     {
       "id": "servo_1100_mph_30",
       "phase": "hold",
-      "title": "Servo 1100 \u00b7 30 mph",
+      "title": "Servo 1100 · 30 mph",
       "instruction": "HOLD 30 MPH",
       "targetServo": 1100,
       "targetSpeedMph": 30,
       "speedToleranceMph": 1.5,
-      "durationSec": 8
+      "durationSec": 10
     },
     {
       "id": "cool_after_30mph_1100",
@@ -609,17 +735,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 25
+      "durationSec": 35
+    },
+    {
+      "id": "ramp_30mph_900",
+      "phase": "spinup",
+      "title": "Ramp to 30 mph · Mag OFF",
+      "instruction": "SPIN UP TO 29–30 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 29
     },
     {
       "id": "servo_900_mph_30",
       "phase": "hold",
-      "title": "Servo 900 \u00b7 30 mph",
+      "title": "Servo 900 · 30 mph",
       "instruction": "HOLD 30 MPH",
       "targetServo": 900,
       "targetSpeedMph": 30,
       "speedToleranceMph": 1.5,
-      "durationSec": 8
+      "durationSec": 10
     },
     {
       "id": "cool_after_30mph_900",
@@ -629,17 +763,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 40
+    },
+    {
+      "id": "ramp_30mph_850",
+      "phase": "spinup",
+      "title": "Ramp to 30 mph · Mag OFF",
+      "instruction": "SPIN UP TO 29–30 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 29
     },
     {
       "id": "servo_850_mph_30",
       "phase": "hold",
-      "title": "Servo 850 \u00b7 30 mph",
+      "title": "Servo 850 · 30 mph",
       "instruction": "HOLD 30 MPH",
       "targetServo": 850,
       "targetSpeedMph": 30,
       "speedToleranceMph": 1.5,
-      "durationSec": 8
+      "durationSec": 10
     },
     {
       "id": "cool_after_30mph_850",
@@ -649,17 +791,25 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 40
+    },
+    {
+      "id": "ramp_30mph_800",
+      "phase": "spinup",
+      "title": "Ramp to 30 mph · Mag OFF",
+      "instruction": "SPIN UP TO 29–30 MPH (MAG OFF)",
+      "targetServo": 2000,
+      "targetMinSpeedMph": 29
     },
     {
       "id": "servo_800_mph_30",
       "phase": "hold",
-      "title": "Servo 800 \u00b7 30 mph",
+      "title": "Servo 800 · 30 mph",
       "instruction": "HOLD 30 MPH",
       "targetServo": 800,
       "targetSpeedMph": 30,
       "speedToleranceMph": 1.5,
-      "durationSec": 8
+      "durationSec": 10
     },
     {
       "id": "cool_after_30mph_800",
@@ -669,7 +819,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 14,
       "speedToleranceMph": 3,
-      "durationSec": 30
+      "durationSec": 40
     },
     {
       "repeat": 2,
@@ -695,7 +845,7 @@
     {
       "id": "cooldown",
       "phase": "cooldown",
-      "title": "Cool-Down \u00b7 Magnet Parked",
+      "title": "Cool-Down · Magnet Parked",
       "instruction": "EASY COOL-DOWN SPIN",
       "targetServo": 2000,
       "targetSpeedMph": 12,
