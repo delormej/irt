@@ -33,7 +33,7 @@ The machined aluminum flywheel provides rotational inertia and acts as the rotat
 
 ## 2. Drums, Pulley & Belt Drive
 
-The flywheel is driven from the roller drum via a ribbed belt and a spring-tensioned idler pulley (visible in the side photo below).
+The flywheel is driven from the roller drum via an inner drive pulley (mounted on the frame side of the flywheel, closest to the roller frame, alongside the sweeping magnet carrier), a ribbed belt, and a spring-tensioned idler pulley (visible in the photos below).
 
 | Parameter | Value | Status / Source |
 | :--- | :--- | :--- |
