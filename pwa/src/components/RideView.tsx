@@ -525,6 +525,7 @@ export function RideView({
             <h2>Live Ride Telemetry</h2>
             {connectionState === 'searching' && <span className="md-chip warn sm">Searching…</span>}
             {connectionState === 'lost' && <span className="md-chip danger sm">No signal</span>}
+            {trainerPaused && <span className="md-chip warn sm">Paused</span>}
             {screenAwake && (
               <span
                 className="md-wake-badge"
@@ -554,6 +555,32 @@ export function RideView({
                 );
               })}
             </div>
+            {canControlPauseResume &&
+              (trainerPaused ? (
+                <button
+                  type="button"
+                  className="md-btn md-btn-filled sm"
+                  disabled={controlsDisabled}
+                  onClick={() => void Promise.resolve(onResumeTrainer?.()).catch(() => {})}
+                  aria-label="Resume trainer"
+                  title="Resume trainer and restore previous resistance mode"
+                >
+                  <PlayIcon size={15} />
+                  <span className="md-ride-btn-label">Resume</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="md-btn md-btn-tonal sm"
+                  disabled={controlsDisabled}
+                  onClick={() => void Promise.resolve(onPauseTrainer?.()).catch(() => {})}
+                  aria-label="Pause trainer"
+                  title="Pause trainer and drop resistance"
+                >
+                  <PauseIcon size={15} />
+                  <span className="md-ride-btn-label">Pause</span>
+                </button>
+              ))}
             <button
               type="button"
               className="md-btn md-btn-outlined sm"
