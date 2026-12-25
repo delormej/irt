@@ -75,6 +75,16 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
       'Independently enables or disables ANT+ Bike Speed Broadcast (Ch 3, period 8118 = 247.7 ms, settings bit 6 / 0x40) and ANT+ Handlebar Remote (Ch 2, period 8192 = 250 ms, settings bit 2 / 0x04). Requires FW >= 2.5.0. Disabling Bike Speed removes the 27.43 s beat against FE-C and reduces battery draw; disabling Remote reduces idle radio wakeups for o-synce ANT+ remotes. ANT+ FE-C (Ch 4) remains always on as the primary config, DFU, and recovery channel.',
   },
   {
+    id: 'ble_cps',
+    name: 'BLE Cycling Power Service (0x1818)',
+    whereFound: 'FE-C IRT Settings (Read 0xF2 Byte 7 / Write 0xF0:0x67:0x23)',
+    source: 'manual',
+    sourceDetail: 'Set manually to expose or hide legacy BLE CPS power-meter profile (persists to flash)',
+    defaultUnit: '0x00 = Off (default, FTMS-only), 0x01 = On (expose 0x1818 alongside FTMS)',
+    description:
+      'Controls whether the roller exposes the legacy BLE Cycling Power Service (0x1818, settings bit 1 / 0x02). Requires FW >= 2.7.0. Default Off keeps BLE advertisements FTMS-only (0x1826) for cleaner, faster discovery in Zwift, TrainerRoad, and Rouvy. Enable only for legacy BLE-only watches or head units that do not speak FTMS. Advertising updates immediately; full GATT removal after switching Off completes on next sleep/reboot.',
+  },
+  {
     id: 'user_bike_weight',
     name: 'Rider & Bike Weight',
     whereFound: 'FE-C User Config (0x37)',

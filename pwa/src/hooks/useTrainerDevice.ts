@@ -249,6 +249,24 @@ export function selectWriteFecAntChannels(opts: {
   return opts.mode === 'ble' ? opts.bleWrite : opts.antWrite;
 }
 
+export function selectWriteFecBleCps(opts: {
+  mode: TransportMode;
+  canReadWriteSettings: boolean;
+  antWrite: (enabled: boolean) => Promise<void>;
+  bleWrite: (enabled: boolean) => Promise<void>;
+}): (enabled: boolean) => Promise<void> {
+  if (!opts.canReadWriteSettings) {
+    return async () => {
+      throw new Error(
+        opts.mode === 'ble'
+          ? 'Writing BLE CPS setting requires IRT Admin BLE or ANT+ USB.'
+          : 'Writing BLE CPS setting is unavailable for the current connection.',
+      );
+    };
+  }
+  return opts.mode === 'ble' ? opts.bleWrite : opts.antWrite;
+}
+
 export async function teardownActiveTransportForSwitch(opts: {
   currentMode: TransportMode;
   ant: {
@@ -652,6 +670,22 @@ export function useTrainerDevice() {
     ],
   );
 
+  const writeFecBleCps = useMemo(
+    () =>
+      selectWriteFecBleCps({
+        mode: transportMode,
+        canReadWriteSettings: capabilities.canReadWriteSettings,
+        antWrite: ant.writeFecBleCps,
+        bleWrite: ble.writeFecBleCps,
+      }),
+    [
+      transportMode,
+      capabilities.canReadWriteSettings,
+      ant.writeFecBleCps,
+      ble.writeFecBleCps,
+    ],
+  );
+
   return {
     transportMode,
     switchTransportMode,
@@ -737,6 +771,7 @@ export function useTrainerDevice() {
     writeFecGapOffset: isBle ? ble.writeFecGapOffset : ant.writeFecGapOffset,
     writeFecMagnetType,
     writeFecAntChannels,
+    writeFecBleCps,
     writeFecPowerAdjust: isBle ? ble.writeFecPowerAdjust : ant.writeFecPowerAdjust,
     writeFecUserConfig: isBle ? ble.writeFecUserConfig : ant.writeFecUserConfig,
     restoreSettingsBackup: isBle ? ble.restoreSettingsBackup : ant.restoreSettingsBackup,

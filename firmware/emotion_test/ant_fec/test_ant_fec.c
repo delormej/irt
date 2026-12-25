@@ -1042,6 +1042,74 @@ static void test_ant_channels_mask_and_settings(CuTest* tc)
     CuAssertTrue(tc, !ANT_ERROR_AS_WARN((NRF_ANT_ERROR_CHANNEL_NOT_OPENED)));
 }
 
+static void test_ble_cps_setting_helpers(CuTest* tc)
+{
+    uint16_t next = 0x1234u;
+
+    /* Wire/setting constants align with user_profile.h and irt_common.h */
+    CuAssertIntEquals(tc, 35, (int)IRT_MSG_SUBPAGE_BLE_CPS);
+    CuAssertIntEquals(tc, 0x0002, (int)SETTING_BLE_CPS_ENABLED);
+    CuAssertIntEquals(tc, 21, (int)PROFILE_VERSION);
+    CuAssertTrue(tc, SETTING_IS_SET(0xFFFFu, SETTING_BLE_CPS_ENABLED));
+    CuAssertTrue(tc, irt_ble_cps_setting_enabled(0xFFFFu));
+    CuAssertTrue(tc, !irt_ble_cps_setting_enabled(0xFFFDu));
+
+    /* Valid vs invalid values */
+    CuAssertTrue(tc, irt_ble_cps_value_is_valid(0u));
+    CuAssertTrue(tc, irt_ble_cps_value_is_valid(1u));
+    CuAssertTrue(tc, !irt_ble_cps_value_is_valid(2u));
+    CuAssertTrue(tc, !irt_ble_cps_value_is_valid(0xFFu));
+
+    /* Preserve all other bits (including ANT Speed bit 6 & Remote bit 2) */
+    CuAssertTrue(tc, irt_ble_cps_apply_setting(0xFFFFu, 0u, &next));
+    CuAssertIntEquals(tc, 0xFFFD, (int)next);
+    CuAssertTrue(tc, !irt_ble_cps_setting_enabled(next));
+    CuAssertTrue(tc, irt_ant_sp_setting_enabled(next));
+    CuAssertTrue(tc, irt_ant_ctrl_setting_enabled(next));
+
+    CuAssertTrue(tc, irt_ble_cps_apply_setting(0xFFFDu, 1u, &next));
+    CuAssertIntEquals(tc, 0xFFFF, (int)next);
+    CuAssertTrue(tc, irt_ble_cps_setting_enabled(next));
+
+    /* ANT channel mask 0x22 never clobbers BLE CPS bit 1 */
+    CuAssertTrue(tc, irt_ant_channels_apply_mask(0xFFFDu, 0x00u, &next));
+    CuAssertIntEquals(tc, 0xFFB9, (int)next);
+    CuAssertTrue(tc, !irt_ble_cps_setting_enabled(next));
+    CuAssertTrue(tc, irt_ble_cps_apply_setting(0xFFB9u, 1u, &next));
+    CuAssertIntEquals(tc, 0xFFBB, (int)next);
+    CuAssertTrue(tc, irt_ble_cps_setting_enabled(next));
+    CuAssertTrue(tc, !irt_ant_sp_setting_enabled(next));
+    CuAssertTrue(tc, !irt_ant_ctrl_setting_enabled(next));
+
+    /* Idempotent no-store when unchanged */
+    next = 0x5678u;
+    CuAssertTrue(tc, !irt_ble_cps_apply_setting(0xFFFDu, 0u, &next));
+    CuAssertTrue(tc, !irt_ble_cps_apply_setting(0xFFFFu, 1u, &next));
+    CuAssertIntEquals(tc, 0x5678, (int)next);
+
+    /* Invalid values rejected without touching output */
+    CuAssertTrue(tc, !irt_ble_cps_apply_setting(0xFFFDu, 2u, &next));
+    CuAssertTrue(tc, !irt_ble_cps_apply_setting(0xFFFDu, 0xFFu, &next));
+    CuAssertIntEquals(tc, 0x5678, (int)next);
+
+    /* NULL output pointer handled safely */
+    CuAssertTrue(tc, irt_ble_cps_apply_setting(0xFFFFu, 0u, NULL));
+    CuAssertTrue(tc, !irt_ble_cps_apply_setting(0xFFFDu, 0u, NULL));
+
+    /* Page 0xF2 Byte 7 reflects bit 1 cleanly */
+    setup_fixture();
+    uint8_t f2_page[8];
+    s_profile.settings = 0xFFFDu;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, NULL, f2_page));
+    CuAssertIntEquals(tc, 0xFD, (int)f2_page[7]);
+    CuAssertTrue(tc, !irt_ble_cps_setting_enabled(f2_page[7]));
+
+    s_profile.settings = 0xFFFFu;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, NULL, f2_page));
+    CuAssertIntEquals(tc, 0xFF, (int)f2_page[7]);
+    CuAssertTrue(tc, irt_ble_cps_setting_enabled(f2_page[7]));
+}
+
 static void test_ant_aux_ch_fsm(CuTest* tc)
 {
     uint8_t flags = 0u;
@@ -1456,6 +1524,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_ant_fec_coex_priority_config_and_fault_tolerance);
     SUITE_ADD_TEST(suite, test_page_71_sequence_skips_0xff_on_wrap);
     SUITE_ADD_TEST(suite, test_ant_channels_mask_and_settings);
+    SUITE_ADD_TEST(suite, test_ble_cps_setting_helpers);
     SUITE_ADD_TEST(suite, test_ant_aux_ch_fsm);
     SUITE_ADD_TEST(suite, test_page_46_requests_page_52_live_and_parity);
     SUITE_ADD_TEST(suite, test_page_46_battery_status_passive_and_neighbors);

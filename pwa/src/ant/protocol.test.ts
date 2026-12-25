@@ -15,6 +15,7 @@ import {
   IrtSetParameterSubpage,
   IrtSettingFlagBit,
   MIN_ANT_CHANNELS_FW,
+  MIN_BLE_CPS_FW,
   MIN_NEG_SERVO_OFFSET_FW,
   MIN_SPINDOWN_V2_FW,
   MIN_WIND_SPEC_FW,
@@ -23,6 +24,7 @@ import {
   accumulateRollover8,
   decodeAntChannelsFromSettings,
   decodeBatteryStatus,
+  decodeBleCpsFromSettings,
   decodeBootDiagnostics,
   decodeBootResetReasons,
   decodeCommandStatus,
@@ -40,6 +42,7 @@ import {
   encodeBlinkLed,
   encodeDeviceSleep,
   encodeFecWriteAntChannels,
+  encodeFecWriteBleCps,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -53,6 +56,7 @@ import {
   isFirmwareAtLeast,
   resistanceModeToTrainerMode,
   supportsAntChannels,
+  supportsBleCps,
   supportsNegativeServoOffset,
   supportsSpinDownV2,
   supportsStandardWindSpeed,
@@ -894,6 +898,7 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
     expect(IrtSetParameterSubpage.ANT_CHANNELS).toBe(34);
     expect(MIN_ANT_CHANNELS_FW).toBe('2.5.0');
     expect(IrtSettingFlagBit).toEqual({
+      BLE_CPS_ENABLED: 0x02,
       ANT_CTRL_ENABLED: 0x04,
       ANT_BIKE_SPEED_ENABLED: 0x40,
     });
@@ -1036,5 +1041,64 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
       });
       expect(formatBackupSummary(backup)).toContain(expectedLine);
     }
+  });
+
+  it('encodes/decodes BLE CPS (0xF0:0x67:0x23 / bit 1), gates FW >= 2.7.0, and summarizes in backup', () => {
+    expect(IrtSetParameterSubpage.BLE_CPS).toBe(35);
+    expect(IrtSettingFlagBit.BLE_CPS_ENABLED).toBe(0x02);
+    expect(MIN_BLE_CPS_FW).toBe('2.7.0');
+
+    expect(supportsBleCps(undefined)).toBe(false);
+    expect(supportsBleCps('2.6.1')).toBe(false);
+    expect(supportsBleCps('2.6.9')).toBe(false);
+    expect(supportsBleCps('2.7.0')).toBe(true);
+    expect(supportsBleCps('2.8.0')).toBe(true);
+
+    expect(decodeBleCpsFromSettings(0x00)).toBe(false);
+    expect(decodeBleCpsFromSettings(0xfd)).toBe(false);
+    expect(decodeBleCpsFromSettings(0x02)).toBe(true);
+    expect(decodeBleCpsFromSettings(0xff)).toBe(true);
+
+    expect(Array.from(encodeFecWriteBleCps(false))).toEqual([
+      0xf0, 0x67, 0x23, 0x00, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(Array.from(encodeFecWriteBleCps(true))).toEqual([
+      0xf0, 0x67, 0x23, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(() => encodeFecWriteBleCps(1 as unknown as boolean)).toThrow(RangeError);
+
+    const backup261 = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.6.1', serialNumber: 123 },
+      manufacturerInfo: null,
+      fecSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x42 },
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(backup261)).not.toContain('BLE CPS');
+
+    const backup270Off = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.7.0', serialNumber: 123 },
+      manufacturerInfo: null,
+      fecSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x40 },
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(backup270Off)).toContain(
+      'ANT+ Channels: Speed=On, Remote=Off, BLE CPS=Off',
+    );
+
+    const backup270On = buildSettingsBackup({
+      deviceId: 28476,
+      productInfo: { swRevision: '2.7.0', serialNumber: 123 },
+      manufacturerInfo: null,
+      fecSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x42 },
+      fecUserConfig: null,
+      fecPowerAdjust: null,
+    });
+    expect(formatBackupSummary(backup270On)).toContain(
+      'ANT+ Channels: Speed=On, Remote=Off, BLE CPS=On',
+    );
   });
 });

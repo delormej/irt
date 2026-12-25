@@ -8,9 +8,11 @@ import {
   FecPowerAdjustSettings,
   FecUserConfig,
   MIN_ANT_CHANNELS_FW,
+  MIN_BLE_CPS_FW,
   ManufacturerInfo,
   ProductInfo,
   decodeAntChannelsFromSettings,
+  decodeBleCpsFromSettings,
   isFirmwareAtLeast,
 } from './irtProtocol';
 
@@ -105,8 +107,11 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
     lines.push(`IRT Settings (0xF2): Servo Offset=${s.servoOffset}, Drag=${s.drag}, RR=${s.rr}`);
     if (isFirmwareAtLeast(backup.firmware, MIN_ANT_CHANNELS_FW)) {
       const ch = decodeAntChannelsFromSettings(s.settingsFlags);
+      const bleCpsSuffix = isFirmwareAtLeast(backup.firmware, MIN_BLE_CPS_FW)
+        ? `, BLE CPS=${decodeBleCpsFromSettings(s.settingsFlags) ? 'On' : 'Off'}`
+        : '';
       lines.push(
-        `ANT+ Channels: Speed=${ch.bikeSpeedEnabled ? 'On' : 'Off'}, Remote=${ch.remoteCtrlEnabled ? 'On' : 'Off'}`,
+        `ANT+ Channels: Speed=${ch.bikeSpeedEnabled ? 'On' : 'Off'}, Remote=${ch.remoteCtrlEnabled ? 'On' : 'Off'}${bleCpsSuffix}`,
       );
     }
   }

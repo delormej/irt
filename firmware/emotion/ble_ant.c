@@ -42,9 +42,10 @@
 #include "app_util.h"
 #include "debug.h"
 
-/* Ensure DEVICE_NAME fits in 31-byte advdata alongside Appearance, Flags,
- * 2x 16-bit UUIDs (CPS + FTMS), and 7-byte FTMS Service Data (30/31 B for 8-char name). */
-STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 9u);
+/* Ensure DEVICE_NAME fits in 31-byte advdata alongside Flags (3 B),
+ * up to 2x 16-bit Complete UUIDs (FTMS + optional CPS, 6 B), and 7-byte FTMS
+ * Service Data (24/31 B FTMS-only, 26/31 B with CPS for 8-char name). */
+STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 13u);
 STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 
 /* Gives the option to compile without BLE, which saves a huge amount of
@@ -57,11 +58,12 @@ STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 #endif
 
 #if defined(S310_V2)
-#define IS_SRVC_CHANGED_CHARACT_PRESENT 0                                            /**< Whether or not to include the service_changed characteristic. If not enabled, the server's database cannot be changed for the lifetime of the device */
+#define IS_SRVC_CHANGED_CHARACT_PRESENT 1                                            /**< Include Service Changed (0x2A05) so iOS/macOS do not stale-cache GATT when optional CPS (0x1818) is toggled. */
 #endif
 
-#define APP_ADV_INTERVAL                244                                          /**< The advertising interval (in units of 0.625 ms. This value corresponds to 152.5 ms). */
-#define APP_ADV_TIMEOUT_IN_SECONDS      180                                          // BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED /**< The advertising timeout in units of seconds. */
+#define APP_ADV_INTERVAL                80                                           /**< The advertising interval (in units of 0.625 ms. This value corresponds to 50 ms for fast BLE discovery). */
+#define APP_ADV_TIMEOUT_IN_SECONDS      BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED        /**< Unlimited advertising while awake; 5-minute hardware WDT enters SYSTEMOFF when idle. */
+#define APP_BLE_TX_POWER_DBM            4                                            /**< +4 dBm BLE TX power to overcome floor/chassis attenuation during pairing. */
 
 #define SECOND_10_MS_UNITS              100                                          /**< Definition of 1 second, when 1 unit is 10 ms. */
 #define MIN_CONN_INTERVAL               MSEC_TO_UNITS(105, UNIT_1_25_MS)             /**< Minimum acceptable connection interval (105 ms), avoids 250 ms ANT+ FE-C harmonics. */
@@ -89,6 +91,8 @@ static ble_ftms_t m_ftms; /**< Structure used to identify the fitness machine se
 static ble_irt_admin_t m_irt_admin; /**< Structure used to identify the IRT Admin service. */
 static const irt_context_t * mp_ctx = NULL;
 static ant_ble_evt_handlers_t * mp_ant_ble_evt_handlers;
+static bool m_ble_cps_enabled = false;
+static bool m_ble_cps_registered = false;
 static uint8_t m_1hz_div = 0u;
 static uint8_t m_ftms_cal_stage = (uint8_t)BLE_FTMS_CAL_STAGE_IDLE;
 static bool m_ftms_cal_terminal_sent = false;
@@ -198,7 +202,10 @@ static void gap_params_init(void) {
 			(uint8_t const*) DEVICE_NAME, strlen(DEVICE_NAME));
 	APP_ERROR_CHECK(err_code);
 
-	err_code = sd_ble_gap_appearance_set(BLE_APPEARANCE_CYCLING_POWER_SENSOR);
+	err_code = sd_ble_gap_appearance_set(BLE_APPEARANCE_GENERIC_CYCLING);
+	APP_ERROR_CHECK(err_code);
+
+	err_code = sd_ble_gap_tx_power_set(APP_BLE_TX_POWER_DBM);
 	APP_ERROR_CHECK(err_code);
 
 	memset(&gap_conn_params, 0, sizeof(gap_conn_params));
@@ -212,15 +219,18 @@ static void gap_params_init(void) {
 	APP_ERROR_CHECK(err_code);
 }
 
-/**@brief Advertising functionality initialization.
+/**@brief Encode and install BLE advertising (and optional NUS scan response) data.
  *
- * @details Encodes the required advertising data and passes it to the stack.
- *          Also builds a structure to be passed to the stack when starting advertising.
+ * @details Advertises Complete Local Name, Flags, Complete 16-bit Service UUIDs
+ *          (FTMS 0x1826 first, optional CPS 0x1818 second when enabled & registered),
+ *          and FTMS Indoor Bike Service Data (24 B FTMS-only / 26 B with CPS) so
+ *          passive scanners discover the roller in a single advertisement without
+ *          requiring a SCAN_REQ/SCAN_RSP round-trip.
  */
-static void advertising_init(void) {
+static void advertising_set_data(bool check_err) {
 	uint32_t err_code;
 	ble_advdata_t advdata;
-	ble_advdata_t scanrsp;
+	ble_advdata_t * p_scanrsp = NULL;
 	uint8_t flags = BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE;
 	uint8_t ftms_service_data[BLE_FTMS_ADV_SERVICE_DATA_LEN] = {
 			BLE_FTMS_ADV_FLAG_AVAILABLE,
@@ -229,37 +239,48 @@ static void advertising_init(void) {
 	};
 	ble_advdata_service_data_t ftms_sd;
 
-	ble_uuid_t adv_uuids[] = {
-			{ BLE_UUID_CYCLING_POWER_SERVICE, BLE_UUID_TYPE_BLE },
+	ble_uuid_t adv_uuids[2] = {
 			{ BLE_UUID_FTMS_SERVICE, BLE_UUID_TYPE_BLE },
-#if defined(BLE_NUS_ENABLED)
-			{ BLE_UUID_NUS_SERVICE, m_nus.uuid_type},
-#endif
-			{ BLE_UUID_DEVICE_INFORMATION_SERVICE, BLE_UUID_TYPE_BLE }
+			{ BLE_UUID_CYCLING_POWER_SERVICE, BLE_UUID_TYPE_BLE }
 	};
+	uint8_t adv_uuid_cnt = (m_ble_cps_enabled && m_ble_cps_registered) ? 2u : 1u;
 
 	ftms_sd.service_uuid = BLE_UUID_FTMS_SERVICE;
 	ftms_sd.data.size    = sizeof(ftms_service_data);
 	ftms_sd.data.p_data  = ftms_service_data;
 
-	// Build and set advertising data
 	memset(&advdata, 0, sizeof(advdata));
 	advdata.name_type = BLE_ADVDATA_FULL_NAME;
-	advdata.include_appearance = true;
+	advdata.include_appearance = false;
 	advdata.flags.size = sizeof(flags);
 	advdata.flags.p_data = &flags;
-	// Show CPS (0x1818) and FTMS (0x1826) in ServicesMoreAvailable.
-	advdata.uuids_more_available.uuid_cnt = 2;
-	advdata.uuids_more_available.p_uuids = adv_uuids;
+	advdata.uuids_complete.uuid_cnt = adv_uuid_cnt;
+	advdata.uuids_complete.p_uuids = adv_uuids;
 	advdata.service_data_count = 1;
 	advdata.p_service_data_array = &ftms_sd;
 
-    memset(&scanrsp, 0, sizeof(scanrsp));
-    scanrsp.uuids_complete.uuid_cnt = sizeof(adv_uuids) / sizeof(adv_uuids[0]);
-    scanrsp.uuids_complete.p_uuids  = adv_uuids;
+#if defined(BLE_NUS_ENABLED)
+	ble_advdata_t scanrsp;
+	ble_uuid_t nus_uuid = { BLE_UUID_NUS_SERVICE, m_nus.uuid_type };
+	memset(&scanrsp, 0, sizeof(scanrsp));
+	scanrsp.uuids_complete.uuid_cnt = 1;
+	scanrsp.uuids_complete.p_uuids  = &nus_uuid;
+	p_scanrsp = &scanrsp;
+#endif
 
-    err_code = ble_advdata_set(&advdata, &scanrsp);
-    APP_ERROR_CHECK(err_code);
+	err_code = ble_advdata_set(&advdata, p_scanrsp);
+	if (check_err)
+	{
+		APP_ERROR_CHECK(err_code);
+	}
+	else if (err_code != NRF_SUCCESS)
+	{
+		BA_LOG("[BA]:advertising_set_data err: 0x%08lx\r\n", (unsigned long)err_code);
+	}
+}
+
+static void advertising_init(void) {
+	advertising_set_data(true);
 }
 
 static void ble_dis_service_init() {
@@ -331,7 +352,7 @@ static void ble_cps_service_init() {
 	// rev which throws off accumulated torque, it would have to be recalculated.
 	//
 	cps_init.feature = BLE_CPS_FEATURE_WHEEL_REV_BIT; // | BLE_CPS_FEATURE_ACCUMULATED_TORQUE_BIT
-	cps_init.use_cycling_power_control_point = true;
+	cps_init.use_cycling_power_control_point = false;
 
 	// Here the sec level for the Cycling Power Service can be changed/increased.
 	// TODO: all of this could be put into the ble_cps_init function, no need because
@@ -346,6 +367,7 @@ static void ble_cps_service_init() {
 
 	err_code = ble_cps_init(&m_cps, &cps_init);
 	APP_ERROR_CHECK(err_code);
+	m_ble_cps_registered = true;
 }
 
 static void ble_ftms_service_init(void) {
@@ -452,9 +474,12 @@ static void services_init() {
 #if defined(BLE_ENABLED)
 	ble_dis_service_init();			// Discovery Service
 	ble_nus_service_init();			// Debug Info Service (BLE_UART)
-	ble_cps_service_init();			// Cycling Power Service
 	ble_ftms_service_init();		// Fitness Machine Service (0x1826)
 	ble_irt_admin_service_init();	// IRT Admin Service (e8990001-...)
+	if (m_ble_cps_enabled)
+	{
+		ble_cps_service_init();		// Optional Cycling Power Service (0x1818)
+	}
 #endif
 
 	// Initialize ANT+ FE-C transmit channel.
@@ -658,7 +683,10 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 static void ble_evt_dispatch(ble_evt_t * p_ble_evt)
 {
 	ble_conn_params_on_ble_evt(p_ble_evt);
-	ble_cps_on_ble_evt(&m_cps, p_ble_evt);
+	if (m_ble_cps_registered)
+	{
+		ble_cps_on_ble_evt(&m_cps, p_ble_evt);
+	}
 	ble_ftms_on_ble_evt(&m_ftms, p_ble_evt);
 	ble_irt_admin_on_ble_evt(&m_irt_admin, p_ble_evt);
 #if defined(BLE_NUS_ENABLED)
@@ -921,8 +949,6 @@ void ble_ant_ftms_notify_spindown(uint8_t status)
 //
 void cycling_power_send(irt_context_t * p_cps_meas)
 {
-	uint32_t err_code;
-
 #if defined(BLE_ENABLED)
 	// Only send BLE power, FTMS Indoor Bike Data, and Admin 0xF1 every 4 messages (1 Hz).
 	if (tick_1hz())
@@ -930,13 +956,18 @@ void cycling_power_send(irt_context_t * p_cps_meas)
 		// Send ble message only if connected.
 		if (m_conn_handle != BLE_CONN_HANDLE_INVALID)
 		{
-			err_code = ble_cps_cycling_power_measurement_send(&m_cps, p_cps_meas);
-			BLE_ERROR_CHECK(err_code);
+			if (m_ble_cps_enabled && m_ble_cps_registered)
+			{
+				uint32_t err_code = ble_cps_cycling_power_measurement_send(&m_cps, p_cps_meas);
+				BLE_ERROR_CHECK(err_code);
+			}
 
 			ble_ant_ftms_ibd_send_1hz(p_cps_meas);
 			admin_notify_extra_info(p_cps_meas);
 		}
 	}
+#else
+	(void)p_cps_meas;
 #endif //BLE_ENABLED
 }
 
@@ -1052,6 +1083,10 @@ void ble_ant_init(ant_ble_evt_handlers_t * ant_ble_evt_handlers)
 	ble_ant_stack_init();
 
 #if defined(BLE_ENABLED)
+	// Load persisted BLE CPS preference before registering GATT services and advdata.
+	m_ble_cps_enabled = irt_ble_cps_setting_enabled(user_profile_get()->settings);
+	m_ble_cps_registered = false;
+
 	// Initialize Bluetooth stack parameters
 	gap_params_init();
 #endif // BLE_ENABLED
@@ -1065,12 +1100,31 @@ void ble_ant_init(ant_ble_evt_handlers_t * ant_ble_evt_handlers)
 #endif
 }
 
+void ble_ant_set_cps_enabled(bool enabled)
+{
+#if defined(BLE_ENABLED)
+	m_ble_cps_enabled = enabled;
+	if (enabled && !m_ble_cps_registered)
+	{
+		// Lazily append optional CPS at the end of the GATT table without shifting
+		// existing DIS/FTMS/IRT Admin handles.
+		ble_cps_service_init();
+	}
+	advertising_set_data(false);
+#else
+	(void)enabled;
+#endif
+}
+
 /**@brief Start advertising.
  */
 void ble_advertising_start(void) {
 #if defined(BLE_ENABLED)
 	uint32_t err_code;
 	ble_gap_adv_params_t adv_params;// Parameters to be passed to the stack when starting advertising. */
+
+	// Refresh advertising payload so any BLE CPS toggle made while connected takes effect.
+	advertising_set_data(false);
 
 	// Initialize advertising parameters (used when starting advertising)
 	memset(&adv_params, 0, sizeof(ble_gap_adv_params_t));

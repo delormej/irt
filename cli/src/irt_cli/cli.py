@@ -17,6 +17,7 @@ from .protocol import (
     FEC_DEVICE_TYPE,
     IRT_CMD_SET_DFU,
     MIN_ANT_CHANNELS_FW,
+    MIN_BLE_CPS_FW,
     PAGE_COMMAND_STATUS,
     PAGE_GENERAL_FE_DATA,
     PAGE_IRT_EXTRA_INFO,
@@ -29,6 +30,7 @@ from .protocol import (
     IrtSettings,
     ProductInfo,
     decode_ant_channels_from_settings,
+    decode_ble_cps_from_settings,
     decode_command_status,
     decode_general_fe_data,
     decode_irt_extra_info,
@@ -42,6 +44,7 @@ from .protocol import (
     encode_irt_specific_command,
     encode_request_data_page,
     encode_set_ant_channels,
+    encode_set_ble_cps,
     encode_set_gap_offset,
     encode_set_magnet_type,
     encode_set_servo_position,
@@ -53,6 +56,7 @@ from .protocol import (
 )
 
 _MIN_ANT_CHANNELS_FW_STR = ".".join(str(part) for part in MIN_ANT_CHANNELS_FW)
+_MIN_BLE_CPS_FW_STR = ".".join(str(part) for part in MIN_BLE_CPS_FW)
 
 DEVICE_TYPE_NAMES = {
     0x0B: "Bike Power",
@@ -443,10 +447,14 @@ def _format_ant_channels(settings: IrtSettings, fw_revision: str | None) -> str:
     speed_str = "on" if cfg.speed_enabled else "off"
     remote_str = "on" if cfg.remote_enabled else "off"
     fw_str = fw_revision if fw_revision else "unknown"
-    return (
+    line = (
         f"[CH  0x{PAGE_IRT_SETTINGS:02X}] speed={speed_str}  remote={remote_str}  "
         f"fw={fw_str}  settings_flags=0x{settings.settings_flags:02X}"
     )
+    if is_fw_at_least(fw_revision, _MIN_BLE_CPS_FW_STR):
+        ble_cps_str = "on" if decode_ble_cps_from_settings(settings.settings_flags) else "off"
+        line = f"{line}  ble_cps={ble_cps_str}"
+    return line
 
 
 def _check_ant_channels_fw_gate(fw_revision: str | None) -> int:
@@ -467,6 +475,24 @@ def _check_ant_channels_fw_gate(fw_revision: str | None) -> int:
     return 2
 
 
+def _check_ble_cps_fw_gate(fw_revision: str | None) -> int:
+    if is_fw_at_least(fw_revision, _MIN_BLE_CPS_FW_STR):
+        return 0
+    if not fw_revision:
+        print(
+            f"Error: could not read firmware version; writing BLE CPS setting "
+            f"requires FW >= {_MIN_BLE_CPS_FW_STR} (aborting fail-closed).",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"Error: firmware {fw_revision} does not support configurable BLE CPS "
+            f"(requires FW >= {_MIN_BLE_CPS_FW_STR}).",
+            file=sys.stderr,
+        )
+    return 2
+
+
 def _resolve_next_channels(
     current: IrtSettings,
     req_speed: bool | None,
@@ -480,21 +506,29 @@ def _resolve_next_channels(
 
 def _check_channel_mismatches(
     settings: IrtSettings,
-    expected_speed: bool,
-    expected_remote: bool,
+    expected_speed: bool | None,
+    expected_remote: bool | None,
+    expected_ble_cps: bool | None = None,
 ) -> list[str]:
     cfg = decode_ant_channels_from_settings(settings.settings_flags)
     mismatches: list[str] = []
-    if cfg.speed_enabled != expected_speed:
+    if expected_speed is not None and cfg.speed_enabled != expected_speed:
         mismatches.append(
             f"speed={'on' if cfg.speed_enabled else 'off'} "
             f"does not match requested {'on' if expected_speed else 'off'}"
         )
-    if cfg.remote_enabled != expected_remote:
+    if expected_remote is not None and cfg.remote_enabled != expected_remote:
         mismatches.append(
             f"remote={'on' if cfg.remote_enabled else 'off'} "
             f"does not match requested {'on' if expected_remote else 'off'}"
         )
+    if expected_ble_cps is not None:
+        actual_ble_cps = decode_ble_cps_from_settings(settings.settings_flags)
+        if actual_ble_cps != expected_ble_cps:
+            mismatches.append(
+                f"ble_cps={'on' if actual_ble_cps else 'off'} "
+                f"does not match requested {'on' if expected_ble_cps else 'off'}"
+            )
     return mismatches
 
 
@@ -502,8 +536,11 @@ def _channels_ant(
     args: argparse.Namespace,
     req_speed: bool | None,
     req_remote: bool | None,
+    req_ble_cps: bool | None = None,
 ) -> int:
-    is_write = (req_speed is not None) or (req_remote is not None)
+    write_ant_ch = (req_speed is not None) or (req_remote is not None)
+    write_ble_cps = req_ble_cps is not None
+    is_write = write_ant_ch or write_ble_cps
     tracking = threading.Event()
     got_product = threading.Event()
     accept_settings = threading.Event()
@@ -556,8 +593,12 @@ def _channels_ant(
             got_product.wait(timeout=args.timeout)
 
         fw_revision = latest_product[-1].sw_revision if latest_product else None
-        if is_write:
+        if write_ant_ch:
             gate_rc = _check_ant_channels_fw_gate(fw_revision)
+            if gate_rc != 0:
+                return gate_rc
+        if write_ble_cps:
+            gate_rc = _check_ble_cps_fw_gate(fw_revision)
             if gate_rc != 0:
                 return gate_rc
 
@@ -573,14 +614,28 @@ def _channels_ant(
             print(_format_ant_channels(current, fw_revision))
             return 0
 
-        next_speed, next_remote, payload = _resolve_next_channels(current, req_speed, req_remote)
-        hex_payload = " ".join(f"{b:02X}" for b in payload)
-        print(
-            f"Sending set_ant_channels(speed={'on' if next_speed else 'off'}, "
-            f"remote={'on' if next_remote else 'off'}) -> [{hex_payload}]"
-        )
-        client.send_acknowledged(payload)
-        print("Acknowledged by device.")
+        expected_speed: bool | None = None
+        expected_remote: bool | None = None
+        if write_ant_ch:
+            expected_speed, expected_remote, payload = _resolve_next_channels(
+                current, req_speed, req_remote
+            )
+            hex_payload = " ".join(f"{b:02X}" for b in payload)
+            print(
+                f"Sending set_ant_channels(speed={'on' if expected_speed else 'off'}, "
+                f"remote={'on' if expected_remote else 'off'}) -> [{hex_payload}]"
+            )
+            client.send_acknowledged(payload)
+            print("Acknowledged by device.")
+
+        if write_ble_cps and req_ble_cps is not None:
+            cps_payload = encode_set_ble_cps(req_ble_cps)
+            hex_payload = " ".join(f"{b:02X}" for b in cps_payload)
+            print(
+                f"Sending set_ble_cps(ble_cps={'on' if req_ble_cps else 'off'}) -> [{hex_payload}]"
+            )
+            client.send_acknowledged(cps_payload)
+            print("Acknowledged by device.")
 
         if args.no_verify:
             return 0
@@ -596,7 +651,9 @@ def _channels_ant(
             return 1
 
         print(_format_ant_channels(verified, fw_revision))
-        mismatches = _check_channel_mismatches(verified, next_speed, next_remote)
+        mismatches = _check_channel_mismatches(
+            verified, expected_speed, expected_remote, req_ble_cps
+        )
         if mismatches:
             print(f"Warning: readback {'; '.join(mismatches)}.", file=sys.stderr)
             return 1
@@ -607,12 +664,19 @@ async def _channels_ble(
     args: argparse.Namespace,
     req_speed: bool | None,
     req_remote: bool | None,
+    req_ble_cps: bool | None = None,
 ) -> int:
-    is_write = (req_speed is not None) or (req_remote is not None)
+    write_ant_ch = (req_speed is not None) or (req_remote is not None)
+    write_ble_cps = req_ble_cps is not None
+    is_write = write_ant_ch or write_ble_cps
     async with BleAdminClient(address=args.address, timeout=args.timeout) as client:
         fw_revision = await client.read_fw_version()
-        if is_write:
+        if write_ant_ch:
             gate_rc = _check_ant_channels_fw_gate(fw_revision)
+            if gate_rc != 0:
+                return gate_rc
+        if write_ble_cps:
+            gate_rc = _check_ble_cps_fw_gate(fw_revision)
             if gate_rc != 0:
                 return gate_rc
 
@@ -621,21 +685,37 @@ async def _channels_ble(
             print(_format_ant_channels(current, fw_revision))
             return 0
 
-        next_speed, next_remote, payload = _resolve_next_channels(current, req_speed, req_remote)
-        hex_payload = " ".join(f"{b:02X}" for b in payload)
-        print(
-            f"Sending set_ant_channels(speed={'on' if next_speed else 'off'}, "
-            f"remote={'on' if next_remote else 'off'}) -> [{hex_payload}]"
-        )
-        await client.send_command(payload)
-        print("Acknowledged by device.")
+        expected_speed: bool | None = None
+        expected_remote: bool | None = None
+        if write_ant_ch:
+            expected_speed, expected_remote, payload = _resolve_next_channels(
+                current, req_speed, req_remote
+            )
+            hex_payload = " ".join(f"{b:02X}" for b in payload)
+            print(
+                f"Sending set_ant_channels(speed={'on' if expected_speed else 'off'}, "
+                f"remote={'on' if expected_remote else 'off'}) -> [{hex_payload}]"
+            )
+            await client.send_command(payload)
+            print("Acknowledged by device.")
+
+        if write_ble_cps and req_ble_cps is not None:
+            cps_payload = encode_set_ble_cps(req_ble_cps)
+            hex_payload = " ".join(f"{b:02X}" for b in cps_payload)
+            print(
+                f"Sending set_ble_cps(ble_cps={'on' if req_ble_cps else 'off'}) -> [{hex_payload}]"
+            )
+            await client.send_command(cps_payload)
+            print("Acknowledged by device.")
 
         if args.no_verify:
             return 0
 
         verified = decode_irt_settings(await client.request_page(PAGE_IRT_SETTINGS))
         print(_format_ant_channels(verified, fw_revision))
-        mismatches = _check_channel_mismatches(verified, next_speed, next_remote)
+        mismatches = _check_channel_mismatches(
+            verified, expected_speed, expected_remote, req_ble_cps
+        )
         if mismatches:
             print(f"Warning: readback {'; '.join(mismatches)}.", file=sys.stderr)
             return 1
@@ -645,13 +725,14 @@ async def _channels_ble(
 def _cmd_channels(args: argparse.Namespace) -> int:
     req_speed = _parse_on_off(args.speed)
     req_remote = _parse_on_off(args.remote)
+    req_ble_cps = _parse_on_off(args.ble_cps)
     if args.ble:
         try:
-            return asyncio.run(_channels_ble(args, req_speed, req_remote))
+            return asyncio.run(_channels_ble(args, req_speed, req_remote, req_ble_cps))
         except (TimeoutError, RuntimeError, BleakError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
-    return _channels_ant(args, req_speed, req_remote)
+    return _channels_ant(args, req_speed, req_remote, req_ble_cps)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -709,7 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ch = sub.add_parser(
         "channels",
-        help="Read or configure ANT+ Bike Speed (Ch 3) and Remote Control (Ch 2) channels",
+        help="Read or configure optional radio profiles (ANT+ Speed/Remote and BLE CPS 0x1818)",
     )
     p_ch.add_argument(
         "--speed",
@@ -722,6 +803,13 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["on", "off"],
         default=None,
         help="Enable or disable ANT+ Handlebar Remote Control (Ch 2)",
+    )
+    p_ch.add_argument(
+        "--ble-cps",
+        dest="ble_cps",
+        choices=["on", "off"],
+        default=None,
+        help="Enable or disable legacy BLE Cycling Power Service (0x1818; default off, FW >= 2.7.0)",
     )
     ch_transport = p_ch.add_mutually_exclusive_group()
     ch_transport.add_argument(

@@ -52,7 +52,9 @@ IRT_SUBPAGE_SLEEP = 27
 IRT_SUBPAGE_GAP_OFFSET = 32
 IRT_SUBPAGE_MAGNET_TYPE = 33
 IRT_SUBPAGE_ANT_CHANNELS = 34
+IRT_SUBPAGE_BLE_CPS = 35
 
+SETTING_BLE_CPS_BIT = 0x02  # user_profile_t.settings bit 1
 SETTING_ANT_CTRL_BIT = 0x04  # user_profile_t.settings bit 2
 SETTING_ANT_BIKE_SPEED_BIT = 0x40  # user_profile_t.settings bit 6
 
@@ -60,6 +62,7 @@ ANT_CHANNEL_BIKE_SPEED_MASK = 0x01  # 0xF0:0x67:0x22 byte 3 bit 0
 ANT_CHANNEL_REMOTE_CTRL_MASK = 0x02  # 0xF0:0x67:0x22 byte 3 bit 1
 
 MIN_ANT_CHANNELS_FW = (2, 5, 0)
+MIN_BLE_CPS_FW = (2, 7, 0)
 
 _SEMVER_RE = re.compile(r"\d+\.\d+(?:\.\d+)?")
 
@@ -408,6 +411,27 @@ def encode_set_ant_channels(speed_enabled: bool, remote_enabled: bool) -> list[i
         IRT_CMD_SET_PARAMETER,
         IRT_SUBPAGE_ANT_CHANNELS,
         mask,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
+def decode_ble_cps_from_settings(settings_flags: int) -> bool:
+    """Decode optional BLE Cycling Power Service (0x1818) enable flag (bit 1) from page 0xF2 byte 7."""
+    return bool(settings_flags & SETTING_BLE_CPS_BIT)
+
+
+def encode_set_ble_cps(enabled: bool) -> list[int]:
+    """Encode BLE Cycling Power Service toggle command (page 0xF0, cmd 0x67, subpage 35 / 0x23)."""
+    if not isinstance(enabled, bool):
+        raise TypeError(f"enabled must be bool, got {enabled!r}")
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_BLE_CPS,
+        1 if enabled else 0,
         0xFF,
         0xFF,
         0xFF,

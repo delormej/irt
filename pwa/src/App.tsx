@@ -5,12 +5,15 @@ import {
   AntPage,
   DeviceType,
   MIN_ANT_CHANNELS_FW,
+  MIN_BLE_CPS_FW,
   RESISTANCE_MODE_LABELS,
   SERVO_CALIBRATION_PRESETS,
   SERVO_LIMITS,
   TrainerMode,
   decodeAntChannelsFromSettings,
+  decodeBleCpsFromSettings,
   supportsAntChannels,
+  supportsBleCps,
   supportsNegativeServoOffset,
 } from './ant/irtProtocol';
 import {
@@ -4451,33 +4454,43 @@ export function App() {
                       const antChannelsSupported = supportsAntChannels(
                         trainer.productInfo?.swRevision,
                       );
+                      const bleCpsSupported = supportsBleCps(trainer.productInfo?.swRevision);
                       const antChannels = trainer.fecSettings
                         ? decodeAntChannelsFromSettings(trainer.fecSettings.settingsFlags)
                         : { bikeSpeedEnabled: true, remoteCtrlEnabled: true };
+                      const bleCpsEnabled = trainer.fecSettings
+                        ? decodeBleCpsFromSettings(trainer.fecSettings.settingsFlags)
+                        : false;
                       const antChannelsDisabled =
                         !trainer.activeDevice ||
                         trainer.busy ||
                         !caps.canReadWriteSettings ||
                         trainer.fecSettings === null ||
                         !antChannelsSupported;
+                      const bleCpsDisabled =
+                        !trainer.activeDevice ||
+                        trainer.busy ||
+                        !caps.canReadWriteSettings ||
+                        trainer.fecSettings === null ||
+                        !bleCpsSupported;
                       const antChannelsHint = !antChannelsSupported
                         ? `Requires FW >= ${MIN_ANT_CHANNELS_FW}${trainer.productInfo?.swRevision ? ` (connected: v${trainer.productInfo.swRevision})` : ''}`
                         : trainer.fecSettings === null
                           ? 'Select Read All'
-                          : 'Persists to flash (0xF0:0x67:0x22)';
+                          : 'Persists to flash (0xF0:0x67:0x22 / 0x23)';
 
                       return (
                         <fieldset
                           className="md-field-group"
                           style={{ gridColumn: '1 / -1' }}
-                          disabled={antChannelsDisabled}
+                          disabled={antChannelsDisabled && bleCpsDisabled}
                         >
                           <div
                             className="md-row"
                             style={{ justifyContent: 'space-between', gap: 8 }}
                           >
                             <label className="md-field-label">
-                              ANT+ Auxiliary Channels (Page 0xF2 Byte 7 / 0xF0:0x67:0x22)
+                              Optional Radio Profiles &amp; Channels (Page 0xF2 Byte 7)
                             </label>
                             <span className="md-muted tabular" style={{ fontSize: '0.78rem' }}>
                               {antChannelsHint}
@@ -4527,10 +4540,26 @@ export function App() {
                                 and battery draw.
                               </span>
                             </div>
+                            <div className="md-stack" style={{ gap: 2 }}>
+                              <MdSwitch
+                                checked={bleCpsEnabled}
+                                disabled={bleCpsDisabled}
+                                label="BLE Cycling Power Service (0x1818 · Legacy Power Meter)"
+                                onChange={(checked) => {
+                                  if (!trainer.fecSettings) return;
+                                  void trainer.writeFecBleCps(checked).catch(() => {});
+                                }}
+                              />
+                              <span className="md-field-hint">
+                                {!bleCpsSupported
+                                  ? `Requires FW >= ${MIN_BLE_CPS_FW}${trainer.productInfo?.swRevision ? ` (connected: v${trainer.productInfo.swRevision})` : ''}.`
+                                  : 'Default Off for cleaner FTMS-first discovery in Zwift. Enable only for legacy BLE-only watches/computers without FTMS (0x1826). Advertising updates immediately; full GATT removal after switching Off completes on next sleep/reboot.'}
+                              </span>
+                            </div>
                           </div>
                           <span className="md-muted" style={{ fontSize: '0.76rem' }}>
-                            <strong>ANT+ FE-C</strong> (Ch 4) stays always on as the primary
-                            config, DFU, and recovery channel.
+                            <strong>ANT+ FE-C</strong> (Ch 4) and <strong>BLE FTMS</strong> (0x1826)
+                            stay always on as the primary trainer, config, and DFU channels.
                           </span>
                         </fieldset>
                       );

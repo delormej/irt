@@ -138,6 +138,7 @@ typedef struct ant_request_data_page_s
 void ble_ant_init(ant_ble_evt_handlers_t * ant_ble_evt_handlers);
 void ble_ant_start(void);
 void ble_advertising_start(void);
+void ble_ant_set_cps_enabled(bool enabled);
 uint8_t encode_resistance_level(const irt_context_t * p_power_meas);
 void ble_ant_set_context(const irt_context_t * p_ctx);
 void cycling_power_send(irt_context_t * p_cps_meas);

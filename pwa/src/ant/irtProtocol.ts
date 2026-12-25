@@ -82,9 +82,11 @@ export const IrtSetParameterSubpage = {
   GAP_OFFSET: 32,
   MAGNET_TYPE: 33,
   ANT_CHANNELS: 34,
+  BLE_CPS: 35,
 } as const;
 
 export const IrtSettingFlagBit = {
+  BLE_CPS_ENABLED: 0x02, // user_profile_t.settings bit 1
   ANT_CTRL_ENABLED: 0x04, // user_profile_t.settings bit 2
   ANT_BIKE_SPEED_ENABLED: 0x40, // user_profile_t.settings bit 6
 } as const;
@@ -119,6 +121,7 @@ export const MIN_WIND_SPEC_FW = '2.1.5';
 export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
 export const MIN_ANT_CHANNELS_FW = '2.5.0';
 export const MIN_SPINDOWN_V2_FW = '2.6.0';
+export const MIN_BLE_CPS_FW = '2.7.0';
 
 function parseSemverParts(version: string | undefined): [number, number, number] | null {
   if (!version) return null;
@@ -158,11 +161,19 @@ export function supportsSpinDownV2(swRevision?: string): boolean {
   return isFirmwareAtLeast(swRevision, MIN_SPINDOWN_V2_FW);
 }
 
+export function supportsBleCps(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_BLE_CPS_FW);
+}
+
 export function decodeAntChannelsFromSettings(settingsFlags: number): AntChannelConfig {
   return {
     bikeSpeedEnabled: (settingsFlags & IrtSettingFlagBit.ANT_BIKE_SPEED_ENABLED) !== 0,
     remoteCtrlEnabled: (settingsFlags & IrtSettingFlagBit.ANT_CTRL_ENABLED) !== 0,
   };
+}
+
+export function decodeBleCpsFromSettings(settingsFlags: number): boolean {
+  return (settingsFlags & IrtSettingFlagBit.BLE_CPS_ENABLED) !== 0;
 }
 
 export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'simulation';
@@ -1138,6 +1149,26 @@ export function encodeFecWriteAntChannels(opts: AntChannelConfig): Uint8Array {
     IrtCommand.SET_PARAMETER,
     IrtSetParameterSubpage.ANT_CHANNELS,
     mask,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode BLE Cycling Power Service (0x1818) toggle command via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 35 (0x23).
+ * Byte 3: 0x00 = OFF (FTMS-only), 0x01 = ON (expose BLE CPS 0x1818).
+ */
+export function encodeFecWriteBleCps(enabled: boolean): Uint8Array {
+  if (typeof enabled !== 'boolean') {
+    throw new RangeError('BLE CPS option must be a strict boolean');
+  }
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.BLE_CPS,
+    enabled ? 0x01 : 0x00,
     0xff,
     0xff,
     0xff,

@@ -29,6 +29,7 @@ import {
   IrtCalibrationMode,
   IrtExtraInfo,
   MIN_ANT_CHANNELS_FW,
+  MIN_BLE_CPS_FW,
   MIN_NEG_SERVO_OFFSET_FW,
   MIN_WIND_SPEC_FW,
   ManufacturerInfo,
@@ -39,6 +40,7 @@ import {
   decodeAntChannelsFromSettings,
   decodeBatteryStatus,
   decodeBikePowerData,
+  decodeBleCpsFromSettings,
   decodeBootDiagnostics,
   decodeCommandStatus,
   decodeFeCapabilities,
@@ -61,6 +63,7 @@ import {
   encodeDeviceSleep,
   encodeFecCalibrationRequest,
   encodeFecWriteAntChannels,
+  encodeFecWriteBleCps,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -78,6 +81,7 @@ import {
   isFirmwareAtLeast,
   resistanceModeToTrainerMode,
   supportsAntChannels,
+  supportsBleCps,
   supportsNegativeServoOffset,
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
@@ -263,6 +267,19 @@ export function assertCanWriteAntChannels(swRevision?: string): void {
   }
 }
 
+export function assertCanWriteBleCps(swRevision?: string): void {
+  if (!supportsBleCps(swRevision)) {
+    if (!swRevision) {
+      throw new Error(
+        `BLE CPS configuration (0xF0:0x67:0x23) requires firmware >= ${MIN_BLE_CPS_FW} (waiting for firmware version).`,
+      );
+    }
+    throw new Error(
+      `BLE CPS configuration (0xF0:0x67:0x23) requires firmware >= ${MIN_BLE_CPS_FW} (connected: v${swRevision}).`,
+    );
+  }
+}
+
 export async function executeAntWriteAntChannels(opts: {
   config: AntChannelConfig;
   swRevision?: string;
@@ -275,6 +292,28 @@ export async function executeAntWriteAntChannels(opts: {
   await opts.sendPayload(
     payload,
     `Write ANT+ Channels (Speed=${opts.config.bikeSpeedEnabled ? 'On' : 'Off'}, Remote=${opts.config.remoteCtrlEnabled ? 'On' : 'Off'})`,
+  );
+  const delayMs = opts.verifyDelayMs ?? 400;
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  await opts
+    .requestPage?.(encodeRequestDataPage(AntPage.IRT_SETTINGS), 2, 'Verify 0xF2')
+    .catch(() => {});
+}
+
+export async function executeAntWriteBleCps(opts: {
+  enabled: boolean;
+  swRevision?: string;
+  sendPayload: (payload: Uint8Array, label: string) => Promise<void>;
+  requestPage?: (payload: Uint8Array, retries: number, note: string) => Promise<unknown>;
+  verifyDelayMs?: number;
+}): Promise<void> {
+  assertCanWriteBleCps(opts.swRevision);
+  const payload = encodeFecWriteBleCps(opts.enabled);
+  await opts.sendPayload(
+    payload,
+    `Write BLE CPS (0x1818=${opts.enabled ? 'On' : 'Off'})`,
   );
   const delayMs = opts.verifyDelayMs ?? 400;
   if (delayMs > 0) {
@@ -419,6 +458,25 @@ export function planSettingsBackupRestore(
       steps.push({
         payload: chPayload,
         note: 'Restore ANT+ Channels (0xF0:0x67:0x22)',
+      });
+    } else {
+      skippedAntChannelsForRamOnly = true;
+    }
+  }
+
+  const shouldRestoreBleCps =
+    backup.fec.irtSettings?.settingsFlags !== undefined &&
+    isFirmwareAtLeast(targetSwRevision, MIN_BLE_CPS_FW) &&
+    isFirmwareAtLeast(backup.firmware, MIN_BLE_CPS_FW);
+
+  if (shouldRestoreBleCps) {
+    const cpsPayload = encodeFecWriteBleCps(
+      decodeBleCpsFromSettings(backup.fec.irtSettings!.settingsFlags),
+    );
+    if (persist) {
+      steps.push({
+        payload: cpsPayload,
+        note: 'Restore BLE CPS (0xF0:0x67:0x23)',
       });
     } else {
       skippedAntChannelsForRamOnly = true;
@@ -2329,6 +2387,23 @@ export function useAntDevice() {
     [sendPayload],
   );
 
+  const writeFecBleCps = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await executeAntWriteBleCps({
+          enabled,
+          swRevision: productInfoRef.current?.swRevision,
+          sendPayload,
+          requestPage: (payload, retries, note) =>
+            stickRef.current?.sendAcknowledged(payload, retries, note) ?? Promise.resolve(),
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sendPayload],
+  );
+
   const writeFecPowerAdjust = useCallback(
     async (opts: {
       powerMeterId: number;
@@ -2620,6 +2695,7 @@ export function useAntDevice() {
     writeFecGapOffset,
     writeFecMagnetType,
     writeFecAntChannels,
+    writeFecBleCps,
     writeFecPowerAdjust,
     writeFecUserConfig,
     restoreSettingsBackup,

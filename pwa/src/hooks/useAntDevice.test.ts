@@ -5,6 +5,7 @@ import {
   DEVICE_RX_TIMEOUT_MS,
   advanceWarmupTracker,
   assertCanWriteAntChannels,
+  assertCanWriteBleCps,
   assertCanWriteServoOffset,
   assertCanWriteWindResistance,
   buildMagOffSpinDownPayload,
@@ -13,6 +14,7 @@ import {
   createInitialWarmupTrackerState,
   evaluateConnectionState,
   executeAntWriteAntChannels,
+  executeAntWriteBleCps,
   formatBackupRestoreStatus,
   getPostSpinDownRefreshPage,
   inferSpinDownModeFromProgress,
@@ -784,6 +786,61 @@ describe('planSettingsBackupRestore', () => {
     expect(noSettings.steps).toHaveLength(1);
     expect(noSettings.steps[0].note).toBe('Restore 0x37 User Config');
     expect(noSettings.skippedAntChannelsForRamOnly).toBe(false);
+  });
+
+  it('emits 0xF0:0x67:0x23 BLE CPS on restore only when backup & target FW >= 2.7.0, and gates executeAntWriteBleCps', async () => {
+    expect(() => assertCanWriteBleCps(undefined)).toThrow(/2\.7\.0/);
+    expect(() => assertCanWriteBleCps('2.6.1')).toThrow(/2\.7\.0/);
+    expect(() => assertCanWriteBleCps('2.7.0')).not.toThrow();
+
+    const sent: number[][] = [];
+    const reqs: number[][] = [];
+    await executeAntWriteBleCps({
+      enabled: true,
+      swRevision: '2.7.0',
+      sendPayload: async (p) => {
+        sent.push(Array.from(p));
+      },
+      requestPage: async (p) => {
+        reqs.push(Array.from(p));
+      },
+      verifyDelayMs: 0,
+    });
+    expect(sent).toEqual([[0xf0, 0x67, 0x23, 0x01, 0xff, 0xff, 0xff, 0xff]]);
+    expect(reqs).toHaveLength(1);
+
+    const plan270 = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.7.0',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x42 },
+        },
+      },
+      true,
+      0x40,
+      '2.7.0',
+    );
+    expect(plan270.steps).toHaveLength(3);
+    expect(plan270.steps[2].note).toBe('Restore BLE CPS (0xF0:0x67:0x23)');
+    expect(Array.from(plan270.steps[2].payload)).toEqual([
+      0xf0, 0x67, 0x23, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+
+    const oldBackup = planSettingsBackupRestore(
+      {
+        ...baseBackup,
+        firmware: '2.6.1',
+        fec: {
+          irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0x42 },
+        },
+      },
+      true,
+      0x40,
+      '2.7.0',
+    );
+    expect(oldBackup.steps).toHaveLength(2);
+    expect(oldBackup.steps.some((s) => s.note.includes('BLE CPS'))).toBe(false);
   });
 
   it('Phase 17: formatBackupRestoreStatus reports Mag Cal and ANT+ Channels RAM-only skips', () => {

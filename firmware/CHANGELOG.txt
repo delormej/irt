@@ -1,9 +1,68 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.6.1 down to 1.15.6 (newest first)
+Releases covered: 2.7.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.7.0  (2026-12-25)  [BLE Discoverability & Configurable CPS 0x1818 Flag]
+--------------------------------------------------------------------------------
+Added
+  - Configurable BLE Cycling Power Service (`0x1818`) flag persisted in
+    `user_profile_t.settings` bit 1 (`SETTING_BLE_CPS_ENABLED = 0x0002`,
+    readable in Page `0xF2` Byte 7) and toggled via `0xF0:0x67:0x23`
+    (`IRT_MSG_SUBPAGE_BLE_CPS = 35`; `0x00` = OFF, `0x01` = ON) over both
+    ANT+ FE-C (`main.c`) and BLE IRT Admin (`ble_irt_admin_codec.h/.c`,
+    `ble_irt_admin.c`), blocked during active spin-down calibration
+    (`ERR_BUSY_CAL = 0x04` on BLE Admin; ignored on ANT+):
+      * Bumped `PROFILE_VERSION` from `20` to `21` (preserving the 108-byte
+        flash ABI and all saved calibration/channel fields) so upgrading
+        rollers and fresh flash default BLE CPS **OFF** for cleaner FTMS-first
+        discovery in Zwift, TrainerRoad, and Rouvy.
+      * When disabled, `0x1818` is omitted from BLE advertising and boot-time
+        GATT registration; toggling ON lazily appends CPS at the end of the
+        GATT table (preserving DIS/FTMS/IRT Admin handles) and updates live
+        advertising immediately; toggling OFF removes `0x1818` from advertising
+        immediately and removes it from GATT on next sleep/reboot.
+      * Enabled `IS_SRVC_CHANGED_CHARACT_PRESENT = 1` (`0x2A05`) so iOS/macOS
+        clients do not stale-cache GATT tables across CPS toggles.
+  - Synchronized CLI (`irt channels --ble-cps on|off`, `MIN_BLE_CPS_FW = 2.7.0`
+    in `protocol.py`/`cli.py`) and PWA (`MIN_BLE_CPS_FW = 2.7.0`, Settings UI
+    switch in `App.tsx`, `useAntDevice`/`useBleFtmsDevice`/`useTrainerDevice`
+    hooks, backup/restore support, and `SettingsReferenceCard.tsx`).
+
+Changed
+  - BLE discoverability hardening in `ble_ant.c` to resolve slow or failed
+    Zwift BLE pairing:
+      * Switched `APP_ADV_TIMEOUT_IN_SECONDS` from `180` s (which silently
+        stopped BLE advertising after 3 minutes with no restart) to
+        `BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED` (`0`); the 5-minute hardware
+        WDT continues putting idle rollers into `SYSTEMOFF`.
+      * Raised BLE TX power from default `0 dBm` to `+4 dBm`
+        (`sd_ble_gap_tx_power_set(4)`) to overcome floor/chassis attenuation.
+      * Reduced `APP_ADV_INTERVAL` from `244` (`152.5 ms`) to `80` (`50 ms`,
+        3x faster discovery, non-harmonic with 250 ms ANT+ FE-C).
+      * Changed GAP Appearance from `BLE_APPEARANCE_CYCLING_POWER_SENSOR`
+        (`0x0484`) to `BLE_APPEARANCE_GENERIC_CYCLING` (`0x0480`, omitted from
+        `advdata`) and advertised `uuids_complete` (`0x03`) with FTMS `0x1826`
+        first plus FTMS Indoor Bike Service Data (`24 B` FTMS-only / `26 B`
+        with CPS), removing the `SCAN_REQ`/`SCAN_RSP` dependency for service
+        discovery.
+      * Disabled the legacy `0x2A66` Cycling Power Control Point stub
+        (`use_cycling_power_control_point = false`, previously missing a CCCD).
+
+Verification & Artifacts
+  - Release `.bin`: `51,192 B` (`+136 B` vs `2.6.1`'s `51,056 B`; `.zip`:
+    `51,695 B`; `70,664 B` under `121,856 B` DFU ceiling).
+  - Free RAM: `896 B` (`+136 B` vs `2.6.1`'s `760 B`, `__HeapLimit=0x20003400`,
+    `__StackLimit=0x20003780`). `__aeabi_d*` symbols: `0`.
+  - Host tests: `175/175` CuTest passing (`+2` BLE CPS suites); `381/381` PWA
+    Vitest + `vite build` clean; `55/55` CLI pytest passing (`2` optional
+    analysis tests skipped); clean debug build passing, clean release restored
+    in `_build/`.
+  - Live hardware smoke test: skipped in remote build VM (no physical roller
+    attached); ready to validate on hardware via `smoke_test_roller.py`.
 
 --------------------------------------------------------------------------------
 Version 2.6.1  (2026-12-23)  [Phase 13C: Final 17x10 mm Small-Magnet Constants]

@@ -1489,6 +1489,37 @@ static void on_set_parameter(uint8_t* buffer)
 			break;
 		}
 
+		case IRT_MSG_SUBPAGE_BLE_CPS:
+		{
+			if (calibration_is_active())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring ble_cps during calibration.\r\n");
+				break;
+			}
+			uint8_t val = buffer[IRT_MSG_PAGE2_DATA_INDEX];
+			if (!irt_ble_cps_value_is_valid(val))
+			{
+				LOG("[MAIN] on_set_parameter: Invalid ble_cps value:0x%02x\r\n", val);
+				break;
+			}
+			uint16_t next_settings = mp_user_profile->settings;
+			if (irt_ble_cps_apply_setting(mp_user_profile->settings, val, &next_settings))
+			{
+				mp_user_profile->settings = next_settings;
+				uint32_t err_code = user_profile_store();
+				if (err_code != NRF_SUCCESS)
+				{
+					LOG("[MAIN] on_set_parameter: user_profile_store err:0x%08lx\r\n",
+						(unsigned long)err_code);
+				}
+				(void)err_code;
+			}
+			LOG("[MAIN] on_set_parameter ble_cps val:%u settings:0x%04x\r\n",
+				val, mp_user_profile->settings);
+			ble_ant_set_cps_enabled(irt_ble_cps_setting_enabled(mp_user_profile->settings));
+			break;
+		}
+
 		default:
 			LOG("[MAIN] on_set_parameter: Invalid setting, skipping. \r\n");
 			return;

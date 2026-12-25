@@ -240,6 +240,13 @@ static uint32_t user_profile_init()
 			m_user_profile.min_adjust_speed_mps = DEFAULT_RESISTANCE_MIN_SPEED_ADJUST; 
 		}
 
+        // Default BLE Cycling Power Service (0x1818) OFF for cleaner FTMS-first discovery
+        // when upgrading from PROFILE_VERSION < 21 or initializing fresh flash (0xFF).
+        if (prev_version < 21u || prev_version == 0xFF)
+        {
+            m_user_profile.settings &= (uint16_t)~SETTING_BLE_CPS_ENABLED;
+        }
+
         // Schedule an update.
         UP_LOG("[UP]:profile_init: scheduling update\r\n");
         profile_update_sched();

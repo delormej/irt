@@ -20,6 +20,7 @@
 #define IRT_ANT_CH_MASK_VALID       (IRT_ANT_CH_MASK_SPEED | IRT_ANT_CH_MASK_CTRL)
 
 /* Persistent bit positions inside user_profile_t.settings (uint16_t) */
+#define IRT_SETTINGS_BLE_CPS_BIT    0x0002u /* bit 1: SETTING_BLE_CPS_ENABLED */
 #define IRT_SETTINGS_ANT_CTRL_BIT   0x0004u /* bit 2: SETTING_ANT_CTRL_ENABLED */
 #define IRT_SETTINGS_ANT_SPEED_BIT  0x0040u /* bit 6: SETTING_ANT_BIKE_SPEED_ENABLED */
 #define IRT_SETTINGS_ANT_CH_MASK    (IRT_SETTINGS_ANT_CTRL_BIT | IRT_SETTINGS_ANT_SPEED_BIT)
@@ -51,6 +52,16 @@ static inline bool irt_ant_ctrl_setting_enabled(uint16_t settings)
     return (settings & IRT_SETTINGS_ANT_CTRL_BIT) != 0u;
 }
 
+static inline bool irt_ble_cps_value_is_valid(uint8_t val)
+{
+    return val <= 1u;
+}
+
+static inline bool irt_ble_cps_setting_enabled(uint16_t settings)
+{
+    return (settings & IRT_SETTINGS_BLE_CPS_BIT) != 0u;
+}
+
 /**@brief Applies a 2-bit channel mask to user_profile_t.settings while preserving
  *        every bit outside (IRT_SETTINGS_ANT_CTRL_BIT | IRT_SETTINGS_ANT_SPEED_BIT).
  *
@@ -73,6 +84,38 @@ static inline bool irt_ant_channels_apply_mask(uint16_t   current_settings,
     if ((mask & IRT_ANT_CH_MASK_CTRL) != 0u)
     {
         next |= IRT_SETTINGS_ANT_CTRL_BIT;
+    }
+
+    if (next == current_settings)
+    {
+        return false;
+    }
+
+    if (p_next_settings != NULL)
+    {
+        *p_next_settings = next;
+    }
+    return true;
+}
+
+/**@brief Applies a boolean BLE CPS setting (0=OFF, 1=ON) to user_profile_t.settings
+ *        while preserving every bit outside IRT_SETTINGS_BLE_CPS_BIT.
+ *
+ * @return true iff val is valid and the resulting settings value changed.
+ */
+static inline bool irt_ble_cps_apply_setting(uint16_t   current_settings,
+                                             uint8_t    val,
+                                             uint16_t * p_next_settings)
+{
+    if (!irt_ble_cps_value_is_valid(val))
+    {
+        return false;
+    }
+
+    uint16_t next = (uint16_t)(current_settings & (uint16_t)~IRT_SETTINGS_BLE_CPS_BIT);
+    if (val != 0u)
+    {
+        next |= IRT_SETTINGS_BLE_CPS_BIT;
     }
 
     if (next == current_settings)

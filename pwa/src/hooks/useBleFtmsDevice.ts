@@ -40,6 +40,7 @@ import {
   encodeBlinkLed,
   encodeDeviceSleep,
   encodeFecWriteAntChannels,
+  encodeFecWriteBleCps,
   encodeFecWriteGapOffset,
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
@@ -83,6 +84,7 @@ import {
   WarmupTrackerState,
   advanceWarmupTracker,
   assertCanWriteAntChannels,
+  assertCanWriteBleCps,
   assertCanWriteServoOffset,
   buildMagOffSpinDownPayload,
   buildMoveServoPayloads,
@@ -102,6 +104,18 @@ export async function executeBleWriteAntChannels(opts: {
 }): Promise<void> {
   assertCanWriteAntChannels(opts.swRevision);
   const payload = encodeFecWriteAntChannels(opts.config);
+  await opts.sendAdminPage(payload);
+  await opts.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
+}
+
+export async function executeBleWriteBleCps(opts: {
+  enabled: boolean;
+  swRevision?: string;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+  requestAdminPage: (pageId: number) => Promise<unknown>;
+}): Promise<void> {
+  assertCanWriteBleCps(opts.swRevision);
+  const payload = encodeFecWriteBleCps(opts.enabled);
   await opts.sendAdminPage(payload);
   await opts.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
 }
@@ -1814,6 +1828,22 @@ export function useBleFtmsDevice() {
     [runCommand],
   );
 
+  const writeFecBleCps = useCallback(
+    async (enabled: boolean) => {
+      const label = enabled ? 'On' : 'Off';
+      await runCommand(`Write BLE CPS (0x1818=${label})`, async (client) => {
+        await executeBleWriteBleCps({
+          enabled,
+          swRevision: productInfoRef.current?.swRevision,
+          sendAdminPage: (payload) => client.sendAdminPage(payload),
+          requestAdminPage: (pageId) => client.requestAdminPage(pageId),
+        });
+        setStatusMessage(`BLE Admin: Saved BLE CPS 0x1818 (${label}, 0xF2).`);
+      });
+    },
+    [runCommand],
+  );
+
   const startMagOffSpinDown = useCallback(
     async (opts?: { skipWarmup?: boolean }) => {
       const skipWarmup = Boolean(opts?.skipWarmup);
@@ -2212,6 +2242,7 @@ export function useBleFtmsDevice() {
     writeFecGapOffset,
     writeFecMagnetType,
     writeFecAntChannels,
+    writeFecBleCps,
     startMagOffSpinDown,
     startMagOnKGapSpinDown,
     abortSpinDown,

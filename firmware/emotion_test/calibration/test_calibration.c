@@ -395,7 +395,7 @@ static void test_locked_constants_and_mag_lut(CuTest* tc)
 {
     CuAssertIntEquals(tc, 108, (int)sizeof(user_profile_t));
     CuAssertIntEquals(tc, 40, (int)sizeof(mag_calibration_factors_t));
-    CuAssertIntEquals(tc, 20, (int)PROFILE_VERSION);
+    CuAssertIntEquals(tc, 21, (int)PROFILE_VERSION);
     CuAssertIntEquals(tc, 2, (int)MAG_CAL_VERSION);
 
     CuAssertDblEquals(tc, 11.2, (double)ROLLER_INERTIA_KG, 1e-5);

@@ -14,11 +14,13 @@ from irt_cli.protocol import (
     IRT_CMD_SET_SERVO,
     IRT_CMD_TOGGLE_BG_SCAN,
     IRT_SUBPAGE_ANT_CHANNELS,
+    IRT_SUBPAGE_BLE_CPS,
     IRT_SUBPAGE_CHARGER,
     IRT_SUBPAGE_GAP_OFFSET,
     IRT_SUBPAGE_MAGNET_TYPE,
     IRT_SUBPAGE_SLEEP,
     MIN_ANT_CHANNELS_FW,
+    MIN_BLE_CPS_FW,
     PAGE_BASIC_RESISTANCE,
     PAGE_COMMAND_STATUS,
     PAGE_FE_CAPABILITIES,
@@ -35,6 +37,7 @@ from irt_cli.protocol import (
     PAGE_WIND_RESISTANCE,
     SETTING_ANT_BIKE_SPEED_BIT,
     SETTING_ANT_CTRL_BIT,
+    SETTING_BLE_CPS_BIT,
     AntChannelConfig,
     FeCapabilities,
     IrtMagCal,
@@ -42,6 +45,7 @@ from irt_cli.protocol import (
     TrackResistance,
     WindResistance,
     decode_ant_channels_from_settings,
+    decode_ble_cps_from_settings,
     decode_command_status,
     decode_fe_capabilities,
     decode_general_fe_data,
@@ -57,6 +61,7 @@ from irt_cli.protocol import (
     encode_device_sleep,
     encode_request_data_page,
     encode_set_ant_channels,
+    encode_set_ble_cps,
     encode_set_gap_offset,
     encode_set_magnet_type,
     encode_set_servo_position,
@@ -1104,3 +1109,22 @@ def test_encode_set_ant_channels():
             encode_set_ant_channels(bad, True)  # type: ignore[arg-type]
         with pytest.raises((TypeError, ValueError)):
             encode_set_ant_channels(True, bad)  # type: ignore[arg-type]
+
+
+def test_ble_cps_settings_and_encode():
+    assert IRT_SUBPAGE_BLE_CPS == 35
+    assert SETTING_BLE_CPS_BIT == 0x02
+    assert MIN_BLE_CPS_FW == (2, 7, 0)
+
+    assert decode_ble_cps_from_settings(0x00) is False
+    assert decode_ble_cps_from_settings(0xFD) is False
+    assert decode_ble_cps_from_settings(0x02) is True
+    assert decode_ble_cps_from_settings(0xFF) is True
+
+    assert encode_set_ble_cps(False) == [0xF0, 0x67, 0x23, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]
+    assert encode_set_ble_cps(True) == [0xF0, 0x67, 0x23, 0x01, 0xFF, 0xFF, 0xFF, 0xFF]
+
+    for bad in (0, 1, "on", "off", None, []):
+        with pytest.raises(TypeError):
+            encode_set_ble_cps(bad)  # type: ignore[arg-type]
+

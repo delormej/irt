@@ -30,6 +30,7 @@ from irt_cli.protocol import (
     PAGE_REQUEST_DATA,
     encode_request_data_page,
     encode_set_ant_channels,
+    encode_set_ble_cps,
 )
 
 
@@ -597,3 +598,74 @@ def test_cli_channels_ble_flows(monkeypatch, capsys):
     state["send_error"] = RuntimeError("BLE Admin command rejected: ERR_BUSY_CAL (0x04)")
     assert main(["channels", "--ble", "--speed", "off", "--timeout", "0.5"]) == 1
     assert "ERR_BUSY_CAL" in capsys.readouterr().err
+
+
+def test_cli_channels_ble_cps_flows(monkeypatch, capsys):
+    state = {
+        "fw": "2.7.0",
+        "settings": [_settings_page(0x40)],
+        "commands": [],
+    }
+
+    class _FakeBleAdminClient:
+        def __init__(self, address=None, timeout=10.0):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def read_fw_version(self):
+            return state["fw"]
+
+        async def request_page(self, page_id):
+            assert page_id == PAGE_IRT_SETTINGS
+            return state["settings"].pop(0)
+
+        async def send_command(self, payload):
+            state["commands"].append(list(payload))
+            return IRT_ADMIN_STATUS_ACK_OK
+
+    monkeypatch.setattr("irt_cli.cli.BleAdminClient", _FakeBleAdminClient)
+
+    # 1. Read mode on FW >= 2.7.0 includes ble_cps=off / on
+    state["fw"] = "2.7.0"
+    state["settings"] = [_settings_page(0x40)]
+    assert main(["channels", "--ble", "--timeout", "0.5"]) == 0
+    out = capsys.readouterr().out
+    assert "[CH  0xF2] speed=on  remote=off  fw=2.7.0  settings_flags=0x40  ble_cps=off" in out
+
+    # 2. Write --ble-cps on over BLE sends only 0xF0:0x67:0x23 and verifies readback
+    state["fw"] = "2.7.0"
+    state["settings"] = [_settings_page(0x40), _settings_page(0x42)]
+    state["commands"] = []
+    assert main(["channels", "--ble", "--ble-cps", "on", "--timeout", "0.5"]) == 0
+    assert state["commands"] == [encode_set_ble_cps(True)]
+    out = capsys.readouterr().out
+    assert "ble_cps=on" in out
+
+    # 3. Combined --speed off --ble-cps on sends 0x22 then 0x23
+    state["fw"] = "2.7.0"
+    state["settings"] = [_settings_page(0x44), _settings_page(0x06)]
+    state["commands"] = []
+    assert main(["channels", "--ble", "--speed", "off", "--ble-cps", "on", "--timeout", "0.5"]) == 0
+    assert state["commands"] == [encode_set_ant_channels(False, True), encode_set_ble_cps(True)]
+    capsys.readouterr()
+
+    # 4. --ble-cps fails closed on FW 2.6.1 (exit 2)
+    state["fw"] = "2.6.1"
+    state["settings"] = [_settings_page(0x44)]
+    state["commands"] = []
+    assert main(["channels", "--ble", "--ble-cps", "off", "--timeout", "0.5"]) == 2
+    assert state["commands"] == []
+    assert "2.7.0" in capsys.readouterr().err
+
+    # 5. Readback mismatch for ble_cps exits 1
+    state["fw"] = "2.7.0"
+    state["settings"] = [_settings_page(0x40), _settings_page(0x40)]
+    state["commands"] = []
+    assert main(["channels", "--ble", "--ble-cps", "on", "--timeout", "0.5"]) == 1
+    assert "ble_cps" in capsys.readouterr().err
+
