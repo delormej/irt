@@ -31,7 +31,9 @@ from irt_cli.protocol import (
     IRT_CMD_SET_DFU,
     PAGE_IRT_DIAGNOSTICS,
     PAGE_PRODUCT_INFO,
+    decode_ble_cps_from_settings,
     encode_irt_specific_command,
+    is_fw_at_least,
 )
 
 # Standard BLE UUIDs
@@ -142,12 +144,10 @@ async def run_ble_suite(
     print(f"\n=== BLE FTMS (10A/10C) & IRT Admin (10D): {target_addr} ===")
     addr, name, adv_uuids, svc_data = await find_emotion_ble(target_addr, timeout=timeout)
     assert FTMS_SERVICE_UUID in adv_uuids, f"0x1826 missing from adv UUIDs: {adv_uuids}"
-    assert CPS_SERVICE_UUID in adv_uuids, f"0x1818 missing from adv UUIDs: {adv_uuids}"
-    assert DIS_SERVICE_UUID in adv_uuids, f"0x180A missing from adv UUIDs: {adv_uuids}"
     assert svc_data.get(FTMS_SERVICE_UUID) == EXPECTED_ADV_SVC_DATA, (
         f"Unexpected FTMS service data: {svc_data!r}"
     )
-    ok("Advertising payload", f"name={name!r}, uuids={len(adv_uuids)}, svc_data=01 20 00")
+    ok("Advertising payload", f"name={name!r}, uuids={adv_uuids}, svc_data=01 20 00")
 
     async with BleakClient(addr, timeout=15.0) as client:
         svcs = {s.uuid.lower(): [c.uuid.lower() for c in s.characteristics] for s in client.services}
@@ -155,17 +155,24 @@ async def run_ble_suite(
             GAP_SERVICE_UUID,
             GATT_SERVICE_UUID,
             DIS_SERVICE_UUID,
-            CPS_SERVICE_UUID,
             FTMS_SERVICE_UUID,
             ADMIN_SERVICE_UUID,
         ):
             assert req_svc in svcs, f"Missing GATT service {req_svc}; found {list(svcs)}"
-        ok("All 6 GATT services present")
 
         fw_rev = (await client.read_gatt_char(DIS_FW_REV_UUID)).decode("utf-8", "replace").strip()
         if expect_fw:
             assert fw_rev == expect_fw, f"BLE DIS FW_REV={fw_rev!r}, expected {expect_fw!r}"
         ok("BLE DIS 0x2A26 FW_REV", fw_rev)
+
+        supports_optional_cps = is_fw_at_least(fw_rev, "2.7.0")
+        if not supports_optional_cps:
+            assert CPS_SERVICE_UUID in adv_uuids, f"0x1818 missing from adv UUIDs: {adv_uuids}"
+            assert DIS_SERVICE_UUID in adv_uuids, f"0x180A missing from adv UUIDs: {adv_uuids}"
+            assert CPS_SERVICE_UUID in svcs, f"Missing GATT service {CPS_SERVICE_UUID}; found {list(svcs)}"
+            ok("All 6 GATT services present")
+        else:
+            ok("All 5 core GATT services present", f"CPS present={CPS_SERVICE_UUID in svcs}")
 
         feat = bytes(await client.read_gatt_char(FTMS_FEATURE_UUID))
         assert feat == EXPECTED_FTMS_FEATURES, (
@@ -287,6 +294,18 @@ async def run_ble_suite(
                 boot_count, reason, err, line, uptime_s = decode_f4(page8)
                 assert err == 0, f"0xF4 reported last_err=0x{err:04X} line={line}"
                 ok("Admin 0x46 -> 0xF4", f"boot={boot_count} reason=0x{reason:02X} err=0x0000 up={uptime_s}s")
+            elif pg == 0xF2 and supports_optional_cps:
+                cps_enabled = decode_ble_cps_from_settings(page8[7])
+                assert (CPS_SERVICE_UUID in adv_uuids) == cps_enabled, (
+                    f"CPS adv mismatch: 0xF2 bit1={cps_enabled}, adv_uuids={adv_uuids}"
+                )
+                assert (CPS_SERVICE_UUID in svcs) == cps_enabled, (
+                    f"CPS GATT mismatch: 0xF2 bit1={cps_enabled}, gatt_has_cps={CPS_SERVICE_UUID in svcs}"
+                )
+                ok(
+                    "Admin 0x46 -> 0xF2 (BLE CPS matches adv/GATT)",
+                    f"cps_enabled={cps_enabled} settings=0x{page8[7]:02X}",
+                )
             else:
                 ok(f"Admin 0x46 -> 0x{pg:02X}", page8.hex(" ").upper())
 
