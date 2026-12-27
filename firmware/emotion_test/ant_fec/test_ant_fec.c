@@ -876,6 +876,7 @@ static void test_ant_fec_coex_priority_config_and_fault_tolerance(CuTest* tc)
     memset(s_coex_adv, 0xAA, sizeof(s_coex_adv));
     s_coex_ret = NRF_SUCCESS;
 
+    /* Boot / advertising default: Normal ANT priority (0x01) so BLE adv is not preempted */
     ant_fec_tx_init(&handlers);
 
     CuAssertIntEquals(tc, 1, (int)s_coex_set_calls);
@@ -883,17 +884,31 @@ static void test_ant_fec_coex_priority_config_and_fault_tolerance(CuTest* tc)
     CuAssertTrue(tc, s_coex_std_was_null);
     CuAssertTrue(tc, !s_coex_adv_was_null);
     CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[0]);
-    CuAssertIntEquals(tc, 0x02, (int)s_coex_adv[1]);
+    CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[1]);
     for (int i = 2; i < 8; i++)
     {
         CuAssertIntEquals(tc, 0x00, (int)s_coex_adv[i]);
     }
     CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
 
+    /* BLE connected: elevate ANT priority to High (0x02) to protect 4 Hz FE-C */
+    ant_fec_coex_set_high_priority(true);
+    CuAssertIntEquals(tc, 2, (int)s_coex_set_calls);
+    CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[0]);
+    CuAssertIntEquals(tc, 0x02, (int)s_coex_adv[1]);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+
+    /* BLE disconnected: restore Normal priority (0x01) for fair advertising */
+    ant_fec_coex_set_high_priority(false);
+    CuAssertIntEquals(tc, 3, (int)s_coex_set_calls);
+    CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[0]);
+    CuAssertIntEquals(tc, 0x01, (int)s_coex_adv[1]);
+    CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
+
     /* Non-NRF_SUCCESS from sd_ant_coex_config_set must never call APP_ERROR_CHECK */
     s_coex_ret = NRF_ERROR_INVALID_PARAM;
-    ant_fec_tx_init(&handlers);
-    CuAssertIntEquals(tc, 2, (int)s_coex_set_calls);
+    ant_fec_coex_set_high_priority(true);
+    CuAssertIntEquals(tc, 4, (int)s_coex_set_calls);
     CuAssertIntEquals(tc, 0, (int)s_app_error_calls);
     s_coex_ret = NRF_SUCCESS;
 }

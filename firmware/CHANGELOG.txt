@@ -1,9 +1,65 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.7.0 down to 1.15.6 (newest first)
+Releases covered: 2.7.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.7.1  (2026-12-26)  [S310 ANT+/BLE Coexistence & Discovery Hardening]
+--------------------------------------------------------------------------------
+Fixed
+  - Eliminated BLE advertising starvation ("blinking in and out" in Zwift's
+    pairing scanner) caused by permanent global ANT+ priority override and
+    Ch 1 power-meter search radio blackouts:
+      * Added `ant_fec_coex_set_high_priority(bool)` (`ant_fec.h/.c`): starts
+        at Normal ANT priority (`0x01`) on boot and while BLE is advertising so
+        S310 interleaves ANT+ master channels, ANT+ power-meter Low-Priority
+        search, and BLE advertising fairly; raises ANT priority to High (`0x02`)
+        only on `BLE_GAP_EVT_CONNECTED` and restores Normal (`0x01`) on
+        `BLE_GAP_EVT_DISCONNECTED` (`ble_ant.c`).
+      * Disabled the 7.5-second exclusive High-Priority RX search blackout on
+        `ANT_BP_RX_CHANNEL` (`HI_PRI_SEARCH_TIMEOUT = 0x00` in
+        `ant_bike_power.c`), retaining the full ~10.6-minute cooperative
+        Low-Priority search (`LOW_PRI_SEARCH_TIMEOUT = 0xFE`) so ANT+ power
+        meter pairing and BLE advertising run concurrently without silence gaps.
+      * Moved `APP_ADV_INTERVAL` from `80` (`50.0 ms`, an exact 5:1 harmonic of
+        250 ms ANT+ FE-C/Remote) to prime `113` (`70.625 ms`, coprime to 250 ms
+        FE-C/CTRL and 247.74 ms Speed) to eliminate phase-locked collision
+        clusters while keeping ~14 adv/s discovery cadence (`ble_ant.c`).
+  - Disabled broken RAM-only BLE bonding (`SEC_PARAM_BOND = 0` in `ble_ant.c`)
+    so OS hosts never cache volatile bonds that trigger post-reboot
+    connect/disconnect loops on `BLE_GAP_EVT_SEC_INFO_REQUEST`.
+  - Hardened BLE GATT discovery and FTMS Control Point compliance:
+      * Increased `FIRST_CONN_PARAMS_UPDATE_DELAY` from `5 s` to `15 s` so GATT
+        service discovery and FTMS setup finish at the central's fast initial
+        connection interval instead of switching to `105–120 ms, SL=2` mid-probe
+        (`ble_ant.c`).
+      * Proactively initialized GATT system attributes (`sys_attr_missing_set()`)
+        on `BLE_GAP_EVT_CONNECTED` and emitted best-effort
+        `sd_ble_gatts_service_changed()` when optional CPS (`0x1818`) is lazily
+        registered while connected (`ble_ant.c`).
+      * Formatted DIS `0x2A25` Serial Number (`%010lu`, 10 ASCII digits) and
+        `0x2A27` Hardware Revision (`%02u`, 2+ ASCII digits) as valid printable
+        UTF-8 strings while remaining backwards-compatible with PWA DIS
+        decoding (`ble_ant.c`).
+      * Stopped FTMS Control Point Op `0x01` (Reset) from clearing
+        `has_control` (`ble_ftms.c`), matching Bluetooth SIG FTMS v1.0
+        §4.16.2.2 so subsequent Start/SIM/ERG commands after Reset succeed.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_7_1`):
+      * `.bin`: `51,248 B` (`+56 B` vs `2.7.0`'s `51,192 B`; `70,608 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `51,751 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_7_1.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `904 B` (`+8 B` vs `2.7.0`'s
+        `896 B`; `__HeapLimit=0x200033f8`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `176/176` firmware CuTest passing (including updated
+    dynamic ANT coex tests in `test_ant_fec.c` and new Ch 1 search timeout
+    test in `test_ant_bp.c`); `23/23` PWA `bleFtmsProtocol.test.ts` passing;
+    clean debug build passing, clean release restored in `_build/`.
+  - Live hardware smoke test: pending on physical roller (remote build VM).
 
 --------------------------------------------------------------------------------
 Version 2.7.0  (2026-12-25)  [BLE Discoverability & Configurable CPS 0x1818 Flag]

@@ -1064,14 +1064,25 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
     err_code = sd_ant_channel_period_set(ANT_FEC_TX_CHANNEL, ANT_FEC_MSG_PERIOD);
     APP_ERROR_CHECK(err_code);
 
-    // Prioritize ANT+ FE-C over normal-priority BLE connection events on S310
-    // (priority = 2 [high]; leaves BLE supervision-timeout recovery [3] intact).
+    // Start at Normal ANT priority (1) while BLE is advertising so S310 interleaves
+    // ANT+ channels, power-meter LP search, and BLE advertising fairly. ble_ant.c
+    // elevates ANT to High (2) while a BLE connection is active to protect 4 Hz FE-C.
+    ant_fec_coex_set_high_priority(false);
+}
+
+void ant_fec_coex_set_high_priority(bool enable)
+{
+    // S310 aucAdvCoexConfig: Byte0=0x01 (enable priority override),
+    // Byte1=0x01 (normal/default) when advertising or 0x02 (high) while BLE connected
+    // (leaves BLE supervision-timeout recovery [3 = critical] intact).
     // Best-effort only: never APP_ERROR_CHECK so an unexpected S310 rejection cannot reboot-loop.
-    uint8_t adv_coex[8] = { 0x01u, 0x02u, 0u, 0u, 0u, 0u, 0u, 0u };
-    err_code = sd_ant_coex_config_set(ANT_FEC_TX_CHANNEL, NULL, adv_coex);
+    uint8_t adv_coex[8] = { 0x01u, enable ? 0x02u : 0x01u, 0u, 0u, 0u, 0u, 0u, 0u };
+    uint32_t err_code = sd_ant_coex_config_set(ANT_FEC_TX_CHANNEL, NULL, adv_coex);
     if (err_code != NRF_SUCCESS)
     {
-        FE_LOG("[FE] sd_ant_coex_config_set err: 0x%lx\r\n", (unsigned long)err_code);
+        FE_LOG("[FE] sd_ant_coex_config_set(%u) err: 0x%lx\r\n",
+               enable ? 1u : 0u,
+               (unsigned long)err_code);
     }
 }
 

@@ -83,17 +83,20 @@ uint32_t sd_ant_channel_id_get(uint8_t ucChannel, uint16_t *pusDeviceNumber, uin
     return NRF_SUCCESS;
 }
 
+static uint8_t s_lp_search_timeout = 0xAAu;
+static uint8_t s_hp_search_timeout = 0xAAu;
+
 uint32_t sd_ant_channel_low_priority_rx_search_timeout_set(uint8_t ucChannel, uint8_t ucTimeout)
 {
     (void)ucChannel;
-    (void)ucTimeout;
+    s_lp_search_timeout = ucTimeout;
     return NRF_SUCCESS;
 }
 
 uint32_t sd_ant_channel_rx_search_timeout_set(uint8_t ucChannel, uint8_t ucTimeout)
 {
     (void)ucChannel;
-    (void)ucTimeout;
+    s_hp_search_timeout = ucTimeout;
     return NRF_SUCCESS;
 }
 
@@ -620,6 +623,16 @@ static void test_bp_ctf_disconnect_clears_in_use_for_page_0x10(CuTest* tc)
     CuAssertDblEquals(tc, 1.60, res.span_s, 0.02);
 }
 
+// 13. Ch 1 search keeps 10.6-min cooperative LP search (0xFE) and disables HP RX blackout (0x00).
+static void test_bp_search_timeouts_avoid_ble_blackout(CuTest* tc)
+{
+    s_lp_search_timeout = 0xAAu;
+    s_hp_search_timeout = 0xAAu;
+    setup_bp(0u);
+    CuAssertIntEquals(tc, 0xFE, (int)s_lp_search_timeout);
+    CuAssertIntEquals(tc, 0x00, (int)s_hp_search_timeout);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -637,6 +650,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_bp_ctf_coasting_duplicates_do_not_refresh_staleness);
     SUITE_ADD_TEST(suite, test_bp_ctf_gap_auto_reset_prevents_32s_wrap_aliasing);
     SUITE_ADD_TEST(suite, test_bp_ctf_disconnect_clears_in_use_for_page_0x10);
+    SUITE_ADD_TEST(suite, test_bp_search_timeouts_avoid_ble_blackout);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

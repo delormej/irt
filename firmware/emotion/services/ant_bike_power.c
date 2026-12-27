@@ -461,10 +461,10 @@ uint32_t ant_bp_rx_init(bp_evt_handler_t on_bp_power_data, uint16_t device_id)
 	// Errors in these two methods indicate invalid params, so throw exception as 
 	// we shouldn't see these conditions.
 	//
-	#define LOW_PRI_SEARCH_TIMEOUT         	0xFE	// 2.5s * 254 = ~10 minutes
-	#define HI_PRI_SEARCH_TIMEOUT 			0x03	// 7.5 seconds
+	#define LOW_PRI_SEARCH_TIMEOUT         	0xFE	// 2.5s * 254 = ~10.6 minutes cooperative LP search
+	#define HI_PRI_SEARCH_TIMEOUT 			0x00	// Disabled: avoids 7.5s exclusive RX blackout of BLE adv
 
-	// Search for ever at low priority. 
+	// Search cooperatively at low priority so BLE advertising and ANT+ FE-C stay uninterrupted.
     err_code = sd_ant_channel_low_priority_rx_search_timeout_set(ANT_BP_RX_CHANNEL, LOW_PRI_SEARCH_TIMEOUT);
     APP_ERROR_CHECK(err_code);
 

@@ -291,10 +291,6 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
             }
             else
             {
-                if (req_op == BLE_FTMS_OP_RESET)
-                {
-                    p_ftms->has_control = false;
-                }
                 if (p_ftms->evt_handler != NULL)
                 {
                     p_ftms->evt_handler(&cmd);

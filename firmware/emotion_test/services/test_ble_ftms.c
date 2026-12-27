@@ -109,7 +109,7 @@ static void test_ctrl_pt_control_gating_and_reset(CuTest * tc)
     const uint8_t exp_gv8b[3] = { 0x80, 0x00, 0x03 };
     assert_bytes_equal(tc, exp_gv8b, rsp, 3);
 
-    /* GV-14: Op 0x01 Reset -> Success + Status [0x01], then revoked control rejects next cmd */
+    /* GV-14: Op 0x01 Reset -> Success + Status [0x01] (per FTMS v1.0 §4.16.2.2, retains control) */
     const uint8_t reset_cmd[] = { 0x01 };
     CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(reset_cmd, sizeof(reset_cmd), true, false, &cmd, &req_op, &result));
     CuAssertIntEquals(tc, BLE_FTMS_RSP_SUCCESS, (int)result);
@@ -119,7 +119,7 @@ static void test_ctrl_pt_control_gating_and_reset(CuTest * tc)
     CuAssertIntEquals(tc, 1, (int)ble_ftms_encode_status_for_cmd(&cmd, status));
     CuAssertIntEquals(tc, 0x01, (int)status[0]);
 
-    /* Follow-up after has_control cleared to false */
+    /* Follow-up when has_control is false (e.g., before Request Control) -> Control Not Permitted */
     const uint8_t pwr_250[] = { 0x05, 0xFA, 0x00 };
     CuAssertTrue(tc, ble_ftms_decode_ctrl_pt(pwr_250, sizeof(pwr_250), false, false, &cmd, &req_op, &result));
     CuAssertIntEquals(tc, BLE_FTMS_RSP_CONTROL_NOT_PERMITTED, (int)result);

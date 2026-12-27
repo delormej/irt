@@ -182,6 +182,8 @@ typedef struct {
 
 void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers);
 
+void ant_fec_coex_set_high_priority(bool enable);
+
 void ant_fec_tx_start(void);
 
 void ant_fec_tx_send(irt_context_t* p_power_meas);

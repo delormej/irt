@@ -61,7 +61,7 @@ STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 #define IS_SRVC_CHANGED_CHARACT_PRESENT 1                                            /**< Include Service Changed (0x2A05) so iOS/macOS do not stale-cache GATT when optional CPS (0x1818) is toggled. */
 #endif
 
-#define APP_ADV_INTERVAL                80                                           /**< The advertising interval (in units of 0.625 ms. This value corresponds to 50 ms for fast BLE discovery). */
+#define APP_ADV_INTERVAL                113                                          /**< Advertising interval in 0.625 ms units (70.625 ms, prime/coprime to 250 ms ANT+ FE-C/CTRL and 247.74 ms Speed). */
 #define APP_ADV_TIMEOUT_IN_SECONDS      BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED        /**< Unlimited advertising while awake; 5-minute hardware WDT enters SYSTEMOFF when idle. */
 #define APP_BLE_TX_POWER_DBM            4                                            /**< +4 dBm BLE TX power to overcome floor/chassis attenuation during pairing. */
 
@@ -71,12 +71,12 @@ STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 #define SLAVE_LATENCY                   2                                            /**< Slave latency (allows skipping up to 2 idle BLE events; <= 360 ms central write latency). */
 #define CONN_SUP_TIMEOUT                (4 * SECOND_10_MS_UNITS)                     /**< Connection supervisory timeout (4 seconds), Supervision Timeout uses 10 ms units. */
 
-#define FIRST_CONN_PARAMS_UPDATE_DELAY  APP_TIMER_TICKS(5000, APP_TIMER_PRESCALER)   /**< Time from initiating event (connect or start of notification) to first time sd_ble_gap_conn_param_update is called (5 seconds). */
+#define FIRST_CONN_PARAMS_UPDATE_DELAY  APP_TIMER_TICKS(15000, APP_TIMER_PRESCALER)  /**< Wait 15 s after connect so GATT discovery and FTMS setup complete at the central's fast initial interval. */
 #define NEXT_CONN_PARAMS_UPDATE_DELAY   APP_TIMER_TICKS(30000, APP_TIMER_PRESCALER)  /**< Time between each call to sd_ble_gap_conn_param_update after the first (30 seconds). */
 #define MAX_CONN_PARAMS_UPDATE_COUNT    3                                            /**< Number of attempts before giving up the connection parameter negotiation. */
 
 #define SEC_PARAM_TIMEOUT               30                                           /**< Timeout for Pairing Request or Security Request (in seconds). */
-#define SEC_PARAM_BOND                  1                                            /**< Perform bonding. */
+#define SEC_PARAM_BOND                  0                                            /**< Do not bond: FTMS/CPS require no encryption and keys are not persisted across sleep/reboot. */
 #define SEC_PARAM_MITM                  0                                            /**< Man In The Middle protection not required. */
 #define SEC_PARAM_IO_CAPABILITIES       BLE_GAP_IO_CAPS_NONE                         /**< No I/O capabilities. */
 #define SEC_PARAM_OOB                   0                                            /**< Out Of Band data not available. */
@@ -288,12 +288,16 @@ static void ble_dis_service_init() {
 	ble_dis_init_t dis_init;
 	irt_device_info_t device_info;
 	char sw_revision[12];	// Max "15.15.255" + NUL = 10 bytes
+	char serial_str[12];	// Fixed 10-digit decimal ASCII (%010lu) + NUL
+	char hw_rev_str[6];		// Zero-padded >=2-digit decimal ASCII (%02u) + NUL
 
 	// Initialize Device Information Service
 	memset(&dis_init, 0, sizeof(dis_init));
 
 	SET_DEVICE_INFO(&device_info);
 	IRT_SW_REV_TO_CHAR(&device_info.sw_revision, sw_revision);
+	sprintf(serial_str, "%010lu", (unsigned long)device_info.serial_num);
+	sprintf(hw_rev_str, "%02u", (unsigned int)device_info.hw_revision);
 
 	ble_srv_ascii_to_utf8(&dis_init.manufact_name_str,
 			device_info.manufacturer_name);
@@ -302,11 +306,8 @@ static void ble_dis_service_init() {
 	dis_init.model_num_str.length = sizeof(device_info.model);
 	dis_init.model_num_str.p_str = (uint8_t *) &device_info.model;
 
-	dis_init.serial_num_str.length = sizeof(device_info.serial_num);
-	dis_init.serial_num_str.p_str = (uint8_t *) &device_info.serial_num;
-
-	dis_init.hw_rev_str.length = sizeof(device_info.hw_revision);
-	dis_init.hw_rev_str.p_str = (uint8_t *) &device_info.hw_revision;
+	ble_srv_ascii_to_utf8(&dis_init.serial_num_str, serial_str);
+	ble_srv_ascii_to_utf8(&dis_init.hw_rev_str, hw_rev_str);
 
 	BLE_GAP_CONN_SEC_MODE_SET_OPEN(&dis_init.dis_attr_md.read_perm);
 	BLE_GAP_CONN_SEC_MODE_SET_NO_ACCESS(&dis_init.dis_attr_md.write_perm);
@@ -618,6 +619,8 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
 			m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
+			sys_attr_missing_set();
+			ant_fec_coex_set_high_priority(true);
 			mp_ant_ble_evt_handlers->on_ble_connected();
 			break;
 
@@ -629,6 +632,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 			m_ftms_cal_pending_status = 0u;
 			m_admin_cal_rsp_sent = false;
 			m_admin_cal_state = (uint8_t)CAL_STATE_IDLE;
+			ant_fec_coex_set_high_priority(false);
 			mp_ant_ble_evt_handlers->on_ble_disconnected();
 			break;
 
@@ -1103,12 +1107,23 @@ void ble_ant_init(ant_ble_evt_handlers_t * ant_ble_evt_handlers)
 void ble_ant_set_cps_enabled(bool enabled)
 {
 #if defined(BLE_ENABLED)
+	bool newly_registered = false;
 	m_ble_cps_enabled = enabled;
 	if (enabled && !m_ble_cps_registered)
 	{
 		// Lazily append optional CPS at the end of the GATT table without shifting
 		// existing DIS/FTMS/IRT Admin handles.
 		ble_cps_service_init();
+		newly_registered = true;
+	}
+	if (newly_registered && m_conn_handle != BLE_CONN_HANDLE_INVALID)
+	{
+		uint32_t err_code = sd_ble_gatts_service_changed(
+				m_conn_handle, m_cps.service_handle, BLE_GATTC_HANDLE_END);
+		if (err_code != NRF_SUCCESS)
+		{
+			BA_LOG("[BA]:service_changed err: 0x%08lx\r\n", (unsigned long)err_code);
+		}
 	}
 	advertising_set_data(false);
 #else
