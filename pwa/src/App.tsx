@@ -95,11 +95,18 @@ import {
   validateWheelSizeMm,
   validateWindCoeff,
   validateWindSpeed,
+  warnAdjustBelowAverage,
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
 import { LedReferenceModal } from './components/LedReferenceCard';
-import { RideView } from './components/RideView';
+import {
+  RIDER_SIZE_PRESETS,
+  RideView,
+  SURFACE_PRESETS,
+  formatRiderWindCoeff,
+  toggleAeroBikeWindCoeff,
+} from './components/RideView';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
 import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
@@ -430,6 +437,7 @@ export function App() {
   const [windCoeffInput, setWindCoeffInput] = useState('0.51');
   const [windSpeedInput, setWindSpeedInput] = useState('0');
   const [draftingInput, setDraftingInput] = useState('1.00');
+  const [aeroBike, setAeroBike] = useState(false);
 
   // Calibration & user profile form fields
   const [weightUnit, setWeightUnit] = useState<WeightUnit>(getInitialWeightUnit);
@@ -648,6 +656,9 @@ export function App() {
     }
   }, [trainer.fecUserConfig, weightUnit]);
 
+  const speedUnitRef = useRef<SpeedUnit>(speedUnit);
+  speedUnitRef.current = speedUnit;
+
   useEffect(() => {
     if (trainer.fecPowerAdjust) {
       const id = trainer.fecPowerAdjust.powerMeterId;
@@ -662,9 +673,18 @@ export function App() {
       setPmAdjustSec(String(trainer.fecPowerAdjust.adjustSeconds));
       setPmAverageSec(String(trainer.fecPowerAdjust.averageSeconds));
       setPmSmoothing(String(trainer.fecPowerAdjust.servoSmoothingSteps));
-      setPmMinSpeed(formatDeciMpsSpeed(trainer.fecPowerAdjust.minAdjustSpeedMps, speedUnit));
+      setPmMinSpeed(
+        formatDeciMpsSpeed(trainer.fecPowerAdjust.minAdjustSpeedMps, speedUnitRef.current),
+      );
+    } else {
+      setPmMode('disabled');
+      setPmIdInput('0');
+      setPmAdjustSec('3');
+      setPmAverageSec('3');
+      setPmSmoothing('4');
+      setPmMinSpeed('0.0');
     }
-  }, [trainer.fecPowerAdjust, speedUnit]);
+  }, [trainer.fecPowerAdjust]);
 
   useEffect(() => {
     setGapOffset('0');
@@ -917,6 +937,9 @@ export function App() {
   const pmIdErr = fecPaLoaded ? validatePmAntId(pmIdInput, pmMode === 'specific') : null;
   const pmAdjustErr = fecPaLoaded ? validateAdjustSeconds(pmAdjustSec) : null;
   const pmAverageErr = fecPaLoaded ? validateAverageSeconds(pmAverageSec) : null;
+  const pmAdjustAvgWarning = fecPaLoaded
+    ? warnAdjustBelowAverage(pmAdjustSec, pmAverageSec)
+    : null;
   const pmSmoothingErr = fecPaLoaded ? validateSmoothingSteps(pmSmoothing) : null;
   const pmMinSpeedErr = fecPaLoaded ? validateMinSpeed(pmMinSpeed, speedUnit) : null;
   const fecPaCanWrite =
@@ -2880,6 +2903,7 @@ export function App() {
               windCoeffInput={windCoeffInput}
               windSpeedInput={windSpeedInput}
               draftingInput={draftingInput}
+              aeroBike={aeroBike}
               windSupported={windSupported}
               calibrationActive={isSpinDownActive}
               onErgWattsChange={(w) => setPowerInput(String(w))}
@@ -2889,6 +2913,7 @@ export function App() {
               onWindCoeffInputChange={setWindCoeffInput}
               onWindSpeedInputChange={setWindSpeedInput}
               onDraftingInputChange={setDraftingInput}
+              onAeroBikeChange={setAeroBike}
               onResetRide={trainer.resetRide}
               onSetTargetPower={async (w) => {
                 setTrainerMode(w === 0 && isBleMode ? 'standard' : 'erg');
@@ -3711,22 +3736,17 @@ export function App() {
                           </label>
                         </div>
                         <div className="md-preset-chips" role="group" aria-label="Road surface presets">
-                          {(
-                            [
-                              ['Smooth 0.0035', '0.0035'],
-                              ['Road 0.0040', '0.0040'],
-                              ['Rough/Gravel 0.0070', '0.0070'],
-                            ] as const
-                          ).map(([label, val]) => (
+                          {SURFACE_PRESETS.map((preset) => (
                             <button
-                              key={label}
+                              key={preset.label}
                               type="button"
                               className={`md-filter-chip md-preset-chip ${
-                                crrInput.trim() === val ? 'selected' : ''
+                                crrInput.trim() === preset.crr ? 'selected' : ''
                               }`}
-                              onClick={() => setCrrInput(val)}
+                              title={preset.title}
+                              onClick={() => setCrrInput(preset.crr)}
                             >
-                              {label}
+                              {preset.label}
                             </button>
                           ))}
                         </div>
@@ -3800,7 +3820,13 @@ export function App() {
                           </label>
                           <label
                             style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}
-                            title={!draftingSupported && isBleMode ? '1.00 fixed on BLE FTMS' : undefined}
+                            title={
+                              !draftingSupported && isBleMode
+                                ? '1.00 fixed on BLE FTMS'
+                                : isBleMode
+                                  ? 'Simulated on BLE FTMS by scaling Cw'
+                                  : undefined
+                            }
                           >
                             <span className="md-muted">Drafting (0–1)</span>
                             <input
@@ -3817,32 +3843,78 @@ export function App() {
                             />
                           </label>
                         </div>
-                        {isBleMode && !draftingSupported ? (
-                          <span className="md-muted" style={{ fontSize: '0.78rem' }}>
-                            Drafting is 1.00 fixed on BLE FTMS.
-                          </span>
-                        ) : (
-                          <div className="md-preset-chips" role="group" aria-label="Drafting presets">
-                            {(
-                              [
-                                ['Solo 1.00', '1.00'],
-                                ['Pack 0.65', '0.65'],
-                                ['Deep Draft 0.40', '0.40'],
-                              ] as const
-                            ).map(([label, val]) => (
-                              <button
-                                key={label}
-                                type="button"
-                                disabled={!draftingSupported}
-                                className={`md-filter-chip md-preset-chip ${
-                                  draftingInput.trim() === val ? 'selected' : ''
-                                }`}
-                                onClick={() => setDraftingInput(val)}
-                              >
-                                {label}
-                              </button>
-                            ))}
+                        <div
+                          className="md-row"
+                          style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}
+                        >
+                          <div className="md-preset-chips" role="group" aria-label="Rider size presets">
+                            {RIDER_SIZE_PRESETS.map((preset) => {
+                              const targetVal = formatRiderWindCoeff(preset, aeroBike);
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  disabled={!windSupported}
+                                  className={`md-filter-chip md-preset-chip ${
+                                    windCoeffInput.trim() === targetVal ? 'selected' : ''
+                                  }`}
+                                  title={`${preset.label}${aeroBike ? ' + Aero bike' : ''} (CdA·ρ ${targetVal} kg/m)`}
+                                  onClick={() => setWindCoeffInput(targetVal)}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
                           </div>
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontSize: '0.78rem',
+                              cursor: windSupported ? 'pointer' : 'default',
+                            }}
+                            title="Apply −10% aerodynamic bike factor to wind coefficient"
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!windSupported}
+                              checked={aeroBike}
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                setAeroBike(next);
+                                setWindCoeffInput(toggleAeroBikeWindCoeff(windCoeffInput, next));
+                              }}
+                            />
+                            <span className="md-muted">Aero bike (−10%)</span>
+                          </label>
+                        </div>
+                        <div className="md-preset-chips" role="group" aria-label="Drafting presets">
+                          {(
+                            [
+                              ['Solo 1.00', '1.00'],
+                              ['Pack 0.65', '0.65'],
+                              ['Deep Draft 0.40', '0.40'],
+                            ] as const
+                          ).map(([label, val]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              disabled={!draftingSupported}
+                              className={`md-filter-chip md-preset-chip ${
+                                draftingInput.trim() === val ? 'selected' : ''
+                              }`}
+                              onClick={() => setDraftingInput(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {isBleMode && draftingSupported && !windCoeffErr && !draftingErr && (
+                          <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+                            BLE FTMS has no drafting field; scales Cw to{' '}
+                            {(Number(windCoeffInput) * Number(draftingInput)).toFixed(2)} kg/m on the wire.
+                          </span>
                         )}
                         {windSupported && (windCoeffErr || windSpeedErr || draftingErr) && (
                           <span className="md-field-error">
@@ -4621,15 +4693,39 @@ export function App() {
                       style={{ gridColumn: '1 / -1' }}
                       disabled={!trainer.activeDevice || trainer.busy || trainer.fecPowerAdjust === null}
                     >
-                      <div className="md-row" style={{ justifyContent: 'space-between' }}>
-                        <label className="md-field-label">
-                          FE-C Power Meter Pairing &amp; Adjust (Page 0xF3) —{' '}
-                          {trainer.fecPowerAdjust === null
-                            ? 'Select Read All'
-                            : trainer.extraInfo?.powerMeterConnected
-                              ? 'PM Connected'
-                              : 'PM Not Connected'}
-                        </label>
+                      <div
+                        className="md-row"
+                        style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
+                      >
+                        <div className="md-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <label className="md-field-label">
+                            FE-C Power Meter Pairing &amp; Adjust (Page 0xF3)
+                          </label>
+                          {(() => {
+                            if (trainer.fecPowerAdjust === null) {
+                              return <span className="md-chip sm">Select Read All</span>;
+                            }
+                            const reportedId = trainer.fecPowerAdjust.powerMeterId;
+                            const hasSpecificId = reportedId > 0 && reportedId < 0xffff;
+                            if (trainer.extraInfo?.powerMeterConnected) {
+                              return (
+                                <span className="md-chip sm ok">
+                                  Roller ANT+ PM: Connected
+                                  {hasSpecificId ? ` (#${reportedId})` : ''}
+                                </span>
+                              );
+                            }
+                            if (reportedId === 0xffff) {
+                              return <span className="md-chip sm">Roller ANT+ PM: Disabled</span>;
+                            }
+                            return (
+                              <span className="md-chip sm warn">
+                                Roller ANT+ PM: Not Connected
+                                {hasSpecificId ? ` (target #${reportedId})` : ''}
+                              </span>
+                            );
+                          })()}
+                        </div>
                         <div className="md-row" style={{ gap: 4 }}>
                           <button
                             type="button"
@@ -4650,9 +4746,9 @@ export function App() {
                         </div>
                       </div>
                       <span className="md-field-hint">
-                        Quick one-click pairing is available in <strong>Scan &amp; Connect</strong>{' '}
-                        above. Use these controls to tune smoothing/adjust timing or override the
-                        saved ID manually.
+                        Status reflects the roller&apos;s internal ANT+ Bike Power link (Page
+                        0xF1), separate from any BLE power meter connected to the PWA. Quick
+                        one-click pairing is available in <strong>Scan &amp; Connect</strong> above.
                       </span>
                       <div className="md-row">
                         <label className="md-choice-item">
@@ -4704,7 +4800,7 @@ export function App() {
                           <span className="md-field-label">Adjust (s)</span>
                           <input
                             type="number"
-                            className={`md-input ${pmAdjustErr ? 'invalid' : ''}`}
+                            className={`md-input ${pmAdjustErr ? 'invalid' : pmAdjustAvgWarning ? 'warning' : ''}`}
                             aria-invalid={pmAdjustErr ? true : undefined}
                             min={0}
                             max={254}
@@ -4731,7 +4827,7 @@ export function App() {
                           <span className="md-field-label">Average (1–4 s)</span>
                           <input
                             type="number"
-                            className={`md-input ${pmAverageErr ? 'invalid' : ''}`}
+                            className={`md-input ${pmAverageErr ? 'invalid' : pmAdjustAvgWarning ? 'warning' : ''}`}
                             aria-invalid={pmAverageErr ? true : undefined}
                             min={1}
                             max={4}
@@ -4816,6 +4912,14 @@ export function App() {
                           )}
                         </div>
                       </div>
+                      {pmAdjustAvgWarning && (
+                        <div className="md-banner warn" role="status" aria-live="polite">
+                          <span className="md-banner-icon">
+                            <WarningIcon size={18} />
+                          </span>
+                          <span>{pmAdjustAvgWarning}</span>
+                        </div>
+                      )}
                       <div className="md-row">
                         <button
                           type="button"

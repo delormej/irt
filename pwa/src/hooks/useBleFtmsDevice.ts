@@ -177,13 +177,18 @@ export function mergeTrackIntoSimParams(
 /**
  * Build FTMS Op 0x11 simulation parameters from high-level simulation options,
  * converting km/h to m/s and applying standard defaults.
+ *
+ * BLE FTMS has no dedicated drafting factor byte, so draftingFactor is folded
+ * directly into cw (effective Cw = base Cw × draftingFactor).
  */
 export function buildBleSimulationParams(opts: BleSimulationCommandOpts): FtmsSimulationParams {
+  const baseCw = opts.windCoeffKgPerM ?? 0.51;
+  const drafting = opts.draftingFactor ?? 1.0;
   return {
     windSpeedMps: opts.windSpeedKmh !== undefined ? opts.windSpeedKmh / 3.6 : 0,
     gradePct: opts.gradePct,
     crr: opts.crr ?? 0.004,
-    cw: opts.windCoeffKgPerM ?? 0.51,
+    cw: Math.round(baseCw * drafting * 100) / 100,
   };
 }
 
@@ -1583,8 +1588,12 @@ export function useBleFtmsDevice() {
         setTrainerMode('simulation');
         setErgTargetW(null);
         setTrainerPaused(false);
+        const draftLabel =
+          opts.draftingFactor !== undefined && opts.draftingFactor < 1
+            ? `, draft ${opts.draftingFactor.toFixed(2)} → Cw ${nextParams.cw.toFixed(2)}`
+            : '';
         setStatusMessage(
-          `BLE FTMS: Simulation (${nextParams.gradePct.toFixed(1)}% grade, ${(nextParams.windSpeedMps * 3.6).toFixed(0)} km/h wind).`,
+          `BLE FTMS: Simulation (${nextParams.gradePct.toFixed(1)}% grade, ${(nextParams.windSpeedMps * 3.6).toFixed(0)} km/h wind${draftLabel}).`,
         );
       });
     },
@@ -1780,11 +1789,15 @@ export function useBleFtmsDevice() {
       await runCommand(`Write Power Adjust (0xF3, PM=${opts.powerMeterId})`, async (client) => {
         const payload = encodeFecWritePowerAdjust(opts);
         await client.sendAdminPage(payload);
-        await client.requestAdminPage(AntPage.IRT_POWER_ADJUST).catch(() => {});
+        let readbackOk = true;
+        await client.requestAdminPage(AntPage.IRT_POWER_ADJUST).catch(() => {
+          readbackOk = false;
+        });
+        const baseMsg = opts.persist
+          ? 'BLE Admin: Saved Power Adjust (0xF3).'
+          : 'BLE Admin: Updated Power Adjust (0xF3, RAM only).';
         setStatusMessage(
-          opts.persist
-            ? 'BLE Admin: Saved Power Adjust (0xF3).'
-            : 'BLE Admin: Updated Power Adjust (0xF3, RAM only).',
+          readbackOk ? baseMsg : `${baseMsg} Readback failed — select Read All to verify.`,
         );
       });
     },

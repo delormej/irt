@@ -158,6 +158,22 @@ export function validateAverageSeconds(raw: string): string | null {
   });
 }
 
+/**
+ * Non-blocking warning when the periodic adjust interval is shorter than the
+ * averaging window (adjust === 0 disables the periodic timer, so it does not warn).
+ */
+export function warnAdjustBelowAverage(adjustRaw: string, averageRaw: string): string | null {
+  if (validateAdjustSeconds(adjustRaw) !== null || validateAverageSeconds(averageRaw) !== null) {
+    return null;
+  }
+  const adjust = Number(adjustRaw.trim());
+  const average = Number(averageRaw.trim());
+  if (adjust > 0 && adjust < average) {
+    return `Adjust (${adjust}s) is lower than Average (${average}s): overlapping samples can lag or oscillate in ERG/SIM. Recommended: Adjust ≥ Average.`;
+  }
+  return null;
+}
+
 export function validateSmoothingSteps(raw: string): string | null {
   return validateNumberField(raw, {
     min: 0,

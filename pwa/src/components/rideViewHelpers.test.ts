@@ -10,9 +10,12 @@ import {
 } from './CalibrationLabView';
 import { buildErgTargetPath } from './LiveRideChart';
 import {
+  RIDER_SIZE_PRESETS,
   clampRideBasicPct,
   clampRideErgWatts,
   clampRideGradePct,
+  formatRiderWindCoeff,
+  toggleAeroBikeWindCoeff,
   computeErgTracking,
   formatErgDelta,
   getRideBleControlBannerState,
@@ -621,5 +624,32 @@ describe('RideView input clamping helpers', () => {
     expect(clampRideBasicPct(125)).toBe(100);
     expect(clampRideBasicPct(42.5)).toBe(42.5);
     expect(clampRideBasicPct(Number.NaN)).toBe(0);
+  });
+});
+
+describe('Rider size wind coeff presets & aero bike toggle', () => {
+  it('formats preset values with and without aero bike', () => {
+    expect(RIDER_SIZE_PRESETS.map((p) => formatRiderWindCoeff(p, false))).toEqual([
+      '0.42',
+      '0.51',
+      '0.60',
+    ]);
+    expect(RIDER_SIZE_PRESETS.map((p) => formatRiderWindCoeff(p, true))).toEqual([
+      '0.38',
+      '0.46',
+      '0.54',
+    ]);
+  });
+
+  it('toggles aero bike losslessly on presets and scales custom values', () => {
+    expect(toggleAeroBikeWindCoeff('0.51', true)).toBe('0.46');
+    expect(toggleAeroBikeWindCoeff('0.46', false)).toBe('0.51');
+    expect(toggleAeroBikeWindCoeff('0.42', true)).toBe('0.38');
+    expect(toggleAeroBikeWindCoeff('0.38', false)).toBe('0.42');
+    expect(toggleAeroBikeWindCoeff('0.60', true)).toBe('0.54');
+    expect(toggleAeroBikeWindCoeff('0.54', false)).toBe('0.60');
+    expect(toggleAeroBikeWindCoeff('0.70', true)).toBe('0.63');
+    expect(toggleAeroBikeWindCoeff('0.63', false)).toBe('0.70');
+    expect(toggleAeroBikeWindCoeff('abc', true)).toBe('abc');
   });
 });

@@ -24,6 +24,7 @@ import {
   validateWindCoeff,
   validateWindSpeed,
   validateWindSpeedKmh,
+  warnAdjustBelowAverage,
 } from './settingsValidation';
 
 describe('settingsValidation', () => {
@@ -115,6 +116,19 @@ describe('settingsValidation', () => {
     expect(validateMinSpeed('9.0', 'mph')).toBeNull();
     expect(validateMinSpeed('56.8', 'mph')).toBeNull();
     expect(validateMinSpeed('60', 'mph')).not.toBeNull();
+  });
+
+  it('warns without blocking when adjust seconds is positive and lower than average seconds', () => {
+    expect(warnAdjustBelowAverage('2', '3')).toContain('Adjust (2s) is lower than Average (3s)');
+    expect(warnAdjustBelowAverage('1', '4')).toContain('Adjust (1s) is lower than Average (4s)');
+    expect(warnAdjustBelowAverage('3', '3')).toBeNull();
+    expect(warnAdjustBelowAverage('5', '3')).toBeNull();
+    // adjust === 0 disables the periodic timer, so it should not warn
+    expect(warnAdjustBelowAverage('0', '3')).toBeNull();
+    // Invalid fields are handled by field errors instead of the cross-field warning
+    expect(warnAdjustBelowAverage('', '3')).toBeNull();
+    expect(warnAdjustBelowAverage('1', '5')).toBeNull();
+    expect(warnAdjustBelowAverage('1.5', '3')).toBeNull();
   });
 
   it('validates bench control inputs', () => {
