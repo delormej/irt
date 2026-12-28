@@ -66,8 +66,29 @@ import { GearSetupCard } from './GearSetupCard';
 import {
   GearConfig,
   GearEstimate,
-  formatGearChipText,
+  GearGateReason,
 } from '../model/gearEstimator';
+
+function formatGearGateHint(reason: GearGateReason | undefined): string {
+  switch (reason) {
+    case 'no_cadence':
+      return 'Waiting for cadence';
+    case 'no_speed':
+      return 'Waiting for speed';
+    case 'low_speed':
+      return 'Speed > 3 m/s';
+    case 'low_power':
+      return 'Power > 50 W';
+    case 'cadence_range':
+      return 'Cadence 40–150 rpm';
+    case 'unstable_cadence':
+      return 'Stabilizing…';
+    case 'coasting':
+      return 'Coasting';
+    default:
+      return 'Pedal to detect';
+  }
+}
 import {
   BikeIcon,
   CheckIcon,
@@ -588,25 +609,6 @@ export function RideView({
             {connectionState === 'searching' && <span className="md-chip warn sm">Searching…</span>}
             {connectionState === 'lost' && <span className="md-chip danger sm">No signal</span>}
             {trainerPaused && <span className="md-chip warn sm">Paused</span>}
-            {cadence.source !== null &&
-              gearEstimate &&
-              (() => {
-                const chip = formatGearChipText(gearEstimate);
-                if (!chip) return null;
-                return (
-                  <span
-                    className={`md-chip sm mono ${gearEstimate.crossChained ? 'warn' : 'primary'}`}
-                    title={
-                      gearEstimate.crossChained
-                        ? 'Cross-chained (big-big or small-small)'
-                        : 'Estimated gear ratio & development'
-                    }
-                  >
-                    {gearEstimate.crossChained && <WarningIcon size={13} />}
-                    {chip}
-                  </span>
-                );
-              })()}
             {screenAwake && (
               <span
                 className="md-wake-badge"
@@ -854,6 +856,39 @@ export function RideView({
             </div>
             <div className="md-metric-sub">{cadenceSub}</div>
           </div>
+
+          {cadence.source !== null && (
+            <div className="md-metric">
+              <div className="md-metric-header-row">
+                <div className="md-metric-label">Gear</div>
+                {gearEstimate?.crossChained && (
+                  <span
+                    className="md-chip warn sm"
+                    title="Cross-chained (big-big or small-small)"
+                  >
+                    <WarningIcon size={12} /> Cross
+                  </span>
+                )}
+              </div>
+              <div className={`md-metric-value ${gearEstimate?.crossChained ? 'tone-warning' : ''}`}>
+                {gearEstimate?.gearLabel
+                  ? gearEstimate.gearLabel
+                  : gearEstimate?.gearRatio !== null && gearEstimate?.gearRatio !== undefined
+                    ? gearEstimate.gearRatio.toFixed(2)
+                    : '—'}
+              </div>
+              <div className="md-metric-sub">
+                {gearEstimate?.gearRatio !== null &&
+                gearEstimate?.gearRatio !== undefined &&
+                gearEstimate?.developmentM !== null &&
+                gearEstimate?.developmentM !== undefined
+                  ? gearEstimate.gearLabel
+                    ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
+                    : `${gearEstimate.developmentM.toFixed(1)} m/rev`
+                  : formatGearGateHint(gearEstimate?.gateReason)}
+              </div>
+            </div>
+          )}
 
           <div className="md-metric">
             <div className="md-metric-label">Elapsed Time</div>
