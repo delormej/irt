@@ -384,10 +384,37 @@ module countersink_cone(d_shaft, d_head, angle_deg, flush_recess = 0.3) {
 
 // Single source of truth for rear_pod's vertical Z=-29.5..0.0 silhouette.
 // Right/lower wall pulls in snugly around Frame_Mid & Frame_Top (integrated
-// right into both cylindrical spacer posts for maximum servo/arm clearance!),
-// while the upper wing stays synced to front_shell's flywheel arc and lifted to
-// Y=71.5 to stay cleanly clear of both OPB741WZ backside mounting screws.
+// right into both cylindrical spacer posts for maximum servo/arm clearance!)
+// and continues straight along their 37° tangent line up to front_shell's
+// concave flywheel arc (no reverse jog cut-out!).
 module rear_pod_body_2d() {
+    union() {
+        // Keep everything left of X=80 exact (door seam, bay corner, spacer posts untouched)
+        intersection() {
+            rear_pod_body_raw_2d();
+            translate([case_x0 - 1, case_y0 - 1])
+                square([81.0 - (case_x0 - 1), (case_y1_wing - case_y0) + 2]);
+        }
+        // Soften only the upper-right 37°->flywheel-arc transition with a subtle R=2.5 mm fillet
+        intersection() {
+            offset(r = 2.5) offset(delta = -2.5) rear_pod_body_raw_2d();
+            translate([80.0, case_y0 - 1])
+                square([40.0, (case_y1_wing - case_y0) + 2]);
+        }
+    }
+}
+
+module rear_pod_body_raw_2d() {
+    let(
+        d    = frame_top_hole - frame_mid_hole,
+        L    = norm(d),
+        u    = d / L,
+        n    = [u[1], -u[0]], // Outward normal toward servo/flywheel
+        r    = spacer_od / 2,
+        p0   = frame_mid_hole + r * n,
+        y_hi = case_y1_wing + 1.0,
+        x_hi = p0[0] + ((y_hi - p0[1]) / u[1]) * u[0]
+    )
     intersection() {
         case_outer_2d();
         offset(delta = -4.0) offset(r = 4.0)
@@ -395,16 +422,14 @@ module rear_pod_body_2d() {
             // Battery bay + lip-tab #4 rim (ends flush at bat_div_x + pod_wall = 35.5)
             translate([case_x0 - 1, case_y0 - 1])
                 square([(bat_div_x + pod_wall) - (case_x0 - 1), (case_y1_main - case_y0) + 2]);
-            // Structural web integrating Frame_Mid & Frame_Top tangentially into outer wall
+            // Structural web integrating Frame_Mid & Frame_Top tangentially straight to top wing
             hull() {
                 translate([bat_div_x - 0.5, frame_mid_hole[1] - spacer_od / 2])
                     square([pod_wall + 0.5, case_y1_main - (frame_mid_hole[1] - spacer_od / 2) - 1.0]);
                 translate(frame_mid_hole) circle(d = spacer_od);
                 translate(frame_top_hole) circle(d = spacer_od);
-                translate([54.0, 66.0]) square([18.0, case_y1_wing - 66.0 + 1.0]);
+                translate([54.0, y_hi - 0.1]) square([x_hi - 54.0, 0.1]);
             }
-            // Upper wing rim synced to flywheel arc, clear of OPB741WZ (~[85.1,67.1], [87.3,62.8])
-            translate([68.0, 71.5]) square([45.0, case_y1_wing - 71.5 + 1.0]);
         }
     }
 }
