@@ -85,6 +85,7 @@ flowchart LR
 - **PWA:** live plot + labeled recording (seated / standing / sprint / one-leg / choppy) for offline analysis (CLI or notebook).
 - **Budget:** `≤ 64 B` RAM (32-sample 1-axis buffer + counters), `< 1.5 KB` flash, `0` `__aeabi_d*`; never `APP_ERROR_CHECK()` on notification TX-full.
 - **Mounting (confirmed 2026-12-28):** the PCB floats with the roller frame, so the accelerometer observes fore-aft surge directly — 19C/19D accel features are physically feasible.
+- **Shared with Phase 20:** the per-tick flywheel interval capture is built once as [Phase 20.3](phase-20-erg-pm-convergence.md#5-sub-phase-203--per-tick-flywheel-capture-stream-p1-medium-shared-with-19b) (higher priority there); 19B adds the accelerometer FIFO to the same opt-in stream.
 
 ---
 
