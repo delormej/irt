@@ -857,38 +857,42 @@ export function RideView({
             <div className="md-metric-sub">{cadenceSub}</div>
           </div>
 
-          {cadence.source !== null && (
-            <div className="md-metric">
-              <div className="md-metric-header-row">
-                <div className="md-metric-label">Gear</div>
-                {gearEstimate?.crossChained && (
-                  <span
-                    className="md-chip warn sm"
-                    title="Cross-chained (big-big or small-small)"
-                  >
-                    <WarningIcon size={12} /> Cross
-                  </span>
-                )}
-              </div>
-              <div className={`md-metric-value ${gearEstimate?.crossChained ? 'tone-warning' : ''}`}>
-                {gearEstimate?.gearLabel
-                  ? gearEstimate.gearLabel
-                  : gearEstimate?.gearRatio !== null && gearEstimate?.gearRatio !== undefined
-                    ? gearEstimate.gearRatio.toFixed(2)
-                    : '—'}
-              </div>
-              <div className="md-metric-sub">
-                {gearEstimate?.gearRatio !== null &&
-                gearEstimate?.gearRatio !== undefined &&
-                gearEstimate?.developmentM !== null &&
-                gearEstimate?.developmentM !== undefined
+          <div className="md-metric">
+            <div className="md-metric-header-row">
+              <div className="md-metric-label">Gear</div>
+              {cadence.source !== null && gearEstimate?.crossChained && (
+                <span
+                  className="md-chip warn sm"
+                  title="Cross-chained (big-big or small-small)"
+                >
+                  <WarningIcon size={12} /> Cross
+                </span>
+              )}
+            </div>
+            <div
+              className={`md-metric-value ${cadence.source !== null && gearEstimate?.crossChained ? 'tone-warning' : ''}`}
+            >
+              {cadence.source !== null && gearEstimate?.gearLabel
+                ? gearEstimate.gearLabel
+                : cadence.source !== null &&
+                    gearEstimate?.gearRatio !== null &&
+                    gearEstimate?.gearRatio !== undefined
+                  ? gearEstimate.gearRatio.toFixed(2)
+                  : '—'}
+            </div>
+            <div className="md-metric-sub">
+              {cadence.source === null
+                ? 'No cadence sensor'
+                : gearEstimate?.gearRatio !== null &&
+                    gearEstimate?.gearRatio !== undefined &&
+                    gearEstimate?.developmentM !== null &&
+                    gearEstimate?.developmentM !== undefined
                   ? gearEstimate.gearLabel
                     ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
                     : `${gearEstimate.developmentM.toFixed(1)} m/rev`
                   : formatGearGateHint(gearEstimate?.gateReason)}
-              </div>
             </div>
-          )}
+          </div>
 
           <div className="md-metric">
             <div className="md-metric-label">Elapsed Time</div>
