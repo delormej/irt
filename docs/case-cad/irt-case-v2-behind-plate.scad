@@ -313,6 +313,19 @@ arm_angle_max      =   9.9;   // Jig "700"
 arm_angle_engaged  = -21.8;   // Jig "1150"
 arm_angle_park     = -103.8;  // Jig parked "2000"
 
+// Power HD 1501MG / 1201MG mounting-tab clearance notch on Frame_Top boss.
+// Datasheet: 40.7 x 20.5 x 39.5 mm body, 54.5 mm tab span (6.9 mm past each end),
+// 2.5 mm thick tab at 26.6 mm from bottom cap (flush against plate back Z=-5.5..-3.0).
+// Centered in U-notch (Y=27.3), upper tab reaches Y≈54.55 -> overlaps Frame_Top boss
+// (Y=53.2..66.2) by ~1.35 mm. Stepped notch (Z=-7.0..-3.0) opens +Z in print orientation
+// (0.0 mm² overhang), keeps bottom 22.5 mm (85%) of spacer full 360° round, and leaves
+// 1.90 mm radial wall to the Ø5.2 mm bore at the notched top.
+servo_tab_notch_x0 = 70.0;    // 0.5 mm clear left of tab (X=70.5..91.0)
+servo_tab_notch_x1 = 92.0;    // Clears boss OD (78.1) & outer wall cleanly (no slivers)
+servo_tab_notch_y0 = 47.0;    // Starts just inside U-notch edge (47.4)
+servo_tab_notch_y1 = 55.2;    // +0.65 mm past 54.55 mm tab; 1.90 mm wall to Ø5.2 bore
+servo_tab_notch_z0 = -7.0;    // 4.0 mm below plate (-3.0): +1.5 mm clear under 2.5 mm tab
+
 // ---------------------------- LOGO, JACK, FASTENERS -------------------------
 logo_svg           = "ir-logo-icon.svg";
 logo_target_h      = 44.0;
@@ -645,102 +658,130 @@ module battery_door_shell_2d() {
 module rear_pod() {
     difference() {
         union() {
-            // Unified vertical body Z=-29.5..0.0 matching rear_pod_body_2d() everywhere.
-            // Eases smoothly along bolt axis, leveling at Y=67.5 (clears 700 peak Y=66.2).
-            translate([0, 0, pod_z_back])
-                linear_extrude(height = spacer_len + plate_thick)
-                    rear_pod_body_2d();
+            difference() {
+                union() {
+                    // Unified vertical body Z=-29.5..0.0 matching rear_pod_body_2d() everywhere.
+                    // Eases smoothly along bolt axis, leveling at Y=67.5 (clears 700 peak Y=66.2).
+                    translate([0, 0, pod_z_back])
+                        linear_extrude(height = spacer_len + plate_thick)
+                            rear_pod_body_2d();
 
-            // Full cylindrical bosses for BOTH integrated 26.5 mm spacers
-            for (sp = [frame_mid_hole, frame_top_hole])
-                translate([sp[0], sp[1], pod_z_back])
-                    cylinder(d = spacer_od, h = spacer_len);
-        }
-
-        // Flush plate pocket (Z=-3.0..0) using true CNC contour + 0.4 mm slip clearance
-        translate([0, 0, pod_z_plate - 0.1])
-            linear_extrude(height = plate_thick + 0.3)
-                offset(delta = 0.4) plate_2d();
-
-        // Hollow entire area right of the battery divider (Z=-27.5..+0.5), keeping
-        // the 2.0 mm back floor, exterior walls, plate-pocket rim, & lip-tab #4 wall.
-        // Only the Frame_Mid & Frame_Top spacer posts are re-added inside.
-        // Intersecting offset(-pod_wall) rear_pod_body_2d() with the plate pocket
-        // keeps every inner wall vertical (0.0 mm² overhang) and leaves full depth
-        // behind the plate for OPB741WZ backside screws.
-        translate([0, 0, pod_z_back + pod_wall])
-            linear_extrude(height = (spacer_len + plate_thick) - pod_wall + 0.5)
-                intersection() {
-                    offset(delta = -pod_wall) rear_pod_body_2d();
-                    offset(delta = 0.4) plate_2d();
-                    translate([bat_div_x + pod_wall, case_y0])
-                        square([100.0, 100.0]);
+                    // Full cylindrical bosses for BOTH integrated 26.5 mm spacers
+                    for (sp = [frame_mid_hole, frame_top_hole])
+                        translate([sp[0], sp[1], pod_z_back])
+                            cylinder(d = spacer_od, h = spacer_len);
                 }
 
-        // Solid-floor battery bay (1.6 mm floor at Z=-29.5..-27.9 gives 5.4 mm headroom
-        // between 19.5 mm pack and plate, clearing Case_BL/TL bolts safely!)
-        translate([case_x0 - 0.5, case_y0 + pod_wall, pod_z_back + bat_floor_t])
-            cube([(bat_div_x - case_x0) + 0.5, (case_y1_main - case_y0) - 2 * pod_wall, (spacer_len + plate_thick) - bat_floor_t + 0.5]);
+                // Flush plate pocket (Z=-3.0..0) using true CNC contour + 0.4 mm slip clearance
+                translate([0, 0, pod_z_plate - 0.1])
+                    linear_extrude(height = plate_thick + 0.3)
+                        offset(delta = 0.4) plate_2d();
 
-        // Full-depth curved opening pocket for battery_door's 2.0 mm outer shell
-        // (lets the door drop flush onto Z=-29.5 across both bottom curve & top chamfer!)
-        translate([0, 0, pod_z_back - 0.5])
-            linear_extrude(height = (spacer_len + plate_thick) + 1.0)
-                offset(delta = door_tol) battery_door_shell_2d();
+                // Hollow entire area right of the battery divider (Z=-27.5..+0.5), keeping
+                // the 2.0 mm back floor, exterior walls, plate-pocket rim, & lip-tab #4 wall.
+                // Only the Frame_Mid & Frame_Top spacer posts are re-added inside.
+                // Intersecting offset(-pod_wall) rear_pod_body_2d() with the plate pocket
+                // keeps every inner wall vertical (0.0 mm² overhang) and leaves full depth
+                // behind the plate for OPB741WZ backside screws.
+                translate([0, 0, pod_z_back + pod_wall])
+                    linear_extrude(height = (spacer_len + plate_thick) - pod_wall + 0.5)
+                        intersection() {
+                            offset(delta = -pod_wall) rear_pod_body_2d();
+                            offset(delta = 0.4) plate_2d();
+                            translate([bat_div_x + pod_wall, case_y0])
+                                square([100.0, 100.0]);
+                        }
 
-        // Dual full-wall through-hole latch windows in bottom & top walls (Z=-7.80..-3.05).
-        // 8.30 mm wide flat bridge prints cleanly without supports; clears the entire
-        // 45° entry ramp (0.25 mm clear of wall-crossing!), stays strictly below plate
-        // (Z=-3.0), and leaves 0.95 mm floor under bot_nub pocket (Z=-2.1, X=21.75..27.25).
-        let (win_w = snap_win_tol_back + snap_btn_w + snap_barb_out / tan(snap_barb_ang_in) + snap_win_tol_front) {
-            // Bottom window:
-            translate([snap_bot_btn_x0 - snap_win_tol_back, case_y0 - 0.5, snap_win_z0])
-                cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
-            // Top window:
-            translate([snap_top_btn_x0 - snap_win_tol_back, case_y1_main - pod_wall - 0.5, snap_win_z0])
-                cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
+                // Solid-floor battery bay (1.6 mm floor at Z=-29.5..-27.9 gives 5.4 mm headroom
+                // between 19.5 mm pack and plate, clearing Case_BL/TL bolts safely!)
+                translate([case_x0 - 0.5, case_y0 + pod_wall, pod_z_back + bat_floor_t])
+                    cube([(bat_div_x - case_x0) + 0.5, (case_y1_main - case_y0) - 2 * pod_wall, (spacer_len + plate_thick) - bat_floor_t + 0.5]);
+
+                // Full-depth curved opening pocket for battery_door's 2.0 mm outer shell
+                // (lets the door drop flush onto Z=-29.5 across both bottom curve & top chamfer!)
+                translate([0, 0, pod_z_back - 0.5])
+                    linear_extrude(height = (spacer_len + plate_thick) + 1.0)
+                        offset(delta = door_tol) battery_door_shell_2d();
+
+                // Dual full-wall through-hole latch windows in bottom & top walls (Z=-7.80..-3.05).
+                // 8.30 mm wide flat bridge prints cleanly without supports; clears the entire
+                // 45° entry ramp (0.25 mm clear of wall-crossing!), stays strictly below plate
+                // (Z=-3.0), and leaves 0.95 mm floor under bot_nub pocket (Z=-2.1, X=21.75..27.25).
+                let (win_w = snap_win_tol_back + snap_btn_w + snap_barb_out / tan(snap_barb_ang_in) + snap_win_tol_front) {
+                    // Bottom window:
+                    translate([snap_bot_btn_x0 - snap_win_tol_back, case_y0 - 0.5, snap_win_z0])
+                        cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
+                    // Top window:
+                    translate([snap_top_btn_x0 - snap_win_tol_back, case_y1_main - pod_wall - 0.5, snap_win_z0])
+                        cube([win_w, pod_wall + 1.0, snap_win_z1 - snap_win_z0]);
+                }
+
+                // Explicit upward-facing receiver slot for front_shell top-right lip-tab (X=35..45, Y=71.15..72.35)
+                // Top-left tab nests directly inside the battery bay wall with tab_tol clearance.
+                let (d_top_r = lip_defs[1], slot_tol = 0.35)
+                    translate([d_top_r[0] - d_top_r[2] / 2 - slot_tol, d_top_r[1] - tab_t / 2 - slot_tol, -tab_d_z - 0.6])
+                        cube([d_top_r[2] + 2 * slot_tol, tab_t + 2 * slot_tol, tab_d_z + 0.8]);
+
+                // Matching open-inner female alignment notches along rear_pod's bottom rim
+                // (leaves 1.05 mm seamless outer wall; flat bottom at Z=-2.1 faces +Z UP -> 0.0 mm² overhang!)
+                for (xc = bot_nub_xs)
+                    translate([xc - bot_nub_w / 2 - bot_nub_tol_x, case_y0 + pod_wall - bot_nub_pocket_y, -bot_nub_pocket_z])
+                        cube([bot_nub_w + 2 * bot_nub_tol_x, bot_nub_pocket_y + 0.1, bot_nub_pocket_z + 0.2]);
+
+                // Dual floor-plane guide-rail slots + blind detent pockets (Z=-29.50..-27.90,
+                // open on bed plate -> zero bridges on slots; tiny 4.4 x 0.95 mm pocket lip!).
+                // Leaves 67 mm central solid floor (Y=2.60..69.60) and 1.05 mm solid outer walls!
+                // Bottom slot & detent pocket:
+                translate([case_x0 - 0.5, case_y0 + pod_wall, pod_z_back - 0.5])
+                    cube([(floor_rail_bot_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
+                translate([floor_rail_bot_barb_x - 2.0, case_y0 + pod_wall - floor_rail_pocket_d, pod_z_back - 0.5])
+                    cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
+                // Top slot & detent pocket:
+                translate([case_x0 - 0.5, case_y1_main - pod_wall - floor_rail_slot_w, pod_z_back - 0.5])
+                    cube([(floor_rail_top_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
+                translate([floor_rail_top_barb_x - 2.0, case_y1_main - pod_wall - 0.15, pod_z_back - 0.5])
+                    cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
+
+                // Both Step-1 frame mounting bolt through-holes
+                for (sp = [frame_mid_hole, frame_top_hole])
+                    translate([sp[0], sp[1], pod_z_back - 0.5])
+                        cylinder(d = spacer_bore_d, h = spacer_len + plate_thick + 1.0);
+            }
+
+            // Re-add thick cylindrical spacer walls right around Frame_Mid & Frame_Top
+            for (sp = [frame_mid_hole, frame_top_hole]) {
+                difference() {
+                    translate([sp[0], sp[1], pod_z_back])
+                        cylinder(d = spacer_od, h = spacer_len);
+                    translate([sp[0], sp[1], pod_z_back - 0.5])
+                        cylinder(d = spacer_bore_d, h = spacer_len + 1.0);
+                }
+            }
+
+            // Solid gusset bridging the Frame_Top corner where the 37° diagonal wall meets
+            // the round spacer barrel (Z=-29.5..-3.0, below plate pocket). Eliminates both
+            // the slit behind the barrel and the triangular void in the servo-tab notch floor.
+            intersection() {
+                translate([0, 0, pod_z_back])
+                    linear_extrude(height = spacer_len)
+                        rear_pod_body_2d();
+                translate([frame_top_hole[0] - spacer_od / 2, servo_tab_notch_y0, pod_z_back])
+                    cube([servo_tab_notch_x1 - (frame_top_hole[0] - spacer_od / 2),
+                          frame_top_hole[1] - servo_tab_notch_y0,
+                          spacer_len]);
+            }
         }
 
-        // Explicit upward-facing receiver slot for front_shell top-right lip-tab (X=35..45, Y=71.15..72.35)
-        // Top-left tab nests directly inside the battery bay wall with tab_tol clearance.
-        let (d_top_r = lip_defs[1], slot_tol = 0.35)
-            translate([d_top_r[0] - d_top_r[2] / 2 - slot_tol, d_top_r[1] - tab_t / 2 - slot_tol, -tab_d_z - 0.6])
-                cube([d_top_r[2] + 2 * slot_tol, tab_t + 2 * slot_tol, tab_d_z + 0.8]);
+        // Stepped upward-facing clearance notch for Power HD 1501MG/1201MG upper mounting tab
+        // (clears tab corner overlapping Frame_Top boss; 0.0 mm² overhang when printed back-face down)
+        translate([servo_tab_notch_x0, servo_tab_notch_y0, servo_tab_notch_z0])
+            cube([servo_tab_notch_x1 - servo_tab_notch_x0,
+                  servo_tab_notch_y1 - servo_tab_notch_y0,
+                  (pod_z_plate + 0.1) - servo_tab_notch_z0]);
 
-        // Matching open-inner female alignment notches along rear_pod's bottom rim
-        // (leaves 1.05 mm seamless outer wall; flat bottom at Z=-2.1 faces +Z UP -> 0.0 mm² overhang!)
-        for (xc = bot_nub_xs)
-            translate([xc - bot_nub_w / 2 - bot_nub_tol_x, case_y0 + pod_wall - bot_nub_pocket_y, -bot_nub_pocket_z])
-                cube([bot_nub_w + 2 * bot_nub_tol_x, bot_nub_pocket_y + 0.1, bot_nub_pocket_z + 0.2]);
-
-        // Dual floor-plane guide-rail slots + blind detent pockets (Z=-29.50..-27.90,
-        // open on bed plate -> zero bridges on slots; tiny 4.4 x 0.95 mm pocket lip!).
-        // Leaves 67 mm central solid floor (Y=2.60..69.60) and 1.05 mm solid outer walls!
-        // Bottom slot & detent pocket:
-        translate([case_x0 - 0.5, case_y0 + pod_wall, pod_z_back - 0.5])
-            cube([(floor_rail_bot_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
-        translate([floor_rail_bot_barb_x - 2.0, case_y0 + pod_wall - floor_rail_pocket_d, pod_z_back - 0.5])
-            cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
-        // Top slot & detent pocket:
-        translate([case_x0 - 0.5, case_y1_main - pod_wall - floor_rail_slot_w, pod_z_back - 0.5])
-            cube([(floor_rail_top_barb_x + 3.0) - (case_x0 - 0.5), floor_rail_slot_w, bat_floor_t + 0.55]);
-        translate([floor_rail_top_barb_x - 2.0, case_y1_main - pod_wall - 0.15, pod_z_back - 0.5])
-            cube([4.4, floor_rail_pocket_d + 0.15, bat_floor_t + 0.5]);
-
-        // Both Step-1 frame mounting bolt through-holes
-        for (sp = [frame_mid_hole, frame_top_hole])
-            translate([sp[0], sp[1], pod_z_back - 0.5])
-                cylinder(d = spacer_bore_d, h = spacer_len + plate_thick + 1.0);
-    }
-
-    // Re-add thick cylindrical spacer walls right around Frame_Mid & Frame_Top
-    for (sp = [frame_mid_hole, frame_top_hole]) {
-        difference() {
-            translate([sp[0], sp[1], pod_z_back])
-                cylinder(d = spacer_od, h = spacer_len);
-            translate([sp[0], sp[1], pod_z_back - 0.5])
-                cylinder(d = spacer_bore_d, h = spacer_len + 1.0);
-        }
+        // Re-cut Frame_Top bore cleanly through the solid shelf backing
+        translate([frame_top_hole[0], frame_top_hole[1], pod_z_back - 0.5])
+            cylinder(d = spacer_bore_d, h = spacer_len + plate_thick + 1.0);
     }
 }
 
@@ -998,8 +1039,12 @@ module mock_hardware() {
     }
 
     if (show_servo)
-        color([0.12, 0.12, 0.14, 0.9])
-            translate([70.5, 7.5, -18.0]) cube([20.5, 40.0, 39.5]);
+        color([0.12, 0.12, 0.14, 0.9]) {
+            // Main body (40.7 x 20.5 x 39.5 mm) centered in plate U-notch (Y=27.3)
+            translate([70.5, 6.95, -18.0]) cube([20.5, 40.7, 39.5]);
+            // Mounting tabs (54.5 mm total span, 2.5 mm thick, flush against plate back Z=-5.5..-3.0)
+            translate([70.5, 0.05, -5.5]) cube([20.5, 54.5, 2.5]);
+        }
 
     if (show_magnet_arm) {
         for (cfg = [[arm_angle_max,     [0.95, 0.25, 0.15, 0.28]],
