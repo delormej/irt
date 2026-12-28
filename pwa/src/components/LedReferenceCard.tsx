@@ -12,15 +12,25 @@ import {
   type LedVisualSample,
 } from './ledReferenceData';
 
+import {
+  BUTTON_CATEGORY_LABELS,
+  BUTTON_REFERENCE,
+  type ButtonCategory,
+} from './buttonReferenceData';
+
 type FilterMode = 'all' | LedCategory;
+type GuideTab = 'leds' | 'buttons';
+type ButtonFilterMode = 'all' | ButtonCategory;
 
 interface LedReferenceModalProps {
   open: boolean;
   onClose: () => void;
+  initialTab?: GuideTab;
 }
 
 const LOW_BATTERY_ID = 'batt_low';
 const CATEGORY_ORDER: LedCategory[] = ['power', 'ble_pm', 'actions', 'system'];
+const BUTTON_CATEGORY_ORDER: ButtonCategory[] = ['enclosure', 'remote'];
 
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState<boolean>(() => {
@@ -396,19 +406,26 @@ function OrientationDiagram({
   );
 }
 
-export function LedReferenceModal({ open, onClose }: LedReferenceModalProps) {
+export function LedReferenceModal({
+  open,
+  onClose,
+  initialTab = 'leds',
+}: LedReferenceModalProps) {
   const prefersReducedMotion = usePrefersReducedMotion();
+  const [activeTab, setActiveTab] = useState<GuideTab>(initialTab);
   const [filter, setFilter] = useState<FilterMode>('all');
+  const [buttonFilter, setButtonFilter] = useState<ButtonFilterMode>('all');
   const [selectedId, setSelectedId] = useState<string>(STARTUP_PREVIEW_ENTRY.id);
   const [paused, setPaused] = useState<boolean>(prefersReducedMotion);
   const [cycleTick, setCycleTick] = useState<number>(0);
 
-  // Sync initial pause preference when opening modal
+  // Sync initial tab and pause preference when opening modal
   useEffect(() => {
     if (!open) return;
+    setActiveTab(initialTab);
     setPaused(prefersReducedMotion);
     setCycleTick(0);
-  }, [open, prefersReducedMotion]);
+  }, [open, initialTab, prefersReducedMotion]);
 
   // Body scroll lock & Escape handler (matching SettingsReferenceModal)
   useEffect(() => {
@@ -427,12 +444,12 @@ export function LedReferenceModal({ open, onClose }: LedReferenceModalProps) {
 
   // Single shared firmware-accurate 150 ms clock for all LEDs in the modal
   useEffect(() => {
-    if (!open || paused) return;
+    if (!open || paused || activeTab !== 'leds') return;
     const timer = window.setInterval(() => {
       setCycleTick((t) => (t + 1) % (PATTERN_BITS * 2));
     }, BLINK_TICK_MS);
     return () => window.clearInterval(timer);
-  }, [open, paused]);
+  }, [open, paused, activeTab]);
 
   if (!open) return null;
 
@@ -440,6 +457,11 @@ export function LedReferenceModal({ open, onClose }: LedReferenceModalProps) {
     filter === 'all'
       ? LED_REFERENCE
       : LED_REFERENCE.filter((row) => row.category === filter);
+
+  const visibleButtonRows =
+    buttonFilter === 'all'
+      ? BUTTON_REFERENCE
+      : BUTTON_REFERENCE.filter((row) => row.category === buttonFilter);
 
   const selectedEntry: LedReferenceEntry =
     selectedId === STARTUP_PREVIEW_ENTRY.id
@@ -469,37 +491,87 @@ export function LedReferenceModal({ open, onClose }: LedReferenceModalProps) {
             <span className="md-card-icon">
               <LightbulbIcon size={22} />
             </span>
-            <h2 id="led-ref-title">LED Status Reference</h2>
+            <h2 id="led-ref-title">
+              {activeTab === 'leds' ? 'LED Status Reference' : 'Button Press Guide'}
+            </h2>
           </div>
           <button type="button" className="md-btn md-btn-tonal sm" onClick={onClose}>
             Close
           </button>
         </div>
 
-        <div className="md-modal-filters">
+        <div className="md-modal-filters" role="tablist" aria-label="Reference section">
           <button
             type="button"
-            className={`md-filter-chip ${filter === 'all' ? 'selected' : ''}`}
-            onClick={() => setFilter('all')}
+            role="tab"
+            aria-selected={activeTab === 'leds'}
+            className={`md-filter-chip ${activeTab === 'leds' ? 'selected' : ''}`}
+            onClick={() => setActiveTab('leds')}
           >
-            All ({LED_REFERENCE.length})
+            LED Status ({LED_REFERENCE.length})
           </button>
-          {CATEGORY_ORDER.map((cat) => {
-            const count = LED_REFERENCE.filter((r) => r.category === cat).length;
-            return (
-              <button
-                key={cat}
-                type="button"
-                className={`md-filter-chip ${filter === cat ? 'selected' : ''}`}
-                onClick={() => setFilter(cat)}
-              >
-                {CATEGORY_LABELS[cat]} ({count})
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'buttons'}
+            className={`md-filter-chip ${activeTab === 'buttons' ? 'selected' : ''}`}
+            onClick={() => setActiveTab('buttons')}
+          >
+            Button Guide ({BUTTON_REFERENCE.length})
+          </button>
         </div>
 
+        {activeTab === 'leds' ? (
+          <div className="md-modal-filters">
+            <button
+              type="button"
+              className={`md-filter-chip ${filter === 'all' ? 'selected' : ''}`}
+              onClick={() => setFilter('all')}
+            >
+              All ({LED_REFERENCE.length})
+            </button>
+            {CATEGORY_ORDER.map((cat) => {
+              const count = LED_REFERENCE.filter((r) => r.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`md-filter-chip ${filter === cat ? 'selected' : ''}`}
+                  onClick={() => setFilter(cat)}
+                >
+                  {CATEGORY_LABELS[cat]} ({count})
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="md-modal-filters">
+            <button
+              type="button"
+              className={`md-filter-chip ${buttonFilter === 'all' ? 'selected' : ''}`}
+              onClick={() => setButtonFilter('all')}
+            >
+              All ({BUTTON_REFERENCE.length})
+            </button>
+            {BUTTON_CATEGORY_ORDER.map((cat) => {
+              const count = BUTTON_REFERENCE.filter((r) => r.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`md-filter-chip ${buttonFilter === cat ? 'selected' : ''}`}
+                  onClick={() => setButtonFilter(cat)}
+                >
+                  {BUTTON_CATEGORY_LABELS[cat]} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="md-modal-body">
+          {activeTab === 'leds' ? (
+            <>
           <OrientationDiagram
             entry={selectedEntry}
             cycleTick={cycleTick}
@@ -605,6 +677,90 @@ export function LedReferenceModal({ open, onClose }: LedReferenceModalProps) {
               );
             })}
           </div>
+            </>
+          ) : (
+            <>
+              <p className="md-led-list-hint md-muted">
+                Hold durations are measured by the enclosure pushbutton firmware (
+                <code>irt_button.c</code>: 2 s, 4 s, and 8 s thresholds). Power-down, pairing, and
+                short presses run <strong>on release</strong>; the 8 s DFU hold triggers{' '}
+                <strong>while held</strong>.
+              </p>
+
+              {/* Desktop table view */}
+              <div className="md-table-wrap md-ref-desktop">
+                <table className="md-table md-led-table">
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th>Hold / Press</th>
+                      <th>Triggers</th>
+                      <th>Behavior</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleButtonRows.map((row) => (
+                      <tr key={row.id}>
+                        <td>
+                          <strong>{row.name}</strong>
+                          <div className="md-table-sub md-mono">{row.firmwareSymbol}</div>
+                        </td>
+                        <td>
+                          <span className="md-chip sm primary">{row.duration}</span>
+                        </td>
+                        <td>
+                          <span
+                            className={`md-chip sm ${
+                              row.trigger === 'While held' ? 'tertiary' : 'secondary'
+                            }`}
+                          >
+                            {row.trigger}
+                          </span>
+                        </td>
+                        <td>
+                          <div>{row.description}</div>
+                          {row.ergBehavior && (
+                            <div className="md-table-sub">
+                              <strong>ERG mode:</strong> {row.ergBehavior}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile card list view */}
+              <div className="md-ref-mobile">
+                {visibleButtonRows.map((row) => (
+                  <article key={row.id} className="md-ref-card md-led-card">
+                    <div className="md-ref-card-top">
+                      <strong>{row.name}</strong>
+                      <span className="md-chip sm primary">{row.duration}</span>
+                    </div>
+                    <div className="md-led-card-visual">
+                      <span
+                        className={`md-chip sm ${
+                          row.trigger === 'While held' ? 'tertiary' : 'secondary'
+                        }`}
+                      >
+                        {row.trigger}
+                      </span>
+                      <span className="md-led-card-summary">{row.summary}</span>
+                    </div>
+                    <div className="md-ref-card-meta">{row.firmwareSymbol}</div>
+                    <p className="md-ref-card-desc">{row.description}</p>
+                    {row.ergBehavior && (
+                      <p className="md-ref-card-desc">
+                        <strong>ERG mode:</strong> {row.ergBehavior}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </section>
     </div>

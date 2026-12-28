@@ -15,6 +15,33 @@ Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUS
   - [PWA Guide](pwa/README.md) · [Python CLI & Model Analysis](cli/README.md)
   - [Engineering Master Plan & Research](plans/master_plan.md)
 
+## Button Press Guide
+
+### Enclosure Pushbutton (`PIN_PBSW`)
+
+Defined in [`irt_button.c`](firmware/emotion/libraries/irt_button.c) (`2 s`, `4 s`, and `8 s` thresholds), [`main.c`](firmware/emotion/main.c), and [`bootloader/main.c`](firmware/bootloader/main.c). Also available in the PWA under **LED & Button Guide**.
+
+| Action | Hold / Press | Triggers | Behavior |
+| :--- | :--- | :--- | :--- |
+| **Wake from sleep** | Short press | While asleep | Wakes the roller from System OFF sleep (powering down via the button disables accelerometer wake). |
+| **Power down (sleep)** | `< 2 s` | On release | Stops timers, powers down peripherals, disables accelerometer wake, turns off LEDs, and enters System OFF sleep (`press_delay_short`). |
+| **Pair / save ANT+ power meter** | `2–8 s` | On release | If unpaired, starts an open ANT+ power meter search. If paired, saves its ANT+ ID to flash and flashes front LED green/red (`press_delay_2_sec` / `press_delay_4_sec` do the same thing). |
+| **Enter DFU bootloader mode** | `≥ 8 s` | While held | Triggers automatically at 8 s (no need to release) and reboots into BLE DFU mode; back LED turns solid red (`press_delay_8_sec`). |
+| **Force DFU at power-on** | Hold at boot | At power-on | Holding the button while connecting power boots straight into BLE DFU mode instead of launching the app firmware. |
+
+### ANT+ Remote (`ANT_CTRL_BUTTON_*`)
+
+Ignored while spin-down calibration is active.
+
+| Button / Press | Standard Mode | ERG Mode |
+| :--- | :--- | :--- |
+| **Up** (short) | +1 resistance level | +1% target power adjustment |
+| **Down** (short) | −1 resistance level | −1% target power adjustment |
+| **Up** (long) | Jump to max resistance level | +10% target power adjustment |
+| **Down** (long) | Jump to min resistance level (`0`) | −10% target power adjustment |
+| **Middle** (short) | Toggle Standard ↔ ERG mode | Toggle ERG ↔ Standard mode |
+| **Middle** (long) | Start Mag-OFF spin-down calibration | Start Mag-OFF spin-down calibration |
+
 ## Repository Layout
 
 | Path | Description |

@@ -2164,10 +2164,10 @@ export function App() {
                               type="button"
                               className="md-btn md-btn-text sm"
                               onClick={() => setShowLedRef(true)}
-                              title="Open visual guide to roller LED colors, blink rates, and front/back orientation"
+                              title="Open visual guide to roller LED colors, blink rates, front/back orientation, and button press durations"
                             >
                               <LightbulbIcon size={15} />
-                              LED Guide
+                              LED &amp; Button Guide
                             </button>
                             {ant.deviceConnectionState === 'lost' && (
                               <button
@@ -3958,7 +3958,7 @@ export function App() {
                       onClick={() => setShowLedRef(true)}
                     >
                       <LightbulbIcon size={16} />
-                      LED Guide
+                      LED &amp; Button Guide
                     </button>
                     {caps.canReadWriteSettings && (
                       <>
