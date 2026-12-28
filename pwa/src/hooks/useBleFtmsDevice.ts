@@ -1770,11 +1770,15 @@ export function useBleFtmsDevice() {
       await runCommand(`Write Power Adjust (0xF3, PM=${opts.powerMeterId})`, async (client) => {
         const payload = encodeFecWritePowerAdjust(opts);
         await client.sendAdminPage(payload);
-        await client.requestAdminPage(AntPage.IRT_POWER_ADJUST).catch(() => {});
+        let readbackOk = true;
+        await client.requestAdminPage(AntPage.IRT_POWER_ADJUST).catch(() => {
+          readbackOk = false;
+        });
+        const baseMsg = opts.persist
+          ? 'BLE Admin: Saved Power Adjust (0xF3).'
+          : 'BLE Admin: Updated Power Adjust (0xF3, RAM only).';
         setStatusMessage(
-          opts.persist
-            ? 'BLE Admin: Saved Power Adjust (0xF3).'
-            : 'BLE Admin: Updated Power Adjust (0xF3, RAM only).',
+          readbackOk ? baseMsg : `${baseMsg} Readback failed — select Read All to verify.`,
         );
       });
     },

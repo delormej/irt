@@ -95,6 +95,7 @@ import {
   validateWheelSizeMm,
   validateWindCoeff,
   validateWindSpeed,
+  warnAdjustBelowAverage,
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
@@ -648,6 +649,9 @@ export function App() {
     }
   }, [trainer.fecUserConfig, weightUnit]);
 
+  const speedUnitRef = useRef<SpeedUnit>(speedUnit);
+  speedUnitRef.current = speedUnit;
+
   useEffect(() => {
     if (trainer.fecPowerAdjust) {
       const id = trainer.fecPowerAdjust.powerMeterId;
@@ -662,9 +666,18 @@ export function App() {
       setPmAdjustSec(String(trainer.fecPowerAdjust.adjustSeconds));
       setPmAverageSec(String(trainer.fecPowerAdjust.averageSeconds));
       setPmSmoothing(String(trainer.fecPowerAdjust.servoSmoothingSteps));
-      setPmMinSpeed(formatDeciMpsSpeed(trainer.fecPowerAdjust.minAdjustSpeedMps, speedUnit));
+      setPmMinSpeed(
+        formatDeciMpsSpeed(trainer.fecPowerAdjust.minAdjustSpeedMps, speedUnitRef.current),
+      );
+    } else {
+      setPmMode('disabled');
+      setPmIdInput('0');
+      setPmAdjustSec('3');
+      setPmAverageSec('3');
+      setPmSmoothing('4');
+      setPmMinSpeed('0.0');
     }
-  }, [trainer.fecPowerAdjust, speedUnit]);
+  }, [trainer.fecPowerAdjust]);
 
   useEffect(() => {
     setGapOffset('0');
@@ -917,6 +930,9 @@ export function App() {
   const pmIdErr = fecPaLoaded ? validatePmAntId(pmIdInput, pmMode === 'specific') : null;
   const pmAdjustErr = fecPaLoaded ? validateAdjustSeconds(pmAdjustSec) : null;
   const pmAverageErr = fecPaLoaded ? validateAverageSeconds(pmAverageSec) : null;
+  const pmAdjustAvgWarning = fecPaLoaded
+    ? warnAdjustBelowAverage(pmAdjustSec, pmAverageSec)
+    : null;
   const pmSmoothingErr = fecPaLoaded ? validateSmoothingSteps(pmSmoothing) : null;
   const pmMinSpeedErr = fecPaLoaded ? validateMinSpeed(pmMinSpeed, speedUnit) : null;
   const fecPaCanWrite =
@@ -4680,7 +4696,7 @@ export function App() {
                           <span className="md-field-label">Adjust (s)</span>
                           <input
                             type="number"
-                            className={`md-input ${pmAdjustErr ? 'invalid' : ''}`}
+                            className={`md-input ${pmAdjustErr ? 'invalid' : pmAdjustAvgWarning ? 'warning' : ''}`}
                             aria-invalid={pmAdjustErr ? true : undefined}
                             min={0}
                             max={254}
@@ -4707,7 +4723,7 @@ export function App() {
                           <span className="md-field-label">Average (1–4 s)</span>
                           <input
                             type="number"
-                            className={`md-input ${pmAverageErr ? 'invalid' : ''}`}
+                            className={`md-input ${pmAverageErr ? 'invalid' : pmAdjustAvgWarning ? 'warning' : ''}`}
                             aria-invalid={pmAverageErr ? true : undefined}
                             min={1}
                             max={4}
@@ -4792,6 +4808,14 @@ export function App() {
                           )}
                         </div>
                       </div>
+                      {pmAdjustAvgWarning && (
+                        <div className="md-banner warn" role="status" aria-live="polite">
+                          <span className="md-banner-icon">
+                            <WarningIcon size={18} />
+                          </span>
+                          <span>{pmAdjustAvgWarning}</span>
+                        </div>
+                      )}
                       <div className="md-row">
                         <button
                           type="button"
