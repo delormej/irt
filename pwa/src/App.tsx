@@ -4573,15 +4573,39 @@ export function App() {
                       style={{ gridColumn: '1 / -1' }}
                       disabled={!trainer.activeDevice || trainer.busy || trainer.fecPowerAdjust === null}
                     >
-                      <div className="md-row" style={{ justifyContent: 'space-between' }}>
-                        <label className="md-field-label">
-                          FE-C Power Meter Pairing &amp; Adjust (Page 0xF3) —{' '}
-                          {trainer.fecPowerAdjust === null
-                            ? 'Select Read All'
-                            : trainer.extraInfo?.powerMeterConnected
-                              ? 'PM Connected'
-                              : 'PM Not Connected'}
-                        </label>
+                      <div
+                        className="md-row"
+                        style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
+                      >
+                        <div className="md-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <label className="md-field-label">
+                            FE-C Power Meter Pairing &amp; Adjust (Page 0xF3)
+                          </label>
+                          {(() => {
+                            if (trainer.fecPowerAdjust === null) {
+                              return <span className="md-chip sm">Select Read All</span>;
+                            }
+                            const reportedId = trainer.fecPowerAdjust.powerMeterId;
+                            const hasSpecificId = reportedId > 0 && reportedId < 0xffff;
+                            if (trainer.extraInfo?.powerMeterConnected) {
+                              return (
+                                <span className="md-chip sm ok">
+                                  Roller ANT+ PM: Connected
+                                  {hasSpecificId ? ` (#${reportedId})` : ''}
+                                </span>
+                              );
+                            }
+                            if (reportedId === 0xffff) {
+                              return <span className="md-chip sm">Roller ANT+ PM: Disabled</span>;
+                            }
+                            return (
+                              <span className="md-chip sm warn">
+                                Roller ANT+ PM: Not Connected
+                                {hasSpecificId ? ` (target #${reportedId})` : ''}
+                              </span>
+                            );
+                          })()}
+                        </div>
                         <div className="md-row" style={{ gap: 4 }}>
                           <button
                             type="button"
@@ -4602,9 +4626,9 @@ export function App() {
                         </div>
                       </div>
                       <span className="md-field-hint">
-                        Quick one-click pairing is available in <strong>Scan &amp; Connect</strong>{' '}
-                        above. Use these controls to tune smoothing/adjust timing or override the
-                        saved ID manually.
+                        Status reflects the roller&apos;s internal ANT+ Bike Power link (Page
+                        0xF1), separate from any BLE power meter connected to the PWA. Quick
+                        one-click pairing is available in <strong>Scan &amp; Connect</strong> above.
                       </span>
                       <div className="md-row">
                         <label className="md-choice-item">
