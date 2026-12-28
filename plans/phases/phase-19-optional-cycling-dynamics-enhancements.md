@@ -20,10 +20,10 @@ Add optional rider-insight features on top of existing e-Motion telemetry: real 
 |:---:|---|---|:---:|:---:|:---:|---|
 | 1 | **19A — Gear Ratio & Shift Stats** | PWA | Medium-High | **High** | No | ✅ **Do first** (user priority) |
 | 2 | 19B — Raw Dynamics Capture Stream | FW + PWA | Enabler | Medium | Yes (opt-in) | Only if 19C–19E are pursued |
-| 3 | 19C — Roller Stability Score | PWA (→ FW) | High (roller-unique) | Medium | Via 19B | Gate on PCB-mounting check |
+| 3 | 19C — Roller Stability Score | PWA (→ FW) | High (roller-unique) | Medium | Via 19B | PCB floats with roller frame ✅ (confirmed) |
 | 4 | 19D — Seated vs Standing | PWA (→ FW) | High | Medium-Low | Via 19B | Needs labeled rides |
 | 5 | 19E — Pedal Smoothness | PWA (→ FW) | Medium | Medium-Low | Via 19B | Validate ripple amplitude first |
-| 6 | 19F — ERG Shift Feed-Forward | FW | Low-Medium | Medium | Yes | Parked (not desired) |
+| — | ~~19F — ERG Shift Feed-Forward~~ | — | — | — | — | ❌ Dropped (see §8) |
 
 ```mermaid
 flowchart LR
@@ -32,21 +32,24 @@ flowchart LR
     C["19C Roller Stability Score"]
     D["19D Seated vs Standing"]
     E["19E Pedal Smoothness"]
-    F["19F ERG Shift Feed-Forward (FW)"]
     B --> C
     B --> D
     B --> E
-    A -.-> F
 ```
 
 ---
 
 ## 3. Sub-Phase 19A — Gear Ratio & Shift Statistics (PWA only) ✅ Recommended
 
-### 3.1 Inputs (already available)
-- **Speed:** roller FTMS `0x2AD2` instantaneous speed (BLE) or FE-C page `0x10` speed (ANT+).
-- **Cadence:** secondary BLE power meter CPS `0x2A63` cumulative crank revs + `lastCrankEventTime1024` (Phase 10E, `useBlePowerMeter.ts`), or FTMS cadence where present (`resolveRideCadence()` in `RideView.tsx`).
+### 3.1 Inputs & Prerequisite
+
+> **Prerequisite — external cadence source paired to the PWA.** 19A uses **no accelerometer data** and **no new firmware messages**. The roller itself does **not** report cadence: FTMS `0x2AD2` flags are `0x0060` (speed + resistance + power only, `ble_ftms_codec.h`) and FE-C sends `InstantCadence = 0xFF`. Without a paired cadence source, gear stats are hidden.
+
+- **Speed (roller, existing messages):** FTMS `0x2AD2` instantaneous speed (BLE) or FE-C page `0x10` speed (ANT+).
+- **Cadence (rider's device, existing PWA link):** secondary BLE power meter CPS `0x2A63` cumulative crank revs + `lastCrankEventTime1024` (Phase 10E, `useBlePowerMeter.ts`); `resolveRideCadence()` in `RideView.tsx` arbitrates sources.
 - **Wheel circumference:** user entry / profile (`wheel_size_mm`, FTMS Op `0x12`), refined by self-calibration.
+
+**19A.1 (optional, still PWA-only) — BLE Cycling Speed & Cadence (`0x1816`) sensor support:** add a Web Bluetooth CSC client (CSC Measurement `0x2A5B`, crank-revolution data flag) so riders with a standalone cadence sensor (no power meter) can use gear stats. Reuses the existing crank-event cadence math from `bleFtmsProtocol.ts`.
 
 ### 3.2 Algorithm
 1. **Development:** `dev_m = v × 60 / cadence_rpm` using per-crank-event cadence (not averaged rpm).
@@ -81,7 +84,7 @@ flowchart LR
 - **Firmware (opt-in mode via IRT Admin Service `e8990001`):** configure MMA8652FC for continuous Y-axis ODR (e.g., 100 Hz, ±2 g) with FIFO watermark reads; capture per-flywheel-tick intervals; stream compact notifications (8-bit accel + tick deltas, ~100–300 B/s). Restore wake/sleep motion config on exit/disconnect.
 - **PWA:** live plot + labeled recording (seated / standing / sprint / one-leg / choppy) for offline analysis (CLI or notebook).
 - **Budget:** `≤ 64 B` RAM (32-sample 1-axis buffer + counters), `< 1.5 KB` flash, `0` `__aeabi_d*`; never `APP_ERROR_CHECK()` on notification TX-full.
-- **Pre-check:** confirm PCB moves with the floating carriage (if not, 19C/19D accel parts are infeasible; tick-based 19E still possible).
+- **Mounting (confirmed 2026-12-28):** the PCB floats with the roller frame, so the accelerometer observes fore-aft surge directly — 19C/19D accel features are physically feasible.
 
 ---
 
@@ -103,10 +106,14 @@ flowchart LR
 - Expected ripple ~2–3% of speed (vs ~0.4% on road) — validate with 19B before committing.
 - Standard broadcast home would be ANT+ Bike Power page `0x13` (combined smoothness), but BP **TX** was removed in Phase 7; FE-C/FTMS lack a field → keep PWA-only unless a BP TX channel returns.
 
-## 8. Sub-Phase 19F — ERG Shift Feed-Forward (parked)
+## 8. ~~Sub-Phase 19F — ERG Shift Feed-Forward~~ ❌ Dropped
 
-- Detect cadence step at constant speed from paired ANT+ PM crank events (`ctf_power.c` / standard pages) and pre-position the servo instead of waiting for the 1.5 s speed boxcar.
-- Realistic detection latency ~1 s; benefit modest. Parked unless ERG shift transients become a complaint.
+**Rationale:** In ERG mode the roller physics depend only on **flywheel speed + magnet position**; the rider's gear never enters the power equation. A shift affects ERG only *through* the speed change it causes, which the flywheel measures directly and sooner. Detecting the shift via cadence adds an indirect, slower (~1 s) path for no gain.
+
+**Better approach (future, outside Phase 19 — firmware control work, not cycling dynamics): flywheel-only fast ERG inner loop.**
+- Most ERG lag today is the `power_adjust_seconds` adjustment timer (default 5 s, `resistance.c`) plus power averaging, more than the 1.5 s speed boxcar.
+- Proposed: a ~250 ms feed-forward inner loop that inverts the locked power model (`target W`, current `v`) → servo position, using a **stroke-synchronous speed average** (integer pedal-stroke periods derived from flywheel ripple) to suppress 2×-cadence surge without long smoothing; keep the slow PM closed loop as an offset trim.
+- Risks to evaluate: servo churn/battery, low-cadence ERG "death spiral," model/LUT re-validation if the locked `SPEED_BOXCAR_LEN` changes.
 
 ---
 

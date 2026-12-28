@@ -32,7 +32,7 @@ Can the e-Motion rollers + PWA provide "cycling dynamics" style insight — seat
 - Part: NXP **MMA8652FC** (12-bit, ±2/±4/±8 g, ODR 1.56–800 Hz, 32-sample FIFO) — [`accelerometer.c`](../../firmware/emotion/libraries/accelerometer.c). *(Note: NXP lists it End-of-Life; replacement FXLS8974CF only matters for new hardware.)*
 - Current use: **wake/sleep only** — Y-axis freefall/motion interrupt (`FF_MT_THS = 0x04` ≈ 0.25 g), auto-sleep after ~81 s. A Y reading is latched only on the motion interrupt into `m_current_state.accel_y_lsb/msb` ([`irt_common.h`](../../firmware/emotion/libraries/irt_common.h#L174-L175), marked *"TODO: determine if we're going to use"*).
 - The FIFO allows batch reads (e.g., 32 samples every 100–300 ms) with low CPU cost; continuous sampling changes the current low-power wake/sleep configuration and costs some battery.
-- **Open hardware question:** is the PCB mounted on the floating/moving carriage or on the fixed base? This determines whether fore-aft surge is observable at all.
+- **Mounting (confirmed 2026-12-28):** the PCB floats with the roller frame, so fore-aft surge is directly observable.
 - Possible noise source: servo PWM moves (Phase 15 already defers sampling while `pwm_is_moving()`).
 
 ### 2.3 Cadence
@@ -89,7 +89,7 @@ Because the tire rides on the drum, the measured drum surface speed equals tire 
   - Unlicensed implementation carries licensing/ToS and breakage risk, and would compete for the `896 B` free RAM.
 - **Rollers already respond instantly to real shifts** (the bike's own drivetrain), so no trainer action is needed for a real shift to "work."
 - **Firmware uses for shift detection** (none Zwift-facing):
-  1. ERG/SIM feed-forward: pre-position the magnet on a detected shift rather than waiting for the 1.5 s speed boxcar — modest benefit.
+  1. ~~ERG/SIM feed-forward on detected shifts~~ — rejected: a shift only affects ERG via the speed change, which the flywheel sees directly. Faster ERG should come from a flywheel-only inner loop (dominant lag is the 5 s `power_adjust_seconds` timer, not shift awareness).
   2. Ride statistics — latency-insensitive; better done in the PWA.
 
 ---
@@ -100,10 +100,10 @@ Because the tire rides on the drum, the measured drum surface speed equals tire 
 |:---:|---|---|---|:---:|:---:|---|
 | 1 | **Real gear ratio, gear ID, shift count, time-in-gear, cross-chain warning** | Speed + crank cadence | **PWA only** | Medium-High | **High** | Zero firmware change; user-selected priority |
 | 2 | **Raw dynamics capture stream** (research enabler) | Accel Y FIFO + per-tick intervals | FW (Admin service) + PWA | Enabler | Medium | ~100–300 B/s over Admin notifications; opt-in |
-| 3 | **Roller stability score** (fore-aft surge RMS) | Accelerometer | PWA first, FW later | High (unique to rollers) | Medium | Depends on PCB mounting |
+| 3 | **Roller stability score** (fore-aft surge RMS) | Accelerometer | PWA first, FW later | High (unique to rollers) | Medium | PCB floats with frame (confirmed) |
 | 4 | **Seated vs standing** (time standing, stand count) | Accel low-freq rocking + cadence drop | PWA first | High | Medium-Low | Needs labeled rides |
 | 5 | **Pedal smoothness** (avg/peak intra-stroke power) | Tick intervals × `M_eff` × v | PWA first, FW optional | Medium | Medium-Low | Standard home is ANT+ BP page `0x13` (combined smoothness), but BP **TX** no longer exists; FE-C/FTMS have no field |
-| 6 | **ERG shift feed-forward** | Crank cadence step at constant speed | Firmware | Low-Medium | Medium | Option (a) — not currently desired |
+| ✗ | ~~ERG shift feed-forward~~ | Crank cadence step | Firmware | — | — | **Dropped:** ERG physics depend only on flywheel speed + magnet; a flywheel-only fast ERG inner loop is the better path (see Phase 19 §8) |
 | — | Sprint detection | Power + cadence | PWA | Low | Trivial | Already derivable without new sensing |
 | — | Left/right balance | Alternate-stroke asymmetry | — | Low | Not feasible | No crank-phase reference to tell legs apart |
 | — | Zwift virtual shifting | Proprietary Zwift BLE protocol | Firmware | Niche on rollers | Low | Option (c) — licensing risk; out of scope |
