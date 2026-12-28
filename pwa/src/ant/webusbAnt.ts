@@ -313,6 +313,7 @@ export class WebUsbAntStick {
     deviceType: number,
     period: number,
     channel = ANT_CHANNEL_TRAINER,
+    options?: { lowPrioritySearch?: boolean },
   ): Promise<void> {
     await this.closeChannel(channel);
     if (this.extRxMode === 'libConfig') {
@@ -336,7 +337,22 @@ export class WebUsbAntStick {
       period & 0xff,
       (period >> 8) & 0xff,
     ]);
-    await this.sendCommand(AntMsgId.SEARCH_TIMEOUT, [channel, 0xff]);
+    if (options?.lowPrioritySearch) {
+      // Secondary RX channels (e.g. Ch 1 Bike Power) must not use infinite
+      // high-priority search (0x44 = 0xFF): on ANTUSB-m sticks that steals
+      // ~40% of Ch 0 RX slots (250, 250, 750 ms) and jams Ch 0 ACK transfers
+      // in TRANSFER_IN_PROGRESS (0x1F).
+      try {
+        await this.sendCommand(AntMsgId.LOW_PRIORITY_SEARCH_TIMEOUT, [channel, 0xff]);
+        await this.sendCommand(AntMsgId.SEARCH_TIMEOUT, [channel, 0x00]);
+      } catch {
+        // Fallback if a stick rejects 0x63: cap high-priority search to 10 s (4 * 2.5 s)
+        // instead of blocking Ch 0 indefinitely.
+        await this.sendCommand(AntMsgId.SEARCH_TIMEOUT, [channel, 0x04]);
+      }
+    } else {
+      await this.sendCommand(AntMsgId.SEARCH_TIMEOUT, [channel, 0xff]);
+    }
     await this.sendCommand(AntMsgId.OPEN_CHANNEL, [channel]);
     this.channels.set(channel, { assigned: true, open: true });
   }

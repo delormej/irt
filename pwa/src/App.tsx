@@ -1012,12 +1012,12 @@ export function App() {
     !isStaleSearchingMessage &&
     dismissedStatusMsg !== trimmedStatusMessage;
 
+  const antRollerLost = Boolean(ant.activeDevice && ant.deviceConnectionState === 'lost');
+  const antPmLost = Boolean(ant.powerMeterDevice && ant.powerMeterConnectionState === 'lost');
+  const antPmOnlyLost = antPmLost && ant.deviceConnectionState === 'connected';
   const anyDeviceLost = isBleMode
     ? ble.connectionState === 'lost'
-    : Boolean(
-        (ant.activeDevice && ant.deviceConnectionState === 'lost') ||
-          (ant.powerMeterDevice && ant.powerMeterConnectionState === 'lost'),
-      );
+    : antRollerLost || (antPmLost && !antPmOnlyLost);
   const anyDeviceSearching = isBleMode
     ? ble.connectionState === 'searching'
     : Boolean(
@@ -1036,7 +1036,7 @@ export function App() {
           : 'neutral'
     : anyDeviceLost
       ? 'danger'
-      : anyDeviceSearching
+      : antPmOnlyLost || anyDeviceSearching
         ? 'warn'
         : ant.deviceConnectionState === 'connected'
           ? 'ok'
@@ -1539,7 +1539,10 @@ export function App() {
                         </span>
                       )}
                     {anyDeviceLost && <span className="md-conn-pill-extra">· Lost</span>}
-                    {!anyDeviceLost && anyDeviceSearching && (
+                    {!anyDeviceLost && antPmOnlyLost && (
+                      <span className="md-conn-pill-extra">· PM lost</span>
+                    )}
+                    {!anyDeviceLost && !antPmOnlyLost && anyDeviceSearching && (
                       <span className="md-conn-pill-extra">· …</span>
                     )}
                   </>

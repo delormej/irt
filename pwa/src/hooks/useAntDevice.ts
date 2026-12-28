@@ -1793,6 +1793,7 @@ export function useAntDevice() {
           DeviceType.BIKE_POWER,
           ChannelPeriod.BIKE_POWER,
           ANT_CHANNEL_POWER_METER,
+          { lowPrioritySearch: true },
         );
         const pmDev: ActiveDevice = { deviceId, deviceType: DeviceType.BIKE_POWER };
         powerMeterDeviceRef.current = pmDev;

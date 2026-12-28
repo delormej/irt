@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AntEventCode, AntMsgId, buildAntFrame } from './framer';
-import { ANT_CHANNEL_TRAINER, PacketLogEntry, WebUsbAntStick } from './webusbAnt';
+import { ANT_CHANNEL_POWER_METER, ANT_CHANNEL_TRAINER, PacketLogEntry, WebUsbAntStick } from './webusbAnt';
 import { isExpectedSleepDisconnectError } from '../hooks/useAntDevice';
 
 function makeResponse(channel: number, msgId: number, code: number): Uint8Array {
@@ -408,5 +408,62 @@ describe('WebUsbAntStick.sendAcknowledged', () => {
     await expect(p1).rejects.toThrow('ANT+ stick closed');
     await expect(p2).rejects.toThrow('ANT+ channel is not open');
     expect(logs).toHaveLength(2);
+  });
+});
+
+describe('WebUsbAntStick.openChannel search priority', () => {
+  it('uses low-priority search (0x63=0xFF, 0x44=0x00) when lowPrioritySearch is enabled', async () => {
+    const { stick, fake } = await openConnectedStick();
+    const cmds: [number, number[]][] = [];
+    fake.setOnWrite((msgId, payload) => {
+      cmds.push([msgId, Array.from(payload)]);
+      if (
+        msgId === AntMsgId.ASSIGN_CHANNEL ||
+        msgId === AntMsgId.CHANNEL_ID ||
+        msgId === AntMsgId.CHANNEL_RF_FREQ ||
+        msgId === AntMsgId.CHANNEL_PERIOD ||
+        msgId === AntMsgId.LOW_PRIORITY_SEARCH_TIMEOUT ||
+        msgId === AntMsgId.SEARCH_TIMEOUT ||
+        msgId === AntMsgId.OPEN_CHANNEL
+      ) {
+        fake.pushIn(makeResponse(payload[0], msgId, AntEventCode.RESPONSE_NO_ERROR));
+      }
+    });
+
+    await stick.openChannel(54324, 0x0b, 8182, ANT_CHANNEL_POWER_METER, {
+      lowPrioritySearch: true,
+    });
+
+    expect(cmds).toContainEqual([AntMsgId.LOW_PRIORITY_SEARCH_TIMEOUT, [1, 0xff]]);
+    expect(cmds).toContainEqual([AntMsgId.SEARCH_TIMEOUT, [1, 0x00]]);
+    await stick.close();
+  });
+
+  it('falls back to bounded 10 s high-priority search (0x44=0x04) if 0x63 is rejected', async () => {
+    const { stick, fake } = await openConnectedStick();
+    const cmds: [number, number[]][] = [];
+    fake.setOnWrite((msgId, payload) => {
+      cmds.push([msgId, Array.from(payload)]);
+      if (msgId === AntMsgId.LOW_PRIORITY_SEARCH_TIMEOUT) {
+        fake.pushIn(makeResponse(payload[0], msgId, AntEventCode.INVALID_MESSAGE));
+      } else if (
+        msgId === AntMsgId.ASSIGN_CHANNEL ||
+        msgId === AntMsgId.CHANNEL_ID ||
+        msgId === AntMsgId.CHANNEL_RF_FREQ ||
+        msgId === AntMsgId.CHANNEL_PERIOD ||
+        msgId === AntMsgId.SEARCH_TIMEOUT ||
+        msgId === AntMsgId.OPEN_CHANNEL
+      ) {
+        fake.pushIn(makeResponse(payload[0], msgId, AntEventCode.RESPONSE_NO_ERROR));
+      }
+    });
+
+    await stick.openChannel(54324, 0x0b, 8182, ANT_CHANNEL_POWER_METER, {
+      lowPrioritySearch: true,
+    });
+
+    expect(cmds).toContainEqual([AntMsgId.LOW_PRIORITY_SEARCH_TIMEOUT, [1, 0xff]]);
+    expect(cmds).toContainEqual([AntMsgId.SEARCH_TIMEOUT, [1, 0x04]]);
+    await stick.close();
   });
 });
