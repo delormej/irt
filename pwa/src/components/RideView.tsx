@@ -23,6 +23,43 @@ import {
   RideSample,
   RideStats,
 } from '../hooks/useAntDevice';
+
+export const SURFACE_PRESETS = [
+  { label: 'Road', crr: '0.0040', title: 'Road (Crr 0.0040)' },
+  { label: 'Gravel', crr: '0.0070', title: 'Gravel (Crr 0.0070)' },
+  { label: 'Cobble', crr: '0.0100', title: 'Cobble (Crr 0.0100)' },
+] as const;
+
+export const AERO_BIKE_FACTOR = 0.9;
+
+export const RIDER_SIZE_PRESETS = [
+  { label: 'Small', coeff: 0.42, aeroCoeff: 0.38 },
+  { label: 'Medium', coeff: 0.51, aeroCoeff: 0.46 },
+  { label: 'Large', coeff: 0.6, aeroCoeff: 0.54 },
+] as const;
+
+export function formatRiderWindCoeff(
+  preset: (typeof RIDER_SIZE_PRESETS)[number],
+  aeroBike: boolean,
+): string {
+  return (aeroBike ? preset.aeroCoeff : preset.coeff).toFixed(2);
+}
+
+export function toggleAeroBikeWindCoeff(currentInput: string, nextAeroBike: boolean): string {
+  const trimmed = currentInput.trim();
+  for (const preset of RIDER_SIZE_PRESETS) {
+    const fromVal = (nextAeroBike ? preset.coeff : preset.aeroCoeff).toFixed(2);
+    if (trimmed === fromVal) {
+      return formatRiderWindCoeff(preset, nextAeroBike);
+    }
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) {
+    return currentInput;
+  }
+  const scaled = nextAeroBike ? num * AERO_BIKE_FACTOR : num / AERO_BIKE_FACTOR;
+  return Math.min(1.86, Math.max(0, Math.round(scaled * 100) / 100)).toFixed(2);
+}
 import { LiveRideChart } from './LiveRideChart';
 import {
   BikeIcon,
@@ -272,6 +309,7 @@ interface RideViewProps {
   windCoeffInput?: string;
   windSpeedInput?: string;
   draftingInput?: string;
+  aeroBike?: boolean;
   windSupported?: boolean;
   calibrationActive?: boolean;
   onErgWattsChange: (watts: number) => void;
@@ -281,6 +319,7 @@ interface RideViewProps {
   onWindCoeffInputChange?: (coeff: string) => void;
   onWindSpeedInputChange?: (speed: string) => void;
   onDraftingInputChange?: (draft: string) => void;
+  onAeroBikeChange?: (aero: boolean) => void;
   onResetRide: () => void;
   onSetTargetPower: (watts: number) => Promise<void>;
   onSetTrackResistance: (gradePct: number, crr?: number) => Promise<void>;
@@ -332,6 +371,7 @@ export function RideView({
   windCoeffInput = '0.51',
   windSpeedInput = '0',
   draftingInput = '1.00',
+  aeroBike = false,
   windSupported = false,
   calibrationActive = false,
   onErgWattsChange,
@@ -341,6 +381,7 @@ export function RideView({
   onWindCoeffInputChange,
   onWindSpeedInputChange,
   onDraftingInputChange,
+  onAeroBikeChange,
   onResetRide,
   onSetTargetPower,
   onSetTrackResistance,
@@ -1166,7 +1207,13 @@ export function RideView({
                       </label>
                       <label
                         style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}
-                        title={!effectiveDraftingSupported && isBle ? 'Fixed at 1.00 on BLE FTMS' : undefined}
+                        title={
+                          !effectiveDraftingSupported && isBle
+                            ? 'Fixed at 1.00 on BLE FTMS'
+                            : isBle
+                              ? 'Simulated on BLE FTMS by scaling Cw'
+                              : undefined
+                        }
                       >
                         <span className="md-muted">Drafting</span>
                         <input
@@ -1176,16 +1223,84 @@ export function RideView({
                           max={1}
                           step={0.05}
                           disabled={!effectiveDraftingSupported}
-                          title={!effectiveDraftingSupported && isBle ? 'Fixed at 1.00 on BLE FTMS' : undefined}
+                          title={
+                            !effectiveDraftingSupported && isBle
+                              ? 'Fixed at 1.00 on BLE FTMS'
+                              : isBle
+                                ? 'Simulated on BLE FTMS by scaling Cw'
+                                : undefined
+                          }
                           value={isBle && !effectiveDraftingSupported ? '1.00' : draftingInput}
                           onChange={(e) => onDraftingInputChange?.(e.target.value)}
                           style={{ width: 80 }}
                         />
                       </label>
                     </div>
-                    {isBle && !effectiveDraftingSupported && (
+                    <div className="md-preset-chips" role="group" aria-label="Road surface presets">
+                      {SURFACE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`md-filter-chip md-preset-chip ${
+                            crrInput.trim() === preset.crr ? 'selected' : ''
+                          }`}
+                          title={preset.title}
+                          onClick={() => onCrrInputChange?.(preset.crr)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div
+                      className="md-row"
+                      style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}
+                    >
+                      <div className="md-preset-chips" role="group" aria-label="Rider size presets">
+                        {RIDER_SIZE_PRESETS.map((preset) => {
+                          const targetVal = formatRiderWindCoeff(preset, aeroBike);
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              disabled={!windSupported}
+                              className={`md-filter-chip md-preset-chip ${
+                                windCoeffInput.trim() === targetVal ? 'selected' : ''
+                              }`}
+                              title={`${preset.label}${aeroBike ? ' + Aero bike' : ''} (CdA·ρ ${targetVal} kg/m)`}
+                              onClick={() => onWindCoeffInputChange?.(targetVal)}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: '0.78rem',
+                          cursor: windSupported ? 'pointer' : 'default',
+                        }}
+                        title="Apply −10% aerodynamic bike factor to wind coefficient"
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!windSupported}
+                          checked={aeroBike}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            onAeroBikeChange?.(next);
+                            onWindCoeffInputChange?.(toggleAeroBikeWindCoeff(windCoeffInput, next));
+                          }}
+                        />
+                        <span className="md-muted">Aero bike (−10%)</span>
+                      </label>
+                    </div>
+                    {isBle && effectiveDraftingSupported && !windCoeffErr && !draftingErr && (
                       <span className="md-muted" style={{ fontSize: '0.75rem' }}>
-                        Fixed at 1.00 on BLE FTMS
+                        BLE FTMS folds drafting into Cw:{' '}
+                        {(Number(windCoeffInput) * Number(draftingInput)).toFixed(2)} kg/m
                       </span>
                     )}
                     {!isBle && !windSupported && (

@@ -197,7 +197,7 @@ export function deriveTrainerCapabilities(opts: {
     canControlErg: ftms,
     canControlSim: ftms,
     canControlWind: ftms,
-    canControlDrafting: false,
+    canControlDrafting: ftms,
     canControlBasicResistance: ftms,
     canControlPauseResume: ftms,
     canSetWheelCircumference: ftms,

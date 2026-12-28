@@ -100,7 +100,13 @@ import {
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
 import { LedReferenceModal } from './components/LedReferenceCard';
-import { RideView } from './components/RideView';
+import {
+  RIDER_SIZE_PRESETS,
+  RideView,
+  SURFACE_PRESETS,
+  formatRiderWindCoeff,
+  toggleAeroBikeWindCoeff,
+} from './components/RideView';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
 import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
@@ -431,6 +437,7 @@ export function App() {
   const [windCoeffInput, setWindCoeffInput] = useState('0.51');
   const [windSpeedInput, setWindSpeedInput] = useState('0');
   const [draftingInput, setDraftingInput] = useState('1.00');
+  const [aeroBike, setAeroBike] = useState(false);
 
   // Calibration & user profile form fields
   const [weightUnit, setWeightUnit] = useState<WeightUnit>(getInitialWeightUnit);
@@ -2894,6 +2901,7 @@ export function App() {
               windCoeffInput={windCoeffInput}
               windSpeedInput={windSpeedInput}
               draftingInput={draftingInput}
+              aeroBike={aeroBike}
               windSupported={windSupported}
               calibrationActive={isSpinDownActive}
               onErgWattsChange={(w) => setPowerInput(String(w))}
@@ -2903,6 +2911,7 @@ export function App() {
               onWindCoeffInputChange={setWindCoeffInput}
               onWindSpeedInputChange={setWindSpeedInput}
               onDraftingInputChange={setDraftingInput}
+              onAeroBikeChange={setAeroBike}
               onResetRide={trainer.resetRide}
               onSetTargetPower={async (w) => {
                 setTrainerMode(w === 0 && isBleMode ? 'standard' : 'erg');
@@ -3687,22 +3696,17 @@ export function App() {
                           </label>
                         </div>
                         <div className="md-preset-chips" role="group" aria-label="Road surface presets">
-                          {(
-                            [
-                              ['Smooth 0.0035', '0.0035'],
-                              ['Road 0.0040', '0.0040'],
-                              ['Rough/Gravel 0.0070', '0.0070'],
-                            ] as const
-                          ).map(([label, val]) => (
+                          {SURFACE_PRESETS.map((preset) => (
                             <button
-                              key={label}
+                              key={preset.label}
                               type="button"
                               className={`md-filter-chip md-preset-chip ${
-                                crrInput.trim() === val ? 'selected' : ''
+                                crrInput.trim() === preset.crr ? 'selected' : ''
                               }`}
-                              onClick={() => setCrrInput(val)}
+                              title={preset.title}
+                              onClick={() => setCrrInput(preset.crr)}
                             >
-                              {label}
+                              {preset.label}
                             </button>
                           ))}
                         </div>
@@ -3776,7 +3780,13 @@ export function App() {
                           </label>
                           <label
                             style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.75rem' }}
-                            title={!draftingSupported && isBleMode ? '1.00 fixed on BLE FTMS' : undefined}
+                            title={
+                              !draftingSupported && isBleMode
+                                ? '1.00 fixed on BLE FTMS'
+                                : isBleMode
+                                  ? 'Simulated on BLE FTMS by scaling Cw'
+                                  : undefined
+                            }
                           >
                             <span className="md-muted">Drafting (0–1)</span>
                             <input
@@ -3793,32 +3803,78 @@ export function App() {
                             />
                           </label>
                         </div>
-                        {isBleMode && !draftingSupported ? (
-                          <span className="md-muted" style={{ fontSize: '0.78rem' }}>
-                            Drafting is 1.00 fixed on BLE FTMS.
-                          </span>
-                        ) : (
-                          <div className="md-preset-chips" role="group" aria-label="Drafting presets">
-                            {(
-                              [
-                                ['Solo 1.00', '1.00'],
-                                ['Pack 0.65', '0.65'],
-                                ['Deep Draft 0.40', '0.40'],
-                              ] as const
-                            ).map(([label, val]) => (
-                              <button
-                                key={label}
-                                type="button"
-                                disabled={!draftingSupported}
-                                className={`md-filter-chip md-preset-chip ${
-                                  draftingInput.trim() === val ? 'selected' : ''
-                                }`}
-                                onClick={() => setDraftingInput(val)}
-                              >
-                                {label}
-                              </button>
-                            ))}
+                        <div
+                          className="md-row"
+                          style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}
+                        >
+                          <div className="md-preset-chips" role="group" aria-label="Rider size presets">
+                            {RIDER_SIZE_PRESETS.map((preset) => {
+                              const targetVal = formatRiderWindCoeff(preset, aeroBike);
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  disabled={!windSupported}
+                                  className={`md-filter-chip md-preset-chip ${
+                                    windCoeffInput.trim() === targetVal ? 'selected' : ''
+                                  }`}
+                                  title={`${preset.label}${aeroBike ? ' + Aero bike' : ''} (CdA·ρ ${targetVal} kg/m)`}
+                                  onClick={() => setWindCoeffInput(targetVal)}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
                           </div>
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontSize: '0.78rem',
+                              cursor: windSupported ? 'pointer' : 'default',
+                            }}
+                            title="Apply −10% aerodynamic bike factor to wind coefficient"
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!windSupported}
+                              checked={aeroBike}
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                setAeroBike(next);
+                                setWindCoeffInput(toggleAeroBikeWindCoeff(windCoeffInput, next));
+                              }}
+                            />
+                            <span className="md-muted">Aero bike (−10%)</span>
+                          </label>
+                        </div>
+                        <div className="md-preset-chips" role="group" aria-label="Drafting presets">
+                          {(
+                            [
+                              ['Solo 1.00', '1.00'],
+                              ['Pack 0.65', '0.65'],
+                              ['Deep Draft 0.40', '0.40'],
+                            ] as const
+                          ).map(([label, val]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              disabled={!draftingSupported}
+                              className={`md-filter-chip md-preset-chip ${
+                                draftingInput.trim() === val ? 'selected' : ''
+                              }`}
+                              onClick={() => setDraftingInput(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        {isBleMode && draftingSupported && !windCoeffErr && !draftingErr && (
+                          <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+                            BLE FTMS has no drafting field; scales Cw to{' '}
+                            {(Number(windCoeffInput) * Number(draftingInput)).toFixed(2)} kg/m on the wire.
+                          </span>
                         )}
                         {windSupported && (windCoeffErr || windSpeedErr || draftingErr) && (
                           <span className="md-field-error">

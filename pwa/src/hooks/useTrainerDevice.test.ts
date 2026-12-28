@@ -159,7 +159,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlErg: true,
       canControlSim: true,
       canControlWind: true,
-      canControlDrafting: false,
+      canControlDrafting: true,
       canControlBasicResistance: true,
       canControlPauseResume: true,
       canSetWheelCircumference: true,
@@ -224,7 +224,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlErg: true,
       canControlSim: true,
       canControlWind: true,
-      canControlDrafting: false,
+      canControlDrafting: true,
       canControlBasicResistance: true,
       canControlPauseResume: true,
       canSetWheelCircumference: true,
@@ -421,6 +421,29 @@ describe('useBleFtmsDevice pure helpers', () => {
       crr: 0.004,
       cw: 0.51,
     });
+  });
+
+  it('folds draftingFactor into cw in buildBleSimulationParams', () => {
+    expect(
+      buildBleSimulationParams({
+        gradePct: 0,
+        crr: 0.004,
+        windCoeffKgPerM: 0.51,
+        draftingFactor: 0.65,
+      }),
+    ).toEqual({
+      windSpeedMps: 0,
+      gradePct: 0,
+      crr: 0.004,
+      cw: 0.33,
+    });
+    expect(
+      buildBleSimulationParams({
+        gradePct: 0,
+        windCoeffKgPerM: 0.51,
+        draftingFactor: 0.0,
+      }).cw,
+    ).toBe(0);
   });
 
   it('reduces all FTMS Status (0x2ADA) events accurately', () => {
