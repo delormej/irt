@@ -79,7 +79,10 @@ Verification & Artifacts
     tests in `test_resistance.c` and `+9` new direct `nrf_pwm.c` retargeting
     tests in `test_pwm.exe`); clean debug build passing, clean release restored
     in `_build/`.
-  - Live hardware smoke test: Pending local roller smoke test after deployment.
+  - Live hardware smoke test: PASS on roller `C1:36:13:D9:7B:FA` (flashed
+    `IRT_V2_REV_A1_C_2_8_0.zip`, ANT+ `0x51`/`0xF4`, BLE advertising & GATT,
+    FTMS 10A/10C, Admin 10D, buttonless DFU `0xF0:0x64` + re-flash, and ANT+
+    coexistence all passed; `last_err=0x0000`).
 
 --------------------------------------------------------------------------------
 Version 2.7.1  (2026-12-26)  [S310 ANT+/BLE Coexistence & Discovery Hardening]
