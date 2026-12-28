@@ -62,7 +62,6 @@ export function toggleAeroBikeWindCoeff(currentInput: string, nextAeroBike: bool
 }
 import { LiveRideChart } from './LiveRideChart';
 import { GearInsightsCard } from './GearInsightsCard';
-import { GearSetupCard } from './GearSetupCard';
 import {
   GearConfig,
   GearEstimate,
@@ -367,7 +366,6 @@ interface RideViewProps {
   gearConfig?: GearConfig;
   gearEstimate?: GearEstimate | null;
   gearCanExportCsv?: boolean;
-  onGearConfigChange?: (next: GearConfig) => void;
   onExportGearCsv?: () => void;
 }
 
@@ -429,7 +427,6 @@ export function RideView({
   gearConfig,
   gearEstimate = null,
   gearCanExportCsv = false,
-  onGearConfigChange,
   onExportGearCsv,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
@@ -1495,28 +1492,6 @@ export function RideView({
           onExportCsv={onExportGearCsv}
           canExportCsv={gearCanExportCsv}
         />
-      )}
-
-      {gearConfig && onGearConfigChange && (
-        <details className="md-stack">
-          <summary
-            className="md-muted"
-            style={{ cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, padding: '4px 2px' }}
-          >
-            Gear Setup ({gearConfig.chainrings.length > 0 ? gearConfig.chainrings.join('/') : 'Ratio only'}
-            {gearConfig.cassette.length > 0
-              ? ` × ${Math.min(...gearConfig.cassette)}-${Math.max(...gearConfig.cassette)}`
-              : ''}
-            {' · '}
-            {gearConfig.wheelCircumferenceMm} mm)
-          </summary>
-          <GearSetupCard
-            config={gearConfig}
-            measuredWheelMm={gearEstimate?.measuredWheelCircumferenceMm ?? null}
-            calibrationSamples={gearEstimate?.stats.calibrationSampleCount ?? 0}
-            onChange={onGearConfigChange}
-          />
-        </details>
       )}
     </div>
   );

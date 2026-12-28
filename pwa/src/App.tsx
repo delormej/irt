@@ -108,6 +108,7 @@ import {
   resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
+import { GearSetupCard } from './components/GearSetupCard';
 import { useGearEstimator } from './hooks/useGearEstimator';
 import { normalizeGearConfig } from './model/gearConfigStorage';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
@@ -2902,6 +2903,13 @@ export function App() {
                   )}
                 </section>
               )}
+
+              <GearSetupCard
+                config={gear.gearConfig}
+                measuredWheelMm={gear.gearEstimate?.measuredWheelCircumferenceMm ?? null}
+                calibrationSamples={gear.gearEstimate?.stats.calibrationSampleCount ?? 0}
+                onChange={gear.setGearConfig}
+              />
             </div>
           ) : activeTab === 'ride' ? (
             <RideView
@@ -2986,7 +2994,6 @@ export function App() {
               gearConfig={gear.gearConfig}
               gearEstimate={gear.gearEstimate}
               gearCanExportCsv={gear.csvSampleCount > 0}
-              onGearConfigChange={gear.setGearConfig}
               onExportGearCsv={gear.exportGearCsv}
             />
           ) : activeTab === 'explorer' ? (
