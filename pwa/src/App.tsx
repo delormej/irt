@@ -1078,6 +1078,7 @@ export function App() {
 
   const canRecord = (!isBleMode && ant.stickConnected) || (isBleMode && isBleConnected);
   const bleControlsLocked = isBleMode && (!isBleConnected || !ble.ftmsSupported || !ble.hasControl);
+  const nativePauseLocked = caps.supportsNativePause && trainer.trainerPaused;
 
   const renderBlePowerMeterTile = () => (
     <div
@@ -2868,6 +2869,7 @@ export function App() {
               canControlBasicResistance={caps.canControlBasicResistance}
               canControlPauseResume={caps.canControlPauseResume}
               trainerPaused={trainer.trainerPaused}
+              supportsNativePause={caps.supportsNativePause}
               bleFtmsSupported={!isBleMode || ble.ftmsSupported}
               bleHasControl={!isBleMode || ble.hasControl}
               ergWatts={Number(powerInput) || 0}
@@ -3248,10 +3250,10 @@ export function App() {
                       {caps.canMoveServo ? 'Servo & Resistance Mode' : 'Resistance Mode (BLE FTMS)'}
                     </h2>
                   </div>
-                  {isBleMode && isBleConnected && (
+                  {(trainer.trainerPaused || (isBleMode && isBleConnected && ble.ftmsSupported)) && (
                     <div className="md-row">
                       {trainer.trainerPaused && <span className="md-chip warn sm">Paused</span>}
-                      {ble.ftmsSupported && (
+                      {isBleMode && isBleConnected && ble.ftmsSupported && (
                         <span className={`md-chip sm ${ble.hasControl ? 'ok' : 'warn'}`}>
                           {ble.hasControl ? 'Control Granted' : 'Control Lost'}
                         </span>
@@ -3259,6 +3261,29 @@ export function App() {
                     </div>
                   )}
                 </div>
+
+                {nativePauseLocked && (
+                  <div className="md-banner warn" role="status">
+                    <span className="md-banner-icon">
+                      <WarningIcon size={18} />
+                    </span>
+                    <span>
+                      Trainer is paused (magnet parked at 2000). Resistance and servo commands are
+                      locked out until resumed.
+                    </span>
+                    <div className="md-banner-actions">
+                      <button
+                        type="button"
+                        className="md-btn md-btn-filled sm"
+                        disabled={!trainer.activeDevice || bleControlsLocked || trainer.busy}
+                        onClick={() => void trainer.startOrResume().catch(() => {})}
+                      >
+                        <PlayIcon size={15} />
+                        Resume
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {isBleMode && isBleConnected && ble.ftmsSupported && !ble.hasControl && (
                   <div className="md-banner warn" role="status">
@@ -3415,7 +3440,12 @@ export function App() {
                           servoEditingRef.current = false;
                           void trainer.moveServo(servoInput).then(scheduleServoSync, () => {});
                         }}
-                        disabled={!trainer.activeDevice || trainer.busy || servoErr !== null}
+                        disabled={
+                          !trainer.activeDevice ||
+                          trainer.busy ||
+                          nativePauseLocked ||
+                          servoErr !== null
+                        }
                       >
                         Move Servo
                       </button>
@@ -3433,7 +3463,7 @@ export function App() {
                               .moveServo(preset.position)
                               .then(scheduleServoSync, () => {});
                           }}
-                          disabled={!trainer.activeDevice || trainer.busy}
+                          disabled={!trainer.activeDevice || trainer.busy || nativePauseLocked}
                         >
                           {preset.label}
                         </button>
@@ -3445,12 +3475,18 @@ export function App() {
 
                 {caps.canControlPauseResume && (
                   <div className="md-field-group">
-                    <span className="md-field-label">BLE Session Controls (0x2AD9)</span>
+                    <span className="md-field-label">
+                      {isBleMode
+                        ? 'BLE Session Controls (0x2AD9)'
+                        : caps.supportsNativePause
+                          ? 'Session Controls (ANT+ Pause 0xF0:0x67:0x24)'
+                          : 'Session Controls (Park & Restore)'}
+                    </span>
                     <div className="md-row">
                       <button
                         type="button"
                         className="md-btn md-btn-filled sm"
-                        disabled={bleControlsLocked || trainer.busy}
+                        disabled={!trainer.activeDevice || bleControlsLocked || trainer.busy}
                         onClick={() => void trainer.startOrResume().catch(() => {})}
                       >
                         <PlayIcon size={15} />
@@ -3459,7 +3495,7 @@ export function App() {
                       <button
                         type="button"
                         className="md-btn md-btn-tonal sm"
-                        disabled={bleControlsLocked || trainer.busy}
+                        disabled={!trainer.activeDevice || bleControlsLocked || trainer.busy}
                         onClick={() => void trainer.pauseTrainer().catch(() => {})}
                       >
                         <PauseIcon size={15} />
@@ -3468,21 +3504,23 @@ export function App() {
                       <button
                         type="button"
                         className="md-btn md-btn-outlined sm"
-                        disabled={bleControlsLocked || trainer.busy}
+                        disabled={!trainer.activeDevice || bleControlsLocked || trainer.busy}
                         onClick={() => void trainer.stopTrainer().catch(() => {})}
                       >
                         <StopIcon size={14} />
                         Stop
                       </button>
-                      <button
-                        type="button"
-                        className="md-btn md-btn-outlined sm"
-                        disabled={bleControlsLocked || trainer.busy}
-                        onClick={() => void trainer.resetTrainer().catch(() => {})}
-                      >
-                        <ReplayIcon size={15} />
-                        Reset
-                      </button>
+                      {isBleMode && (
+                        <button
+                          type="button"
+                          className="md-btn md-btn-outlined sm"
+                          disabled={!trainer.activeDevice || bleControlsLocked || trainer.busy}
+                          onClick={() => void trainer.resetTrainer().catch(() => {})}
+                        >
+                          <ReplayIcon size={15} />
+                          Reset
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3570,6 +3608,7 @@ export function App() {
                             !trainer.activeDevice ||
                             !caps.canControlErg ||
                             bleControlsLocked ||
+                            nativePauseLocked ||
                             trainer.busy ||
                             ergErr !== null
                           }
@@ -3608,6 +3647,7 @@ export function App() {
                             !trainer.activeDevice ||
                             !caps.canControlBasicResistance ||
                             bleControlsLocked ||
+                            nativePauseLocked ||
                             trainer.busy ||
                             basicErr !== null
                           }
@@ -3820,6 +3860,7 @@ export function App() {
                             !trainer.activeDevice ||
                             !caps.canControlSim ||
                             bleControlsLocked ||
+                            nativePauseLocked ||
                             trainer.busy ||
                             isSpinDownActive ||
                             !simTrackValid ||
@@ -3851,7 +3892,13 @@ export function App() {
                             <button
                               type="button"
                               className="md-btn md-btn-tonal sm"
-                              disabled={!ant.activeDevice || ant.busy || isSpinDownActive || !simTrackValid}
+                              disabled={
+                                !ant.activeDevice ||
+                                ant.busy ||
+                                nativePauseLocked ||
+                                isSpinDownActive ||
+                                !simTrackValid
+                              }
                               onClick={() => {
                                 servoEditingRef.current = false;
                                 void ant
@@ -3867,6 +3914,7 @@ export function App() {
                               disabled={
                                 !ant.activeDevice ||
                                 ant.busy ||
+                                nativePauseLocked ||
                                 isSpinDownActive ||
                                 !windSupported ||
                                 !simWindValid

@@ -348,45 +348,53 @@ static void notify_ftms_resistance_state(void)
 	}
 }
 
-/**@brief	Toggles between standard and erg mode.
- *
- */
-static void toggle_resistance_mode()
+static bool is_forced_pause_active(void)
 {
-	bool was_paused = (m_current_state.fe_state == FE_FINISHED_PAUSED);
+	return m_forced_pause;
+}
 
-	if (was_paused)
+static void enter_forced_pause(bool from_ble, bool notify_ftms)
+{
+	if (m_forced_pause)
 	{
-		m_current_state.fe_state = FE_READY;
-		m_forced_pause = false;
-		m_ble_forced_pause = false;
+		return;
 	}
-
-	if (mp_resistance_state->mode == RESISTANCE_SET_STANDARD)
+	m_forced_pause = true;
+	m_ble_forced_pause = from_ble;
+	m_current_state.fe_state = FE_FINISHED_PAUSED;
+	resistance_pause();
+	if (notify_ftms)
 	{
-		// Current mode is standard, switch to Erg.
-
-		// Use last or default erg setting.
-		resistance_erg_set(0);
-
-		if (was_paused)
-		{
-			ble_ant_ftms_notify_start_resume();
-		}
-		ble_ant_ftms_notify_target_power(mp_resistance_state->erg_watts);
-
-		// Quick blink for feedback.
-		led_set(LED_MODE_ERG);
-	}
-	else
-	{
-		// Current mode is Erg or another, turn off resistance.
-		on_resistance_off();
-		// Put device into PAUSED mode, where no other resistance commands will be accepted until unpaused.
-		m_forced_pause = true;
-		m_ble_forced_pause = false;
-		m_current_state.fe_state = FE_FINISHED_PAUSED;
 		ble_ant_ftms_notify_stop_pause(BLE_FTMS_STOP_PAUSE_PAUSE);
+	}
+}
+
+static void exit_forced_pause(bool notify_ftms)
+{
+	if (!m_forced_pause)
+	{
+		return;
+	}
+	m_forced_pause = false;
+	m_ble_forced_pause = false;
+	m_current_state.fe_state = (m_current_state.instant_speed_mps > 1.0f) ? FE_IN_USE : FE_READY;
+	resistance_resume();
+	if (notify_ftms)
+	{
+		ble_ant_ftms_notify_start_resume();
+	}
+	notify_ftms_resistance_state();
+}
+
+static void reset_to_ready(bool notify_ftms_reset)
+{
+	m_forced_pause = false;
+	m_ble_forced_pause = false;
+	m_current_state.fe_state = FE_READY;
+	resistance_level_set(0);
+	if (notify_ftms_reset)
+	{
+		ble_ant_ftms_notify_reset();
 	}
 }
 
@@ -734,7 +742,7 @@ static void on_resistance_step(bool increment, bool minor)
 
 static void on_button_up(void)
 {
-	if (!calibration_is_active())
+	if (!calibration_is_active() && !m_forced_pause)
 	{
 		// Increment resistance.
 		on_resistance_step(true, true);
@@ -743,7 +751,7 @@ static void on_button_up(void)
 
 static void on_button_down(void)
 {
-	if (!calibration_is_active())
+	if (!calibration_is_active() && !m_forced_pause)
 	{
 		// Decrement resistance.
 		on_resistance_step(false, true);
@@ -752,7 +760,7 @@ static void on_button_down(void)
 
 static void on_button_long_down(void)
 {
-	if (!calibration_is_active())
+	if (!calibration_is_active() && !m_forced_pause)
 	{
 		if (resistance_step(false, false) == NRF_SUCCESS)
 		{
@@ -763,7 +771,7 @@ static void on_button_long_down(void)
 
 static void on_button_long_up(void)
 {
-	if (!calibration_is_active())
+	if (!calibration_is_active() && !m_forced_pause)
 	{
 		if (resistance_step(true, false) == NRF_SUCCESS)
 		{
@@ -776,17 +784,25 @@ static void on_button_menu(void)
 {
 	if (!calibration_is_active())
 	{
-		// Toggle between erg mode.
-		toggle_resistance_mode();
+		if (m_forced_pause)
+		{
+			reset_to_ready(true);
+		}
+		else
+		{
+			enter_forced_pause(false, true);
+		}
 	}
 }
 
 static void on_button_long_menu(void)
 {
-	if (!calibration_is_active())
+	if (!calibration_is_active() && !m_forced_pause)
 	{
-		// Start standard Mag-OFF spin-down calibration.
-		on_request_calibration((uint8_t)CAL_RX_START_MAG_OFF, false);
+		float cur_pct = (float)resistance_pct_get(resistance_target_position()) / 200.0f;
+		resistance_pct_set(cur_pct);
+		notify_ftms_resistance_state();
+		led_set(LED_MODE_STANDARD);
 	}
 }
 
@@ -894,16 +910,7 @@ static void on_ble_disconnected(void)
 	// without disturbing an ANT+ remote control pause.
 	if (m_ble_forced_pause)
 	{
-		m_ble_forced_pause = false;
-		m_forced_pause = false;
-		if (m_current_state.fe_state == FE_FINISHED_PAUSED)
-		{
-			m_current_state.fe_state = FE_READY;
-		}
-		if (!calibration_is_active())
-		{
-			resistance_resume();
-		}
+		exit_forced_pause(false);
 	}
 
 	// Restart advertising.
@@ -931,7 +938,7 @@ static void on_ble_uart(uint8_t * data, uint16_t length)
  */
 static void on_set_resistance(rc_evt_t rc_evt)
 {
-	if (calibration_is_active())
+	if (calibration_is_active() || m_forced_pause)
 	{
 		return;
 	}
@@ -1035,20 +1042,22 @@ static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 	switch (p_cmd->op_code)
 	{
 		case BLE_FTMS_OP_RESET:
-			m_forced_pause = false;
-			m_ble_forced_pause = false;
-			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
-			{
-				m_current_state.fe_state = FE_READY;
-			}
-			resistance_level_set(0);
+			reset_to_ready(false);
 			break;
 
 		case BLE_FTMS_OP_SET_TARGET_RESISTANCE:
+			if (m_forced_pause)
+			{
+				break;
+			}
 			resistance_pct_set((float)p_cmd->params.resistance_level / 100.0f);
 			break;
 
 		case BLE_FTMS_OP_SET_TARGET_POWER:
+			if (m_forced_pause)
+			{
+				break;
+			}
 			if (p_cmd->params.target_power_watts == 0)
 			{
 				resistance_level_set(0);
@@ -1060,26 +1069,36 @@ static void on_ftms_command(const ble_ftms_cmd_t * p_cmd)
 			break;
 
 		case BLE_FTMS_OP_START_OR_RESUME:
-			m_forced_pause = false;
-			m_ble_forced_pause = false;
-			if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+			if (m_forced_pause)
 			{
-				m_current_state.fe_state = FE_READY;
+				exit_forced_pause(false);
 			}
-			resistance_resume();
+			else if (m_current_state.fe_state == FE_FINISHED_PAUSED)
+			{
+				m_current_state.fe_state = (m_current_state.instant_speed_mps > 1.0f) ? FE_IN_USE : FE_READY;
+				resistance_resume();
+			}
 			break;
 
 		case BLE_FTMS_OP_STOP_OR_PAUSE:
-			m_forced_pause = true;
-			m_ble_forced_pause = true;
-			m_current_state.fe_state = FE_FINISHED_PAUSED;
-			if (p_cmd->params.stop_pause_param == BLE_FTMS_STOP_PAUSE_STOP)
+			if (p_cmd->params.stop_pause_param == BLE_FTMS_STOP_PAUSE_PAUSE)
 			{
+				enter_forced_pause(true, false);
+			}
+			else if (p_cmd->params.stop_pause_param == BLE_FTMS_STOP_PAUSE_STOP)
+			{
+				m_forced_pause = false;
+				m_ble_forced_pause = false;
+				m_current_state.fe_state = FE_FINISHED_PAUSED;
 				resistance_level_set(0);
 			}
 			break;
 
 		case BLE_FTMS_OP_SET_INDOOR_BIKE_SIM:
+			if (m_forced_pause)
+			{
+				break;
+			}
 			resistance_sim_set(p_cmd->params.sim.wind_speed_mps,
 			                   p_cmd->params.sim.grade,
 			                   p_cmd->params.sim.crr,
@@ -1396,6 +1415,29 @@ static void on_set_parameter(uint8_t* buffer)
 			break;
 		}
 
+		case IRT_MSG_SUBPAGE_PAUSE:
+		{
+			if (calibration_is_active())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring pause during calibration.\r\n");
+				break;
+			}
+			uint8_t val = buffer[IRT_MSG_PAGE2_DATA_INDEX];
+			if (val == 1u)
+			{
+				enter_forced_pause(false, true);
+			}
+			else if (val == 0u)
+			{
+				exit_forced_pause(true);
+			}
+			else
+			{
+				LOG("[MAIN] on_set_parameter: Invalid pause value:0x%02x\r\n", val);
+			}
+			break;
+		}
+
 		default:
 			LOG("[MAIN] on_set_parameter: Invalid setting, skipping. \r\n");
 			return;
@@ -1525,11 +1567,15 @@ static void on_request_calibration(uint8_t action, bool skip_warmup)
 	{
 		case CAL_RX_START_MAG_OFF:
 			WDT_RELOAD();
+			m_forced_pause = false;
+			m_ble_forced_pause = false;
 			calibration_request_start(CAL_MODE_MAG_OFF, skip_warmup);
 			break;
 
 		case CAL_RX_START_MAG_ON:
 			WDT_RELOAD();
+			m_forced_pause = false;
+			m_ble_forced_pause = false;
 			calibration_request_start(CAL_MODE_MAG_ON, skip_warmup);
 			break;
 
@@ -1773,7 +1819,8 @@ int main(void)
 		on_bp_power_data,
 		on_toggle_bg_scanning,
 		on_blink_led,
-		on_ftms_command
+		on_ftms_command,
+		is_forced_pause_active
 	};
 
 	// Initialize and enable the softdevice.

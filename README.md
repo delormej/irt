@@ -31,16 +31,14 @@ Defined in [`irt_button.c`](firmware/emotion/libraries/irt_button.c) (`2 s`, `4 
 
 ### ANT+ Remote (`ANT_CTRL_BUTTON_*`)
 
-Ignored while spin-down calibration is active.
+Ignored while spin-down calibration is active. Outside of Pause, pressing any remote button updates the active resistance mode/target — any subsequent ANT+ or BLE command takes over normally.
 
-| Button / Press | Standard Mode | ERG Mode |
+| Button / Press | Active (Not Paused) | Paused |
 | :--- | :--- | :--- |
-| **Up** (short) | +1 resistance level | +1% target power adjustment |
-| **Down** (short) | −1 resistance level | −1% target power adjustment |
-| **Up** (long) | Jump to max resistance level | +10% target power adjustment |
-| **Down** (long) | Jump to min resistance level (`0`) | −10% target power adjustment |
-| **Middle** (short) | Toggle Standard ↔ ERG mode | Toggle ERG ↔ Standard mode |
-| **Middle** (long) | Start Mag-OFF spin-down calibration | Start Mag-OFF spin-down calibration |
+| **Middle** (short) | **Global Pause** — parks servo to `2000` and ignores incoming ANT+, BLE, and arrow commands (saves current mode/target for app/PWA Resume). | **Reset** *(2nd press)* — returns to Ready / Standard level `0` (`2000`, unlocked; emits FTMS `Reset`). |
+| **Middle** (long) | Switch to **Basic resistance (`%`)** mode at the current resistance *(spin-down calibration is in the PWA/CLI)*. | Ignored. |
+| **Up / Down** (short) | **Basic `%`** (`±5%`), **Standard** (`±1` level), **ERG** (`±1%` target), **SIM** (`±0.5%` grade). | Ignored. |
+| **Up / Down** (long) | **Basic `%`** (`±20%`), **Standard** (max / `0`), **ERG** (`±10%` target), **SIM** (`±2.0%` grade). | Ignored. |
 
 ## Repository Layout
 

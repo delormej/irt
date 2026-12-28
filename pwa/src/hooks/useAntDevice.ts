@@ -70,6 +70,7 @@ import {
   encodeFecWritePowerAdjust,
   encodeFecWriteUserConfig,
   encodeIrtCalibrationCommand,
+  encodePauseControl,
   encodeRequestDataPage,
   encodeSetDfuMode,
   encodeSetServoPosition,
@@ -2036,6 +2037,14 @@ export function useAntDevice() {
     );
   }, [sendPayload]);
 
+  const pauseTrainer = useCallback(async () => {
+    await sendPayload(encodePauseControl(true), 'Pause Trainer (0xF0:0x67:0x24:0x01)');
+  }, [sendPayload]);
+
+  const resumeTrainer = useCallback(async () => {
+    await sendPayload(encodePauseControl(false), 'Resume Trainer (0xF0:0x67:0x24:0x00)');
+  }, [sendPayload]);
+
   const requestCommandStatus = useCallback(
     () => sendPayload(encodeRequestDataPage(AntPage.COMMAND_STATUS), 'Request Command Status (0x47)'),
     [sendPayload],
@@ -2685,6 +2694,8 @@ export function useAntDevice() {
     putDeviceToSleep,
     toggleBatteryCharger,
     toggleBgScanning,
+    pauseTrainer,
+    resumeTrainer,
     requestCommandStatus,
     requestSimulationPages,
     startMagOffSpinDown,

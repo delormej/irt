@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51 -DUNIT_TEST
+CFLAGS = -g -Wall -fcommon -DANT_STACK_SUPPORT_REQD -DNRF51 -DUNIT_TEST -DSVCALL_AS_NORMAL_FUNCTION
 TARGET = test.exe
 POWER_SPEED_TARGET = test_power_speed.exe
 ANT_BP_TARGET = test_ant_bp.exe
@@ -46,6 +46,7 @@ SOURCES += ../emotion/libraries/boot_diag.c
 SOURCES += ../emotion/libraries/battery.c
 SOURCES += ../emotion/libraries/temperature.c
 SOURCES += ../emotion/services/ble_ftms_codec.c
+SOURCES += ../emotion/services/ble_ftms.c
 SOURCES += ../emotion/services/ble_irt_admin_codec.c
 
 POWER_SPEED_INCLUDES = $(INCLUDES) -I../nrf51sdk_7.2/libraries/gpiote/

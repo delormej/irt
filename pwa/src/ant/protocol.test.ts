@@ -11,11 +11,14 @@ import {
   AntPage,
   BootResetReasonBit,
   DeviceType,
+  FecFeState,
+  IRT_SUBPAGE_PAUSE,
   IrtCommand,
   IrtSetParameterSubpage,
   IrtSettingFlagBit,
   MIN_ANT_CHANNELS_FW,
   MIN_BLE_CPS_FW,
+  MIN_FW_GLOBAL_PAUSE,
   MIN_NEG_SERVO_OFFSET_FW,
   MIN_SPINDOWN_V2_FW,
   MIN_WIND_SPEC_FW,
@@ -47,6 +50,7 @@ import {
   encodeFecWriteIrtSettings,
   encodeFecWriteMagnetType,
   encodeFecWriteUserConfig,
+  encodePauseControl,
   encodeSetServoPosition,
   encodeTargetPower,
   encodeToggleBgScan,
@@ -57,6 +61,7 @@ import {
   resistanceModeToTrainerMode,
   supportsAntChannels,
   supportsBleCps,
+  supportsGlobalPause,
   supportsNegativeServoOffset,
   supportsSpinDownV2,
   supportsStandardWindSpeed,
@@ -1100,5 +1105,55 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
     expect(formatBackupSummary(backup270On)).toContain(
       'ANT+ Channels: Speed=On, Remote=Off, BLE CPS=On',
     );
+  });
+
+  it('Phase 18: encodes global pause control (0xF0:0x67:0x24), gates FW >= 2.9.0, and decodes Page 0x10 feState', () => {
+    expect(IrtSetParameterSubpage.PAUSE).toBe(36);
+    expect(IRT_SUBPAGE_PAUSE).toBe(0x24);
+    expect(MIN_FW_GLOBAL_PAUSE).toBe('2.9.0');
+
+    expect(supportsGlobalPause(undefined)).toBe(false);
+    expect(supportsGlobalPause('')).toBe(false);
+    expect(supportsGlobalPause('invalid')).toBe(false);
+    expect(supportsGlobalPause('2.8.0')).toBe(false);
+    expect(supportsGlobalPause('2.8.9')).toBe(false);
+    expect(supportsGlobalPause('2.9')).toBe(true);
+    expect(supportsGlobalPause('2.9.0')).toBe(true);
+    expect(supportsGlobalPause('2.9.1')).toBe(true);
+    expect(supportsGlobalPause('2.10.0')).toBe(true);
+    expect(supportsGlobalPause('3.0.0')).toBe(true);
+
+    expect(Array.from(encodePauseControl(true))).toEqual([
+      0xf0, 0x67, 0x24, 0x01, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(Array.from(encodePauseControl(false))).toEqual([
+      0xf0, 0x67, 0x24, 0x00, 0xff, 0xff, 0xff, 0xff,
+    ]);
+    expect(() => encodePauseControl(1 as unknown as boolean)).toThrow(RangeError);
+    expect(() => encodePauseControl(0 as unknown as boolean)).toThrow(RangeError);
+
+    // Page 0x10 byte 7: bits 0..3 = Capabilities (0x04 = DISTANCE_TRAVELED_ENABLED),
+    // bits 4..6 = fe_state (2=READY, 3=IN_USE, 4=FINISHED_PAUSED), bit 7 = lap_toggle.
+    expect(
+      decodeTrainerTelemetry([0x10, 0x19, 40, 12, 0x34, 0x21, 0xff, 0x24], DeviceType.FEC),
+    ).toEqual({
+      elapsedTimeRaw: 40,
+      distanceRaw: 12,
+      speedMps: 8.5,
+      feState: FecFeState.READY,
+    });
+    expect(
+      decodeTrainerTelemetry([0x10, 0x19, 41, 13, 0x34, 0x21, 0xff, 0x34], DeviceType.FEC).feState,
+    ).toBe(FecFeState.IN_USE);
+    expect(
+      decodeTrainerTelemetry([0x10, 0x19, 42, 14, 0x34, 0x21, 0xff, 0x44], DeviceType.FEC).feState,
+    ).toBe(FecFeState.FINISHED_PAUSED);
+    // Lap toggle bit (bit 7 = 0x80) must be masked out
+    expect(
+      decodeTrainerTelemetry([0x10, 0x19, 43, 15, 0x34, 0x21, 0xff, 0xc4], DeviceType.FEC).feState,
+    ).toBe(FecFeState.FINISHED_PAUSED);
+    expect(
+      decodeTrainerTelemetry([0x10, 0x19, 44, 16, 0x00, 0x00, 0xff, 0xa4], DeviceType.FEC).feState,
+    ).toBe(FecFeState.READY);
   });
 });

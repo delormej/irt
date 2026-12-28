@@ -4,6 +4,7 @@
 #include <string.h>
 #include "cutest/CuTest.h"
 #include "ble_ftms_codec.h"
+#include "ble_ftms.h"
 
 static void assert_bytes_equal(CuTest * tc,
                                const uint8_t * expected,
@@ -687,6 +688,271 @@ static void test_encode_status_payloads(CuTest * tc)
     CuAssertIntEquals(tc, 0xFF, (int)out[0]);
 }
 
+/* ------------------------------------------------------------------------- */
+/* Host stubs & unit tests for ble_ftms.c GATTS service logic (Phase 18)     */
+/* ------------------------------------------------------------------------- */
+
+static uint16_t s_next_handle = 10u;
+
+typedef struct
+{
+    uint16_t handle;
+    uint8_t  type;
+    uint8_t  len;
+    uint8_t  data[16];
+} ftms_hvx_record_t;
+
+static ftms_hvx_record_t s_hvx_log[16];
+static uint32_t          s_hvx_count = 0u;
+static ble_ftms_cmd_t    s_last_cmd;
+static uint32_t          s_cmd_count = 0u;
+static bool              s_cal_active = false;
+static bool              s_paused = false;
+
+uint32_t sd_ble_gatts_service_add(uint8_t type, ble_uuid_t const * const p_uuid, uint16_t * const p_handle)
+{
+    (void)type;
+    (void)p_uuid;
+    *p_handle = s_next_handle++;
+    return NRF_SUCCESS;
+}
+
+uint32_t sd_ble_gatts_characteristic_add(uint16_t service_handle,
+                                         ble_gatts_char_md_t const * const p_char_md,
+                                         ble_gatts_attr_t const * const p_attr_char_value,
+                                         ble_gatts_char_handles_t * const p_handles)
+{
+    (void)service_handle;
+    (void)p_char_md;
+    (void)p_attr_char_value;
+    memset(p_handles, 0, sizeof(*p_handles));
+    p_handles->value_handle = s_next_handle++;
+    p_handles->cccd_handle  = s_next_handle++;
+    return NRF_SUCCESS;
+}
+
+uint32_t sd_ble_gatts_hvx(uint16_t conn_handle, ble_gatts_hvx_params_t const * const p_hvx_params)
+{
+    (void)conn_handle;
+    if (s_hvx_count < (sizeof(s_hvx_log) / sizeof(s_hvx_log[0])))
+    {
+        ftms_hvx_record_t * r = &s_hvx_log[s_hvx_count];
+        r->handle = p_hvx_params->handle;
+        r->type   = p_hvx_params->type;
+        r->len    = (p_hvx_params->p_len != NULL) ? (uint8_t)(*p_hvx_params->p_len) : 0u;
+        if (r->len > sizeof(r->data))
+        {
+            r->len = (uint8_t)sizeof(r->data);
+        }
+        if (p_hvx_params->p_data != NULL && r->len > 0u)
+        {
+            memcpy(r->data, p_hvx_params->p_data, r->len);
+        }
+    }
+    s_hvx_count++;
+    return NRF_SUCCESS;
+}
+
+uint32_t sd_ble_gatts_sys_attr_set(uint16_t conn_handle, uint8_t const * const p_sys_attr_data, uint16_t len)
+{
+    (void)conn_handle;
+    (void)p_sys_attr_data;
+    (void)len;
+    return NRF_SUCCESS;
+}
+
+static void stub_ftms_evt_handler(const ble_ftms_cmd_t * p_cmd)
+{
+    s_last_cmd = *p_cmd;
+    s_cmd_count++;
+}
+
+static bool stub_ftms_cal_active(void)
+{
+    return s_cal_active;
+}
+
+static bool stub_ftms_is_paused(void)
+{
+    return s_paused;
+}
+
+static void ftms_send_write(ble_ftms_t * p_ftms, uint16_t handle, const uint8_t * data, uint16_t len)
+{
+    uint8_t buf[sizeof(ble_evt_t) + 32];
+    memset(buf, 0, sizeof(buf));
+    ble_evt_t * p_evt = (ble_evt_t *)buf;
+    p_evt->header.evt_id = BLE_GATTS_EVT_WRITE;
+    p_evt->evt.gatts_evt.params.write.handle = handle;
+    p_evt->evt.gatts_evt.params.write.len    = len;
+    if (len > 0u)
+    {
+        memcpy(p_evt->evt.gatts_evt.params.write.data, data, len);
+    }
+    ble_ftms_on_ble_evt(p_ftms, p_evt);
+}
+
+static void ftms_send_hvc(ble_ftms_t * p_ftms)
+{
+    ble_evt_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.header.evt_id = BLE_GATTS_EVT_HVC;
+    evt.evt.gatts_evt.params.hvc.handle = p_ftms->ctrl_pt_handles.value_handle;
+    ble_ftms_on_ble_evt(p_ftms, &evt);
+}
+
+static void ftms_setup_connected(ble_ftms_t * p_ftms)
+{
+    s_next_handle = 10u;
+    s_hvx_count   = 0u;
+    s_cmd_count   = 0u;
+    s_cal_active  = false;
+    s_paused      = false;
+    memset(s_hvx_log, 0, sizeof(s_hvx_log));
+    memset(&s_last_cmd, 0, sizeof(s_last_cmd));
+
+    ble_ftms_init_t init;
+    memset(&init, 0, sizeof(init));
+    init.evt_handler           = stub_ftms_evt_handler;
+    init.is_calibration_active = stub_ftms_cal_active;
+    init.is_paused             = stub_ftms_is_paused;
+    (void)ble_ftms_init(p_ftms, &init);
+
+    ble_evt_t conn_evt;
+    memset(&conn_evt, 0, sizeof(conn_evt));
+    conn_evt.header.evt_id = BLE_GAP_EVT_CONNECTED;
+    conn_evt.evt.gap_evt.conn_handle = 1u;
+    ble_ftms_on_ble_evt(p_ftms, &conn_evt);
+
+    /* Enable Control Point indications and Status notifications */
+    const uint8_t cccd_ind[2] = { 0x02, 0x00 };
+    const uint8_t cccd_ntf[2] = { 0x01, 0x00 };
+    ftms_send_write(p_ftms, p_ftms->ctrl_pt_handles.cccd_handle, cccd_ind, 2u);
+    ftms_send_write(p_ftms, p_ftms->status_handles.cccd_handle, cccd_ntf, 2u);
+
+    /* Request Control (0x00) and confirm HVC */
+    const uint8_t req_ctrl[1] = { BLE_FTMS_OP_REQUEST_CONTROL };
+    ftms_send_write(p_ftms, p_ftms->ctrl_pt_handles.value_handle, req_ctrl, 1u);
+    ftms_send_hvc(p_ftms);
+
+    /* Reset capture counters after setup */
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+}
+
+/* Phase 18: Paused lockout drops 0x04/0x05/0x11 with RSP_SUCCESS & NO 0x2ADA,
+ * while still allowing 0x07, 0x08, 0x01, 0x13 and unpaused operation. */
+static void test_ftms_service_paused_lockout_and_allowed_ops(CuTest * tc)
+{
+    ble_ftms_t ftms;
+    ftms_setup_connected(&ftms);
+    s_paused = true;
+
+    /* 1. Op 0x04 Set Target Resistance while paused -> RSP_SUCCESS, NO evt_handler, NO 0x2ADA */
+    const uint8_t cmd_res[] = { BLE_FTMS_OP_SET_TARGET_RESISTANCE, 50u };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_res, sizeof(cmd_res));
+    CuAssertIntEquals(tc, 0, (int)s_cmd_count);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    CuAssertIntEquals(tc, (int)ftms.ctrl_pt_handles.value_handle, (int)s_hvx_log[0].handle);
+    CuAssertIntEquals(tc, BLE_GATT_HVX_INDICATION, (int)s_hvx_log[0].type);
+    const uint8_t exp_res_ind[3] = { 0x80, 0x04, BLE_FTMS_RSP_SUCCESS };
+    assert_bytes_equal(tc, exp_res_ind, s_hvx_log[0].data, 3u);
+    ftms_send_hvc(&ftms);
+
+    /* 2. Op 0x05 Set Target Power while paused -> RSP_SUCCESS, NO evt_handler, NO 0x2ADA */
+    s_hvx_count = 0u;
+    const uint8_t cmd_pwr[] = { BLE_FTMS_OP_SET_TARGET_POWER, 0xFA, 0x00 };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_pwr, sizeof(cmd_pwr));
+    CuAssertIntEquals(tc, 0, (int)s_cmd_count);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    CuAssertIntEquals(tc, (int)ftms.ctrl_pt_handles.value_handle, (int)s_hvx_log[0].handle);
+    const uint8_t exp_pwr_ind[3] = { 0x80, 0x05, BLE_FTMS_RSP_SUCCESS };
+    assert_bytes_equal(tc, exp_pwr_ind, s_hvx_log[0].data, 3u);
+    ftms_send_hvc(&ftms);
+
+    /* 3. Op 0x11 Indoor Bike Sim while paused -> RSP_SUCCESS, NO evt_handler, NO 0x2ADA */
+    s_hvx_count = 0u;
+    const uint8_t cmd_sim[] = { BLE_FTMS_OP_SET_INDOOR_BIKE_SIM, 0x00, 0x00, 0xF4, 0x01, 0x28, 0x33 };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_sim, sizeof(cmd_sim));
+    CuAssertIntEquals(tc, 0, (int)s_cmd_count);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    CuAssertIntEquals(tc, (int)ftms.ctrl_pt_handles.value_handle, (int)s_hvx_log[0].handle);
+    const uint8_t exp_sim_ind[3] = { 0x80, 0x11, BLE_FTMS_RSP_SUCCESS };
+    assert_bytes_equal(tc, exp_sim_ind, s_hvx_log[0].data, 3u);
+    ftms_send_hvc(&ftms);
+
+    /* 4. Op 0x07 Start/Resume while paused -> ALLOWED (evt_handler + indication + 0x2ADA [0x04]) */
+    s_hvx_count = 0u;
+    const uint8_t cmd_resume[] = { BLE_FTMS_OP_START_OR_RESUME };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_resume, sizeof(cmd_resume));
+    CuAssertIntEquals(tc, 1, (int)s_cmd_count);
+    CuAssertIntEquals(tc, BLE_FTMS_OP_START_OR_RESUME, (int)s_last_cmd.op_code);
+    CuAssertIntEquals(tc, 2, (int)s_hvx_count);
+    CuAssertIntEquals(tc, (int)ftms.status_handles.value_handle, (int)s_hvx_log[1].handle);
+    CuAssertIntEquals(tc, BLE_FTMS_STATUS_STARTED_OR_RESUMED, (int)s_hvx_log[1].data[0]);
+    ftms_send_hvc(&ftms);
+
+    /* 5. Op 0x08 Stop/Pause while paused -> ALLOWED (evt_handler + indication + 0x2ADA [0x02, 0x01]) */
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+    const uint8_t cmd_stop[] = { BLE_FTMS_OP_STOP_OR_PAUSE, BLE_FTMS_STOP_PAUSE_STOP };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_stop, sizeof(cmd_stop));
+    CuAssertIntEquals(tc, 1, (int)s_cmd_count);
+    CuAssertIntEquals(tc, BLE_FTMS_OP_STOP_OR_PAUSE, (int)s_last_cmd.op_code);
+    CuAssertIntEquals(tc, 2, (int)s_hvx_count);
+    CuAssertIntEquals(tc, BLE_FTMS_STATUS_STOPPED_OR_PAUSED, (int)s_hvx_log[1].data[0]);
+    CuAssertIntEquals(tc, BLE_FTMS_STOP_PAUSE_STOP, (int)s_hvx_log[1].data[1]);
+    ftms_send_hvc(&ftms);
+
+    /* 6. Op 0x13 Spin Down Start while paused -> ALLOWED (evt_handler + 7B indication) */
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+    const uint8_t cmd_cal[] = { BLE_FTMS_OP_SPIN_DOWN_CONTROL, BLE_FTMS_SPIN_DOWN_START };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_cal, sizeof(cmd_cal));
+    CuAssertIntEquals(tc, 1, (int)s_cmd_count);
+    CuAssertIntEquals(tc, BLE_FTMS_OP_SPIN_DOWN_CONTROL, (int)s_last_cmd.op_code);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    CuAssertIntEquals(tc, 7, (int)s_hvx_log[0].len);
+    ftms_send_hvc(&ftms);
+
+    /* 7. Op 0x01 Reset while paused -> ALLOWED and clears has_control */
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+    const uint8_t cmd_reset[] = { BLE_FTMS_OP_RESET };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_reset, sizeof(cmd_reset));
+    CuAssertIntEquals(tc, 1, (int)s_cmd_count);
+    CuAssertIntEquals(tc, BLE_FTMS_OP_RESET, (int)s_last_cmd.op_code);
+    CuAssertTrue(tc, !ftms.has_control);
+    CuAssertIntEquals(tc, 2, (int)s_hvx_count);
+    CuAssertIntEquals(tc, BLE_FTMS_STATUS_RESET, (int)s_hvx_log[1].data[0]);
+    ftms_send_hvc(&ftms);
+
+    /* 8. After Reset, subsequent command without Request Control -> CONTROL_NOT_PERMITTED (0x05) */
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+    s_paused = false;
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_pwr, sizeof(cmd_pwr));
+    CuAssertIntEquals(tc, 0, (int)s_cmd_count);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    const uint8_t exp_no_ctrl[3] = { 0x80, 0x05, BLE_FTMS_RSP_CONTROL_NOT_PERMITTED };
+    assert_bytes_equal(tc, exp_no_ctrl, s_hvx_log[0].data, 3u);
+    ftms_send_hvc(&ftms);
+
+    /* 9. Re-acquiring control while unpaused -> 0x05 delivers evt_handler + 0x2ADA normally */
+    const uint8_t req_ctrl[1] = { BLE_FTMS_OP_REQUEST_CONTROL };
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, req_ctrl, 1u);
+    ftms_send_hvc(&ftms);
+    CuAssertTrue(tc, ftms.has_control);
+
+    s_hvx_count = 0u;
+    s_cmd_count = 0u;
+    ftms_send_write(&ftms, ftms.ctrl_pt_handles.value_handle, cmd_pwr, sizeof(cmd_pwr));
+    CuAssertIntEquals(tc, 1, (int)s_cmd_count);
+    CuAssertIntEquals(tc, 250, (int)s_last_cmd.params.target_power_watts);
+    CuAssertIntEquals(tc, 2, (int)s_hvx_count);
+    CuAssertIntEquals(tc, BLE_FTMS_STATUS_TARGET_POWER, (int)s_hvx_log[1].data[0]);
+}
+
 CuSuite * cu_getsuite_ble_ftms(void)
 {
     CuSuite * suite = CuSuiteNew();
@@ -705,5 +971,6 @@ CuSuite * cu_getsuite_ble_ftms(void)
     SUITE_ADD_TEST(suite, test_ind_queue_pacing_and_reset);
     SUITE_ADD_TEST(suite, test_adv_and_scanrsp_byte_budget);
     SUITE_ADD_TEST(suite, test_encode_status_payloads);
+    SUITE_ADD_TEST(suite, test_ftms_service_paused_lockout_and_allowed_ops);
     return suite;
 }

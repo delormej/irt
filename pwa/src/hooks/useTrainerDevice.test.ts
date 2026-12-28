@@ -18,16 +18,25 @@ import {
   syncBleStateFromExtraInfo,
 } from './useBleFtmsDevice';
 import {
+  ANT_PAUSE_SYNC_GUARD_MS,
   TRANSPORT_STORAGE_KEY,
   deriveTrainerCapabilities,
+  executePauseTrainer,
+  executeStartOrResume,
+  executeStartSpinDown,
+  executeStopTrainer,
+  initSawAntPausedFeState,
+  reconcileAntPauseFromTelemetry,
+  resolveEffectiveTrainerPaused,
   resolveInitialTransportMode,
   resolvePauseSnapshot,
   restorePausedSnapshot,
   selectWriteFecAntChannels,
   selectWriteFecMagnetType,
+  shouldClearPauseOnResistanceCommand,
   teardownActiveTransportForSwitch,
 } from './useTrainerDevice';
-import { AntPage } from '../ant/irtProtocol';
+import { AntPage, FecFeState } from '../ant/irtProtocol';
 import { mapCpsToBikePowerTelemetry } from './useBlePowerMeter';
 
 describe('resolveInitialTransportMode', () => {
@@ -122,6 +131,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlDrafting: true,
       canControlBasicResistance: true,
       canControlPauseResume: true,
+      supportsNativePause: false,
       canSetWheelCircumference: true,
       canMoveServo: true,
       hasExtraInfo: true,
@@ -162,6 +172,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlDrafting: false,
       canControlBasicResistance: true,
       canControlPauseResume: true,
+      supportsNativePause: false,
       canSetWheelCircumference: true,
       canMoveServo: false,
       hasExtraInfo: false,
@@ -227,6 +238,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlDrafting: false,
       canControlBasicResistance: true,
       canControlPauseResume: true,
+      supportsNativePause: false,
       canSetWheelCircumference: true,
       canMoveServo: true,
       hasExtraInfo: true,
@@ -253,6 +265,7 @@ describe('deriveTrainerCapabilities', () => {
       canControlDrafting: false,
       canControlBasicResistance: false,
       canControlPauseResume: false,
+      supportsNativePause: false,
       canSetWheelCircumference: false,
       canMoveServo: false,
       hasExtraInfo: false,
@@ -264,6 +277,44 @@ describe('deriveTrainerCapabilities', () => {
       canPowerControl: false,
       canTriggerDfuOverTransport: false,
     });
+  });
+
+  it('enables supportsNativePause on FW >= 2.9.0 for ANT+ and BLE FTMS (never CPS-only)', () => {
+    expect(
+      deriveTrainerCapabilities({
+        mode: 'ant',
+        bleFtmsSupported: false,
+        swRevision: '2.8.9',
+      }).supportsNativePause,
+    ).toBe(false);
+    expect(
+      deriveTrainerCapabilities({
+        mode: 'ant',
+        bleFtmsSupported: false,
+        swRevision: '2.9.0',
+      }).supportsNativePause,
+    ).toBe(true);
+    expect(
+      deriveTrainerCapabilities({
+        mode: 'ble',
+        bleFtmsSupported: true,
+        swRevision: '2.8.0',
+      }).supportsNativePause,
+    ).toBe(false);
+    expect(
+      deriveTrainerCapabilities({
+        mode: 'ble',
+        bleFtmsSupported: true,
+        swRevision: '2.9.0',
+      }).supportsNativePause,
+    ).toBe(true);
+    expect(
+      deriveTrainerCapabilities({
+        mode: 'ble',
+        bleFtmsSupported: false,
+        swRevision: '2.9.0',
+      }).supportsNativePause,
+    ).toBe(false);
   });
 });
 
@@ -487,7 +538,7 @@ describe('useBleFtmsDevice pure helpers', () => {
       action: 'stop',
       rawParam: 0x01,
     });
-    expect(sStop.trainerPaused).toBe(true);
+    expect(sStop.trainerPaused).toBe(false);
     expect(sStop.trainerMode).toBe('standard');
     expect(sStop.ergTargetW).toBeNull();
 
@@ -1120,5 +1171,501 @@ describe('syncBleStateFromExtraInfo', () => {
       },
     );
     expect(afterGuard).toEqual({ changed: true, trainerMode: 'erg', ergTargetW: 150 });
+  });
+});
+
+describe('Phase 18 native firmware pause/resume, legacy fallback, and ANT+ remote sync', () => {
+  it('uses native FTMS Pause (0x08:0x02) and Resume (0x07) in BLE mode on FW >= 2.9.0 without 0% park or snapshot restore', async () => {
+    const blePause = vi.fn(async () => {});
+    const bleStartOrResume = vi.fn(async () => {});
+    const antPause = vi.fn(async () => {});
+    const antResume = vi.fn(async () => {});
+    const rawSetBasicResistance = vi.fn(async () => {});
+    const resolveSnapshot = vi.fn(() => ({ mode: 'erg' as const, watts: 220 }));
+    const setPausedSnapshot = vi.fn();
+    const setPwaPaused = vi.fn();
+    const takePausedSnapshot = vi.fn(() => ({ mode: 'erg' as const, watts: 220 }));
+    const restoreSnapshot = vi.fn(async () => {});
+
+    await executePauseTrainer({
+      isBle: true,
+      supportsNativePause: true,
+      blePause,
+      antPause,
+      rawSetBasicResistance,
+      resolveSnapshot,
+      setPausedSnapshot,
+      setPwaPaused,
+    });
+    expect(blePause).toHaveBeenCalledTimes(1);
+    expect(antPause).not.toHaveBeenCalled();
+    expect(rawSetBasicResistance).not.toHaveBeenCalled();
+    expect(resolveSnapshot).not.toHaveBeenCalled();
+    expect(setPausedSnapshot).not.toHaveBeenCalled();
+
+    await executeStartOrResume({
+      isBle: true,
+      supportsNativePause: true,
+      bleTrainerPaused: true,
+      bleStartOrResume,
+      antResume,
+      takePausedSnapshot,
+      setPwaPaused,
+      restoreSnapshot,
+    });
+    expect(bleStartOrResume).toHaveBeenCalledTimes(1);
+    expect(antResume).not.toHaveBeenCalled();
+    expect(takePausedSnapshot).not.toHaveBeenCalled();
+    expect(restoreSnapshot).not.toHaveBeenCalled();
+    expect(setPwaPaused).toHaveBeenCalledWith(false);
+  });
+
+  it('uses native ANT+ pause/resume (0xF0:0x67:0x24) on FW >= 2.9.0 without 0% park or snapshot restore', async () => {
+    const blePause = vi.fn(async () => {});
+    const bleStartOrResume = vi.fn(async () => {});
+    const antPause = vi.fn(async () => {});
+    const antResume = vi.fn(async () => {});
+    const rawSetBasicResistance = vi.fn(async () => {});
+    const setPausedSnapshot = vi.fn();
+    const setPwaPaused = vi.fn();
+    const onAntNativePaused = vi.fn();
+    const onAntNativeResumed = vi.fn();
+    const restoreSnapshot = vi.fn(async () => {});
+
+    await executePauseTrainer({
+      isBle: false,
+      supportsNativePause: true,
+      blePause,
+      antPause,
+      rawSetBasicResistance,
+      resolveSnapshot: () => ({ mode: 'erg', watts: 250 }),
+      setPausedSnapshot,
+      setPwaPaused,
+      onAntNativePaused,
+    });
+    expect(antPause).toHaveBeenCalledTimes(1);
+    expect(blePause).not.toHaveBeenCalled();
+    expect(rawSetBasicResistance).not.toHaveBeenCalled();
+    expect(setPausedSnapshot).not.toHaveBeenCalled();
+    expect(onAntNativePaused).toHaveBeenCalledTimes(1);
+    expect(setPwaPaused).toHaveBeenCalledWith(true);
+
+    await executeStartOrResume({
+      isBle: false,
+      supportsNativePause: true,
+      bleTrainerPaused: false,
+      bleStartOrResume,
+      antResume,
+      takePausedSnapshot: () => ({ mode: 'erg', watts: 250 }),
+      setPwaPaused,
+      onAntNativeResumed,
+      restoreSnapshot,
+    });
+    expect(antResume).toHaveBeenCalledTimes(1);
+    expect(bleStartOrResume).not.toHaveBeenCalled();
+    expect(restoreSnapshot).not.toHaveBeenCalled();
+    expect(onAntNativeResumed).toHaveBeenCalledTimes(1);
+    expect(setPwaPaused).toHaveBeenLastCalledWith(false);
+  });
+
+  it('clears firmware pause lockout before sending 0% on ANT+ Stop (FW >= 2.9.0)', async () => {
+    const order: string[] = [];
+    await executeStopTrainer({
+      isBle: false,
+      supportsNativePause: true,
+      isPaused: true,
+      bleStop: async () => {
+        order.push('bleStop');
+      },
+      antResume: async () => {
+        order.push('antResume');
+      },
+      rawSetBasicResistance: async (pct) => {
+        order.push(`basic:${pct}`);
+      },
+      clearLocalState: () => {
+        order.push('clearLocal');
+      },
+    });
+    expect(order).toEqual(['clearLocal', 'antResume', 'basic:0']);
+
+    // When not paused, ANT+ Stop skips antResume
+    const unpausedOrder: string[] = [];
+    await executeStopTrainer({
+      isBle: false,
+      supportsNativePause: true,
+      isPaused: false,
+      bleStop: async () => {
+        unpausedOrder.push('bleStop');
+      },
+      antResume: async () => {
+        unpausedOrder.push('antResume');
+      },
+      rawSetBasicResistance: async (pct) => {
+        unpausedOrder.push(`basic:${pct}`);
+      },
+      clearLocalState: () => {
+        unpausedOrder.push('clearLocal');
+      },
+    });
+    expect(unpausedOrder).toEqual(['clearLocal', 'basic:0']);
+
+    // BLE Stop calls ble.stopTrainer() directly
+    const bleOrder: string[] = [];
+    await executeStopTrainer({
+      isBle: true,
+      supportsNativePause: true,
+      isPaused: true,
+      bleStop: async () => {
+        bleOrder.push('bleStop');
+      },
+      antResume: async () => {
+        bleOrder.push('antResume');
+      },
+      rawSetBasicResistance: async (pct) => {
+        bleOrder.push(`basic:${pct}`);
+      },
+      clearLocalState: () => {
+        bleOrder.push('clearLocal');
+      },
+    });
+    expect(bleOrder).toEqual(['clearLocal', 'bleStop']);
+  });
+
+  it('preserves legacy (< 2.9.0) park-and-restore fallback on both BLE and ANT+', async () => {
+    const blePause = vi.fn(async () => {});
+    const bleStartOrResume = vi.fn(async () => {});
+    const antPause = vi.fn(async () => {});
+    const antResume = vi.fn(async () => {});
+    const rawSetBasicResistance = vi.fn(async () => {});
+    let savedSnap: { mode: 'erg'; watts: number } | null = null;
+    const setPwaPaused = vi.fn();
+    const restoreSnapshot = vi.fn(async () => {});
+
+    // Legacy BLE pause -> snapshots & parks via rawSetBasicResistance(0), never ble.pauseTrainer()
+    await executePauseTrainer({
+      isBle: true,
+      supportsNativePause: false,
+      blePause,
+      antPause,
+      rawSetBasicResistance,
+      resolveSnapshot: () => ({ mode: 'erg', watts: 195 }),
+      setPausedSnapshot: (s) => {
+        savedSnap = s as { mode: 'erg'; watts: number } | null;
+      },
+      setPwaPaused,
+    });
+    expect(blePause).not.toHaveBeenCalled();
+    expect(antPause).not.toHaveBeenCalled();
+    expect(rawSetBasicResistance).toHaveBeenCalledWith(0);
+    expect(savedSnap).toEqual({ mode: 'erg', watts: 195 });
+    expect(setPwaPaused).toHaveBeenCalledWith(true);
+
+    // Legacy BLE resume -> calls bleStartOrResume only if bleTrainerPaused, and restores snapshot
+    await executeStartOrResume({
+      isBle: true,
+      supportsNativePause: false,
+      bleTrainerPaused: true,
+      bleStartOrResume,
+      antResume,
+      takePausedSnapshot: () => {
+        const s = savedSnap;
+        savedSnap = null;
+        return s;
+      },
+      setPwaPaused,
+      restoreSnapshot,
+    });
+    expect(bleStartOrResume).toHaveBeenCalledTimes(1);
+    expect(antResume).not.toHaveBeenCalled();
+    expect(restoreSnapshot).toHaveBeenCalledWith({ mode: 'erg', watts: 195 });
+
+    // Legacy ANT+ pause & resume -> snapshots, parks at 0%, restores snapshot
+    rawSetBasicResistance.mockClear();
+    restoreSnapshot.mockClear();
+    await executePauseTrainer({
+      isBle: false,
+      supportsNativePause: false,
+      blePause,
+      antPause,
+      rawSetBasicResistance,
+      resolveSnapshot: () => ({ mode: 'erg', watts: 210 }),
+      setPausedSnapshot: (s) => {
+        savedSnap = s as { mode: 'erg'; watts: number } | null;
+      },
+      setPwaPaused,
+    });
+    expect(antPause).not.toHaveBeenCalled();
+    expect(rawSetBasicResistance).toHaveBeenCalledWith(0);
+
+    await executeStartOrResume({
+      isBle: false,
+      supportsNativePause: false,
+      bleTrainerPaused: false,
+      bleStartOrResume,
+      antResume,
+      takePausedSnapshot: () => savedSnap,
+      setPwaPaused,
+      restoreSnapshot,
+    });
+    expect(antResume).not.toHaveBeenCalled();
+    expect(restoreSnapshot).toHaveBeenCalledWith({ mode: 'erg', watts: 210 });
+  });
+
+  it('syncs ANT+ remote Pause and remote 2nd-press Reset via Page 0x10 feState', () => {
+    // Moving > 1.0 m/s with FE_FINISHED_PAUSED (4) => remote-initiated pause detected & latched
+    expect(
+      resolveEffectiveTrainerPaused({
+        isBle: false,
+        supportsNativePause: true,
+        pwaPaused: false,
+        bleTrainerPaused: false,
+        antFeState: FecFeState.FINISHED_PAUSED,
+        antSpeedMps: 8.5,
+      }),
+    ).toBe(true);
+
+    // Legacy firmware (< 2.9.0) ignores feState
+    expect(
+      resolveEffectiveTrainerPaused({
+        isBle: false,
+        supportsNativePause: false,
+        pwaPaused: false,
+        bleTrainerPaused: false,
+        antFeState: FecFeState.FINISHED_PAUSED,
+        antSpeedMps: 8.5,
+      }),
+    ).toBe(false);
+
+    // Natural coast-to-stop (speed <= 1.0 m/s, FE_FINISHED_PAUSED) does not falsely trigger pause
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.FINISHED_PAUSED,
+        speedMps: 0.5,
+        currentPwaPaused: false,
+        sawPausedFeState: false,
+        nowMs: 10_000,
+        lastAntPauseCmdMs: 0,
+      }),
+    ).toEqual({ pwaPaused: false, sawPausedFeState: false });
+
+    // Remote 1st press while riding -> latches pwaPaused=true, sawPausedFeState=true
+    const latched = reconcileAntPauseFromTelemetry({
+      feState: FecFeState.FINISHED_PAUSED,
+      speedMps: 7.5,
+      currentPwaPaused: false,
+      sawPausedFeState: false,
+      nowMs: 10_000,
+      lastAntPauseCmdMs: 0,
+    });
+    expect(latched).toEqual({ pwaPaused: true, sawPausedFeState: true });
+
+    // Rider coasts to 0 m/s while remote-paused -> stays paused
+    const coasted = reconcileAntPauseFromTelemetry({
+      feState: FecFeState.FINISHED_PAUSED,
+      speedMps: 0.0,
+      currentPwaPaused: latched.pwaPaused,
+      sawPausedFeState: latched.sawPausedFeState,
+      nowMs: 15_000,
+      lastAntPauseCmdMs: 0,
+    });
+    expect(coasted).toEqual({ pwaPaused: true, sawPausedFeState: true });
+
+    // Remote 2nd press Reset -> feState moves to FE_READY (2) -> clears pwaPaused
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.READY,
+        speedMps: 0.0,
+        currentPwaPaused: coasted.pwaPaused,
+        sawPausedFeState: coasted.sawPausedFeState,
+        nowMs: 18_000,
+        lastAntPauseCmdMs: 0,
+      }),
+    ).toEqual({ pwaPaused: false, sawPausedFeState: false });
+
+    // External Resume while riding -> feState moves to FE_IN_USE (3) -> clears pwaPaused
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.IN_USE,
+        speedMps: 8.0,
+        currentPwaPaused: true,
+        sawPausedFeState: true,
+        nowMs: 18_000,
+        lastAntPauseCmdMs: 0,
+      }),
+    ).toEqual({ pwaPaused: false, sawPausedFeState: false });
+
+    // Right after PWA sends ANT+ Pause, a stale in-flight FE_IN_USE frame within guard window does not clear pwaPaused
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.IN_USE,
+        speedMps: 8.0,
+        currentPwaPaused: true,
+        sawPausedFeState: false,
+        nowMs: 10_000 + ANT_PAUSE_SYNC_GUARD_MS - 1,
+        lastAntPauseCmdMs: 10_000,
+      }),
+    ).toEqual({ pwaPaused: true, sawPausedFeState: false });
+
+    // Once guard window elapses without seeing FE_FINISHED_PAUSED, FE_IN_USE reconciles back to unpaused
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.IN_USE,
+        speedMps: 8.0,
+        currentPwaPaused: true,
+        sawPausedFeState: false,
+        nowMs: 10_000 + ANT_PAUSE_SYNC_GUARD_MS,
+        lastAntPauseCmdMs: 10_000,
+      }),
+    ).toEqual({ pwaPaused: false, sawPausedFeState: false });
+  });
+
+  it('enforces strict pause lockout (does not silently clear pwaPaused) on FW >= 2.9.0 while preserving legacy behavior', () => {
+    expect(
+      shouldClearPauseOnResistanceCommand({ supportsNativePause: true, trainerPaused: true }),
+    ).toBe(false);
+    expect(
+      shouldClearPauseOnResistanceCommand({ supportsNativePause: true, trainerPaused: false }),
+    ).toBe(true);
+    expect(
+      shouldClearPauseOnResistanceCommand({ supportsNativePause: false, trainerPaused: true }),
+    ).toBe(true);
+    expect(
+      shouldClearPauseOnResistanceCommand({ supportsNativePause: false, trainerPaused: false }),
+    ).toBe(true);
+  });
+
+  it('unlocks a paused BLE session on Stop (both 0x2ADA [0x02, 0x01] and local stopTrainer) on FW >= 2.9.0', async () => {
+    const pausedState = {
+      trainerMode: 'erg' as const,
+      ergTargetW: 220,
+      trainerPaused: true,
+      lastSimParams: { ...DEFAULT_BLE_SIM_PARAMS },
+      wheelCircumferenceMm: 2096,
+      hasControl: true,
+    };
+
+    // Status notification 0x2ADA [0x02, 0x01] (Stopped by user) clears pause lockout and resets to Standard level 0
+    const afterStatusStop = applyFtmsStatusEvent(pausedState, {
+      kind: 'stopped_or_paused',
+      opCode: 0x02,
+      action: 'stop',
+      rawParam: 0x01,
+    });
+    expect(afterStatusStop.trainerPaused).toBe(false);
+    expect(afterStatusStop.trainerMode).toBe('standard');
+    expect(afterStatusStop.ergTargetW).toBeNull();
+    expect(
+      resolveEffectiveTrainerPaused({
+        isBle: true,
+        supportsNativePause: true,
+        pwaPaused: false,
+        bleTrainerPaused: afterStatusStop.trainerPaused,
+      }),
+    ).toBe(false);
+    expect(
+      shouldClearPauseOnResistanceCommand({
+        supportsNativePause: true,
+        trainerPaused: afterStatusStop.trainerPaused,
+      }),
+    ).toBe(true);
+
+    // Local BLE stopTrainer clears local pause state and calls bleStop (which sets ble.trainerPaused = false)
+    let blePaused = true;
+    let localCleared = false;
+    await executeStopTrainer({
+      isBle: true,
+      supportsNativePause: true,
+      isPaused: true,
+      bleStop: async () => {
+        blePaused = false;
+      },
+      antResume: vi.fn(async () => {}),
+      rawSetBasicResistance: vi.fn(async () => {}),
+      clearLocalState: () => {
+        localCleared = true;
+      },
+    });
+    expect(localCleared).toBe(true);
+    expect(blePaused).toBe(false);
+  });
+
+  it('handles ANT+ Pause while already stopped at FE_FINISHED_PAUSED (4) and steady FE_READY (2) after guard expiry', () => {
+    // Pausing when roller is already stopped at feState=4 initializes sawPausedFeState=true
+    const sawAtPause = initSawAntPausedFeState(FecFeState.FINISHED_PAUSED);
+    expect(sawAtPause).toBe(true);
+    expect(initSawAntPausedFeState(FecFeState.READY)).toBe(false);
+    expect(initSawAntPausedFeState(FecFeState.IN_USE)).toBe(false);
+    expect(initSawAntPausedFeState(undefined)).toBe(false);
+
+    // Remote 2nd-press Reset (4 -> 2) arriving within < 2s guard window clears pwaPaused immediately
+    expect(
+      reconcileAntPauseFromTelemetry({
+        feState: FecFeState.READY,
+        speedMps: 0,
+        currentPwaPaused: true,
+        sawPausedFeState: sawAtPause,
+        nowMs: 10_500, // only 500 ms after Pause command
+        lastAntPauseCmdMs: 10_000,
+      }),
+    ).toEqual({ pwaPaused: false, sawPausedFeState: false });
+
+    // Steady feState=2 / speedMps=0 right after Pause (roller was FE_READY before Pause):
+    // stays paused during guard window, then clears on next packet once >= 2000 ms elapses
+    const sawFromReady = initSawAntPausedFeState(FecFeState.READY);
+    const duringGuard = reconcileAntPauseFromTelemetry({
+      feState: FecFeState.READY,
+      speedMps: 0,
+      currentPwaPaused: true,
+      sawPausedFeState: sawFromReady,
+      nowMs: 10_000 + ANT_PAUSE_SYNC_GUARD_MS - 1,
+      lastAntPauseCmdMs: 10_000,
+    });
+    expect(duringGuard).toEqual({ pwaPaused: true, sawPausedFeState: false });
+
+    const afterGuard = reconcileAntPauseFromTelemetry({
+      feState: FecFeState.READY,
+      speedMps: 0,
+      currentPwaPaused: duringGuard.pwaPaused,
+      sawPausedFeState: duringGuard.sawPausedFeState,
+      nowMs: 10_000 + ANT_PAUSE_SYNC_GUARD_MS,
+      lastAntPauseCmdMs: 10_000,
+    });
+    expect(afterGuard).toEqual({ pwaPaused: false, sawPausedFeState: false });
+  });
+
+  it('clears pause state when starting spin-down calibration on both BLE and ANT+', async () => {
+    // BLE FTMS spin_down_status (0x14) clears trainerPaused
+    const pausedBle = {
+      trainerMode: 'erg' as const,
+      ergTargetW: 200,
+      trainerPaused: true,
+      lastSimParams: { ...DEFAULT_BLE_SIM_PARAMS },
+      wheelCircumferenceMm: 2096,
+      hasControl: true,
+    };
+    const afterSpinDownStatus = applyFtmsStatusEvent(pausedBle, {
+      kind: 'spin_down_status',
+      opCode: 0x14,
+      status: 'requested',
+      rawStatus: 0x01,
+    });
+    expect(afterSpinDownStatus.trainerPaused).toBe(false);
+    expect(afterSpinDownStatus.statusMessage).toMatch(/started/i);
+
+    // Unified facade spin-down wrapper clears local pause state before delegating to transport
+    const order: string[] = [];
+    const startSpinDown = vi.fn(async (opts?: { skipWarmup?: boolean }) => {
+      order.push(`start:${Boolean(opts?.skipWarmup)}`);
+    });
+    await executeStartSpinDown({
+      clearPauseState: () => {
+        order.push('clearPause');
+      },
+      startSpinDown,
+      spinDownOpts: { skipWarmup: true },
+    });
+    expect(order).toEqual(['clearPause', 'start:true']);
+    expect(startSpinDown).toHaveBeenCalledWith({ skipWarmup: true });
   });
 });

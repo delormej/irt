@@ -18,6 +18,7 @@ from .protocol import (
     IRT_CMD_SET_DFU,
     MIN_ANT_CHANNELS_FW,
     MIN_BLE_CPS_FW,
+    MIN_GLOBAL_PAUSE_FW,
     PAGE_COMMAND_STATUS,
     PAGE_GENERAL_FE_DATA,
     PAGE_IRT_EXTRA_INFO,
@@ -42,6 +43,7 @@ from .protocol import (
     encode_blink_led,
     encode_device_sleep,
     encode_irt_specific_command,
+    encode_pause_control,
     encode_request_data_page,
     encode_set_ant_channels,
     encode_set_ble_cps,
@@ -57,6 +59,7 @@ from .protocol import (
 
 _MIN_ANT_CHANNELS_FW_STR = ".".join(str(part) for part in MIN_ANT_CHANNELS_FW)
 _MIN_BLE_CPS_FW_STR = ".".join(str(part) for part in MIN_BLE_CPS_FW)
+_MIN_GLOBAL_PAUSE_FW_STR = ".".join(str(part) for part in MIN_GLOBAL_PAUSE_FW)
 
 DEVICE_TYPE_NAMES = {
     0x0B: "Bike Power",
@@ -493,6 +496,24 @@ def _check_ble_cps_fw_gate(fw_revision: str | None) -> int:
     return 2
 
 
+def _check_global_pause_fw_gate(fw_revision: str | None) -> int:
+    if is_fw_at_least(fw_revision, _MIN_GLOBAL_PAUSE_FW_STR):
+        return 0
+    if not fw_revision:
+        print(
+            f"Error: could not read firmware version; global pause/resume "
+            f"requires FW >= {_MIN_GLOBAL_PAUSE_FW_STR} (aborting fail-closed).",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"Error: firmware {fw_revision} does not support global pause/resume "
+            f"(requires FW >= {_MIN_GLOBAL_PAUSE_FW_STR}).",
+            file=sys.stderr,
+        )
+    return 2
+
+
 def _resolve_next_channels(
     current: IrtSettings,
     req_speed: bool | None,
@@ -735,6 +756,90 @@ def _cmd_channels(args: argparse.Namespace) -> int:
     return _channels_ant(args, req_speed, req_remote, req_ble_cps)
 
 
+def _pause_ant(args: argparse.Namespace, paused: bool) -> int:
+    payload = encode_pause_control(paused)
+    tracking = threading.Event()
+    got_product = threading.Event()
+    latest_product: list[ProductInfo] = []
+
+    def _on_page(data: list[int]) -> None:
+        tracking.set()
+        if data[0] == PAGE_PRODUCT_INFO:
+            latest_product.append(decode_product_info(data))
+            got_product.set()
+
+    with IrtFecClient(device_id=args.device_id, on_page=_on_page) as client:
+        if not tracking.wait(timeout=args.timeout):
+            print(
+                f"Timed out after {args.timeout:.1f}s waiting to lock onto channel.",
+                file=sys.stderr,
+            )
+            return 1
+
+        if not got_product.is_set():
+            try:
+                client.send_acknowledged(encode_request_data_page(PAGE_PRODUCT_INFO))
+            except AntStickError:
+                raise
+            except RuntimeError:
+                pass
+            got_product.wait(timeout=args.timeout)
+
+        fw_revision = latest_product[-1].sw_revision if latest_product else None
+        gate_rc = _check_global_pause_fw_gate(fw_revision)
+        if gate_rc != 0:
+            return gate_rc
+
+        hex_payload = " ".join(f"{b:02X}" for b in payload)
+        action = "pause" if paused else "resume"
+        print(f"Sending pause_control({action}) -> [{hex_payload}]")
+        client.send_acknowledged(payload)
+        print("Acknowledged by device.")
+
+    if paused:
+        print(
+            "Global pause enabled (servo parked to 2000; "
+            "resistance commands locked out until resume)."
+        )
+    else:
+        print("Global pause cleared (previous resistance mode/target restored).")
+    return 0
+
+
+async def _pause_ble(args: argparse.Namespace, paused: bool) -> int:
+    payload = encode_pause_control(paused)
+    async with BleAdminClient(address=args.address, timeout=args.timeout) as client:
+        fw_revision = await client.read_fw_version()
+        gate_rc = _check_global_pause_fw_gate(fw_revision)
+        if gate_rc != 0:
+            return gate_rc
+
+        hex_payload = " ".join(f"{b:02X}" for b in payload)
+        action = "pause" if paused else "resume"
+        print(f"Sending pause_control({action}) -> [{hex_payload}]")
+        await client.send_command(payload)
+        print("Acknowledged by device.")
+
+    if paused:
+        print(
+            "Global pause enabled (servo parked to 2000; "
+            "resistance commands locked out until resume)."
+        )
+    else:
+        print("Global pause cleared (previous resistance mode/target restored).")
+    return 0
+
+
+def _cmd_pause(args: argparse.Namespace, paused: bool) -> int:
+    if args.ble:
+        try:
+            return asyncio.run(_pause_ble(args, paused))
+        except (TimeoutError, RuntimeError, BleakError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    return _pause_ant(args, paused)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="irt",
@@ -856,6 +961,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_sim.add_argument("--drafting", type=float, default=None, help="Drafting factor (0.00..1.00)")
     _add_conn_args(p_sim)
 
+    def _add_dual_transport_args(p: argparse.ArgumentParser) -> None:
+        transport = p.add_mutually_exclusive_group()
+        transport.add_argument(
+            "--ant",
+            action="store_true",
+            help="Use ANT+ FE-C transport (default)",
+        )
+        transport.add_argument(
+            "--ble",
+            action="store_true",
+            help="Use BLE IRT Admin transport",
+        )
+        _add_conn_args(p)
+        p.add_argument(
+            "--address",
+            default=None,
+            help="Optional BLE MAC address (for --ble; auto-scans if omitted)",
+        )
+
+    p_pause = sub.add_parser(
+        "pause",
+        help="Engage global firmware pause (park servo to 2000 and lock out resistance commands; FW >= 2.9.0)",
+    )
+    _add_dual_transport_args(p_pause)
+
+    p_resume = sub.add_parser(
+        "resume",
+        help="Resume from global firmware pause and restore prior mode/target (FW >= 2.9.0)",
+    )
+    _add_dual_transport_args(p_resume)
+
     p_sleep = sub.add_parser(
         "sleep",
         help="Put the IRT roller into deep sleep (press physical board button to wake)",
@@ -958,6 +1094,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "sim":
             return _cmd_sim(args)
+        if args.command == "pause":
+            return _cmd_pause(args, True)
+        if args.command == "resume":
+            return _cmd_pause(args, False)
         if args.command == "sleep":
             return _cmd_sleep(args)
         if args.command == "charger":

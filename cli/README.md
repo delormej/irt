@@ -43,6 +43,8 @@ uv run irt blink
 uv run irt resistance 25
 uv run irt power 200
 uv run irt sim --grade 3.0 --crr 0.004 --wind-speed 15 --drafting 0.65
+uv run irt pause                 # Global pause (or --ble for BLE Admin; FW >= 2.9.0)
+uv run irt resume                # Resume from global pause
 uv run irt mag-cal
 uv run irt sleep
 

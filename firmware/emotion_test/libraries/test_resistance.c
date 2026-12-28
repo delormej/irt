@@ -1678,6 +1678,257 @@ static void test_power_average_seconds_zero_fallback_guard(CuTest* tc)
     CuAssertIntEquals(tc, (int)DEFAULT_POWER_AVERAGE_SECONDS, (int)s_last_bp_req_sec);
 }
 
+// 38. Phase 18: resistance_pause() / resistance_resume() across all 4 modes
+//     (ERG, SIM, PERCENT, STANDARD) at speed 9.0 m/s -> immediate park to 2000,
+//     timer stopped, exact restore on resume.
+static void test_pause_and_resume_all_four_modes(CuTest* tc)
+{
+    // A. ERG mode
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(220);
+    uint16_t erg_pos = resistance_target_position();
+    CuAssertTrue(tc, erg_pos < MAGNET_POSITION_MIN_RESISTANCE);
+    CuAssertTrue(tc, !resistance_pause_is_active());
+
+    uint32_t stops_before  = s_timer_stop_count;
+    uint32_t starts_before = s_timer_start_count;
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)s_pwm_pos);
+    CuAssertTrue(tc, s_timer_stop_count > stops_before);
+    CuAssertIntEquals(tc, RESISTANCE_SET_ERG, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, 220, resistance_state_get()->erg_watts);
+
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)erg_pos, (int)resistance_target_position());
+    CuAssertIntEquals(tc, (int)(starts_before + 1u), (int)s_timer_start_count);
+
+    // B. SIM mode
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    uint16_t sim_pos = resistance_target_position();
+    CuAssertTrue(tc, sim_pos < MAGNET_POSITION_MIN_RESISTANCE);
+
+    stops_before  = s_timer_stop_count;
+    starts_before = s_timer_start_count;
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertTrue(tc, s_timer_stop_count > stops_before);
+    CuAssertIntEquals(tc, RESISTANCE_SET_SIM, resistance_state_get()->mode);
+
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)sim_pos, (int)resistance_target_position());
+    CuAssertIntEquals(tc, (int)(starts_before + 1u), (int)s_timer_start_count);
+
+    // C. PERCENT (Basic %) mode
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+    resistance_pct_set(0.50f);
+    uint16_t pct_pos = resistance_target_position();
+    CuAssertIntEquals(tc, 1200, (int)pct_pos);
+
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, RESISTANCE_SET_PERCENT, resistance_state_get()->mode);
+
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)pct_pos, (int)resistance_target_position());
+    CuAssertIntEquals(tc, RESISTANCE_SET_PERCENT, resistance_state_get()->mode);
+
+    // D. STANDARD mode
+    setup_fixture(351, false);
+    s_speed_mps = 9.0f;
+    resistance_level_set(1);
+    uint16_t std_pos = resistance_target_position();
+    CuAssertIntEquals(tc, 1400, (int)std_pos);
+
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, 1, resistance_state_get()->level);
+
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)std_pos, (int)resistance_target_position());
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+}
+
+// 39. Phase 18: Speed drop < 1.0 m/s while forced-paused stays at 2000 (NOT 1600),
+//     whereas non-forced auto-pause still drops to MAGNET_POSITION_MIN_RESISTANCE (1600).
+static void test_pause_speed_drop_stays_at_2000_vs_autopause_1600(CuTest* tc)
+{
+    // Forced pause: speed drops < 1.0 m/s, adjust timer fires -> stays at 2000.
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200);
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+
+    s_speed_mps = 0.2f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_servo_position());
+    CuAssertTrue(tc, resistance_pause_is_active());
+
+    // Non-forced auto-pause: speed drops < 1.0 m/s -> still parks at 1600.
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200);
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    s_speed_mps = 0.2f;
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MIN_RESISTANCE, (int)resistance_servo_position());
+}
+
+// 40. Phase 18: Double resistance_pause() is idempotent; resistance_level_set(0)
+//     and resistance_calibration_hold() clear pause snapshot.
+static void test_pause_idempotent_and_cleared_by_level_set_and_cal_hold(CuTest* tc)
+{
+    // Double pause in PERCENT mode does not clobber saved_servo_pos with 2000.
+    setup_fixture(0, false);
+    resistance_pct_set(0.50f);
+    CuAssertIntEquals(tc, 1200, (int)resistance_target_position());
+
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_target_position());
+    resistance_pause();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_target_position());
+
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertIntEquals(tc, 1200, (int)resistance_target_position());
+
+    // resistance_level_set(0) (Stop / Reset) clears pause snapshot so subsequent resume stays at 2000.
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    resistance_level_set(0);
+    CuAssertTrue(tc, !resistance_pause_is_active());
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_target_position());
+
+    s_ctx.fe_state = FE_READY;
+    resistance_resume();
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_target_position());
+
+    // resistance_calibration_hold() clears pause snapshot.
+    resistance_pct_set(0.50f);
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_pause();
+    CuAssertTrue(tc, resistance_pause_is_active());
+    resistance_calibration_hold(MAGNET_POSITION_OFF);
+    CuAssertTrue(tc, !resistance_pause_is_active());
+}
+
+// 41. Phase 18: resistance_step() across PERCENT, SIM, ERG (overflow + floor fixes), and STANDARD.
+static void test_resistance_step_all_modes_and_erg_bugfixes(CuTest* tc)
+{
+    // A. PERCENT mode: +/-5% minor, +/-20% major, clamped to [0.0, 1.0].
+    setup_fixture(0, false);
+    resistance_pct_set(0.0f);
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(false, true));
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, true));
+    CuAssertIntEquals(tc, 10, (int)resistance_pct_get(resistance_target_position())); // 5%
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertIntEquals(tc, 50, (int)resistance_pct_get(resistance_target_position())); // 25%
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertIntEquals(tc, 10, (int)resistance_pct_get(resistance_target_position())); // 5%
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertIntEquals(tc, 0, (int)resistance_pct_get(resistance_target_position()));  // clamped to 0%
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_OFF, (int)resistance_target_position());
+
+    resistance_pct_set(0.90f);
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertIntEquals(tc, 200, (int)resistance_pct_get(resistance_target_position())); // clamped to 100%
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(true, true));
+
+    // B. SIM mode: +/-0.5% minor, +/-2.0% major, clamped to [-2.0, +2.0], no timer restart.
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    resistance_sim_set(0.0f, 0.02f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    uint32_t starts_before = s_timer_start_count;
+    uint16_t pos_2pct = resistance_target_position();
+
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, true));
+    CuAssertDblEquals(tc, 0.025, resistance_state_get()->grade, 1e-5);
+    CuAssertTrue(tc, resistance_target_position() < pos_2pct);
+    CuAssertIntEquals(tc, (int)starts_before, (int)s_timer_start_count);
+
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertDblEquals(tc, 0.045, resistance_state_get()->grade, 1e-5);
+
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertDblEquals(tc, 0.025, resistance_state_get()->grade, 1e-5);
+
+    resistance_sim_set(0.0f, 1.99f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertDblEquals(tc, 2.0, resistance_state_get()->grade, 1e-5);
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(true, true));
+
+    resistance_sim_set(0.0f, -1.99f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertDblEquals(tc, -2.0, resistance_state_get()->grade, 1e-5);
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(false, true));
+
+    // C. ERG mode: step past 127% (fixes int8_t overflow), clamp at 255%, clamp cleanly at 10%.
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200);
+    // 100 -> 110 -> 120 -> 130 -> 140
+    for (int i = 0; i < 4; i++)
+    {
+        CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    }
+    CuAssertIntEquals(tc, 140, (int)resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 280, (int)resistance_state_get()->erg_watts);
+
+    // Step all the way to UINT8_MAX (255) and verify clamp.
+    for (int i = 0; i < 15; i++)
+    {
+        CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    }
+    CuAssertIntEquals(tc, 255, (int)resistance_state_get()->adjust_pct);
+
+    // Decrement down across 15 -> 10 (tests line 855 typo fix!).
+    resistance_state_get()->adjust_pct = 15u;
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertIntEquals(tc, (int)ERG_ADJUST_MAJOR, (int)resistance_state_get()->adjust_pct);
+    CuAssertIntEquals(tc, 20, (int)resistance_state_get()->erg_watts);
+
+    // Further decrement stays clamped at ERG_ADJUST_MAJOR (10).
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, true));
+    CuAssertIntEquals(tc, (int)ERG_ADJUST_MAJOR, (int)resistance_state_get()->adjust_pct);
+
+    // D. STANDARD mode: minor +/-1, major max/0, invalid at bounds.
+    setup_fixture(0, false);
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(false, true));
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, true));
+    CuAssertIntEquals(tc, 1, (int)resistance_state_get()->level);
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(true, false));
+    CuAssertIntEquals(tc, 2, (int)resistance_state_get()->level);
+    CuAssertIntEquals(tc, (int)NRF_ERROR_INVALID_STATE, (int)resistance_step(true, true));
+    CuAssertIntEquals(tc, (int)NRF_SUCCESS, (int)resistance_step(false, false));
+    CuAssertIntEquals(tc, 0, (int)resistance_state_get()->level);
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1718,5 +1969,9 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_cumulative_pm_ref_prevents_offset_poisoning);
     SUITE_ADD_TEST(suite, test_sim_input_validation_all_five_params);
     SUITE_ADD_TEST(suite, test_power_average_seconds_zero_fallback_guard);
+    SUITE_ADD_TEST(suite, test_pause_and_resume_all_four_modes);
+    SUITE_ADD_TEST(suite, test_pause_speed_drop_stays_at_2000_vs_autopause_1600);
+    SUITE_ADD_TEST(suite, test_pause_idempotent_and_cleared_by_level_set_and_cal_hold);
+    SUITE_ADD_TEST(suite, test_resistance_step_all_modes_and_erg_bugfixes);
     return suite;
 }

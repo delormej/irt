@@ -53,6 +53,7 @@ IRT_SUBPAGE_GAP_OFFSET = 32
 IRT_SUBPAGE_MAGNET_TYPE = 33
 IRT_SUBPAGE_ANT_CHANNELS = 34
 IRT_SUBPAGE_BLE_CPS = 35
+IRT_SUBPAGE_PAUSE = 36
 
 SETTING_BLE_CPS_BIT = 0x02  # user_profile_t.settings bit 1
 SETTING_ANT_CTRL_BIT = 0x04  # user_profile_t.settings bit 2
@@ -63,6 +64,7 @@ ANT_CHANNEL_REMOTE_CTRL_MASK = 0x02  # 0xF0:0x67:0x22 byte 3 bit 1
 
 MIN_ANT_CHANNELS_FW = (2, 5, 0)
 MIN_BLE_CPS_FW = (2, 7, 0)
+MIN_GLOBAL_PAUSE_FW = (2, 9, 0)
 
 _SEMVER_RE = re.compile(r"\d+\.\d+(?:\.\d+)?")
 
@@ -432,6 +434,22 @@ def encode_set_ble_cps(enabled: bool) -> list[int]:
         IRT_CMD_SET_PARAMETER,
         IRT_SUBPAGE_BLE_CPS,
         1 if enabled else 0,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+    ]
+
+
+def encode_pause_control(paused: bool) -> list[int]:
+    """Encode IRT global pause/resume command (page 0xF0, cmd 0x67, subpage 36 / 0x24)."""
+    if not isinstance(paused, bool):
+        raise TypeError(f"paused must be bool, got {paused!r}")
+    return [
+        PAGE_IRT_SPECIFIC,
+        IRT_CMD_SET_PARAMETER,
+        IRT_SUBPAGE_PAUSE,
+        1 if paused else 0,
         0xFF,
         0xFF,
         0xFF,
