@@ -23,11 +23,13 @@ Defined in [`irt_button.c`](firmware/emotion/libraries/irt_button.c) (`2 s`, `4 
 
 | Action | Hold / Press | Triggers | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Wake from sleep** | Short press | While asleep | Wakes the roller from System OFF sleep (powering down via the button disables accelerometer wake). |
+| **Wake from sleep** | Quick tap | While asleep | Wakes from System OFF sleep. Tap and release quickly — waking resets through the bootloader, which checks pin `22` immediately with no hold timer. |
 | **Power down (sleep)** | `< 2 s` | On release | Stops timers, powers down peripherals, disables accelerometer wake, turns off LEDs, and enters System OFF sleep (`press_delay_short`). |
 | **Pair / save ANT+ power meter** | `2–8 s` | On release | If unpaired, starts an open ANT+ power meter search. If paired, saves its ANT+ ID to flash and flashes front LED green/red (`press_delay_2_sec` / `press_delay_4_sec` do the same thing). |
-| **Enter DFU bootloader mode** | `≥ 8 s` | While held | Triggers automatically at 8 s (no need to release) and reboots into BLE DFU mode; back LED turns solid red (`press_delay_8_sec`). |
-| **Force DFU at power-on** | Hold at boot | At power-on | Holding the button while connecting power boots straight into BLE DFU mode instead of launching the app firmware. |
+| **Enter DFU bootloader mode** | `≥ 8 s` | While held | While already awake, triggers automatically at 8 s (no need to release) and reboots into BLE DFU mode; back LED turns solid red (`press_delay_8_sec`). |
+| **Force DFU at power-on / wake** | Hold at boot / wake | At power-on | Holding the button while connecting power — or keeping it held while waking from sleep (~1–2 s) — enters BLE DFU mode immediately (no hold timer or debounce in bootloader). |
+
+> **Tip (wake vs. DFU):** Because `PIN_PBSW` (pin `22`) is also `BOOTLOADER_BUTTON`, waking from System OFF sleep resets straight into the bootloader, which immediately samples pin `22`. If you're still holding the button when it checks, the roller enters DFU mode after ~1–2 s instead of booting the app. Use a quick tap and release to wake normally; the 8 s hold only applies when the roller is already awake.
 
 ### ANT+ Remote (`ANT_CTRL_BUTTON_*`)
 

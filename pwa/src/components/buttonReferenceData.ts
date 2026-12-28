@@ -37,12 +37,12 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     id: 'pbsw_wake',
     name: 'Wake from sleep',
     category: 'enclosure',
-    duration: 'Short press',
+    duration: 'Quick tap',
     trigger: 'While asleep',
     firmwareSymbol: 'sd_power_system_off wake',
     summary: 'Turns roller back on',
     description:
-      'Press the enclosure pushbutton to wake from System OFF sleep. Powering down via the button disables accelerometer wake, so use the button to turn it back on.',
+      'Use a quick tap and release to wake from System OFF sleep. Waking resets through the bootloader, which immediately checks pin 22 with no hold timer — if the button is still held down (~1–2 s), it enters DFU mode instead of booting the app firmware.',
   },
   {
     id: 'pbsw_sleep',
@@ -75,18 +75,18 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     firmwareSymbol: 'press_delay_8_sec',
     summary: 'Reboots into BLE DFU updater',
     description:
-      'Triggers automatically once held for 8 seconds (no need to release first). Reboots into the BLE DFU bootloader for OTA firmware updates; the back LED turns solid red.',
+      'While already awake, triggers automatically once held for 8 seconds (no need to release first). Reboots into the BLE DFU bootloader for OTA firmware updates; the back LED turns solid red.',
   },
   {
     id: 'pbsw_dfu_boot',
-    name: 'Force DFU mode at power-on',
+    name: 'Force DFU mode at power-on / wake',
     category: 'enclosure',
-    duration: 'Hold at boot',
+    duration: 'Hold at boot / wake',
     trigger: 'At power-on',
     firmwareSymbol: 'BOOTLOADER_BUTTON',
     summary: 'Stays in BLE DFU mode',
     description:
-      'Hold the pushbutton while connecting power to boot straight into the BLE DFU bootloader instead of launching the app firmware. Useful if the app firmware is unresponsive.',
+      'Hold the pushbutton while connecting power — or keep holding it while waking from sleep (~1–2 s) — to stay in the BLE DFU bootloader instead of launching the app firmware. The bootloader samples pin 22 immediately with no hold timer or debounce.',
   },
 
   // ANT+ remote control (ANT_CTRL_BUTTON_*)
