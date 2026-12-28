@@ -16,6 +16,8 @@ import {
   isFirmwareAtLeast,
 } from './irtProtocol';
 
+import { GearConfig } from '../model/gearEstimator';
+
 export interface IrtSettingsBackup {
   schemaVersion: 1;
   exportedAt: string;
@@ -31,6 +33,7 @@ export interface IrtSettingsBackup {
     powerAdjust?: FecPowerAdjustSettings;
     magCal?: FecMagCal;
   };
+  gearConfig?: GearConfig;
 }
 
 export function buildSettingsBackup(params: {
@@ -41,6 +44,7 @@ export function buildSettingsBackup(params: {
   fecUserConfig: FecUserConfig | null;
   fecPowerAdjust: FecPowerAdjustSettings | null;
   fecMagCal?: FecMagCal | null;
+  gearConfig?: GearConfig | null;
 }): IrtSettingsBackup {
   return {
     schemaVersion: 1,
@@ -57,6 +61,7 @@ export function buildSettingsBackup(params: {
       ...(params.fecPowerAdjust ? { powerAdjust: params.fecPowerAdjust } : {}),
       ...(params.fecMagCal ? { magCal: params.fecMagCal } : {}),
     },
+    ...(params.gearConfig ? { gearConfig: params.gearConfig } : {}),
   };
 }
 
@@ -148,6 +153,17 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
         `Mag Cal (0xF5): gap_offset=${sign}${m.gapOffset} (k_gap=${m.kGap.toFixed(3)})${magnetLabel}`,
       );
     }
+  }
+
+  if (backup.gearConfig && backup.gearConfig.chainrings.length > 0) {
+    const rings = backup.gearConfig.chainrings.join('/');
+    const cogs =
+      backup.gearConfig.cassette.length > 0
+        ? `${Math.min(...backup.gearConfig.cassette)}-${Math.max(...backup.gearConfig.cassette)}`
+        : '—';
+    lines.push(
+      `Gearing: ${rings} × ${cogs} (wheel=${backup.gearConfig.wheelCircumferenceMm} mm)`,
+    );
   }
 
   return lines.join('\n');

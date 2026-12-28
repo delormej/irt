@@ -105,8 +105,11 @@ import {
   RideView,
   SURFACE_PRESETS,
   formatRiderWindCoeff,
+  resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
+import { useGearEstimator } from './hooks/useGearEstimator';
+import { normalizeGearConfig } from './model/gearConfigStorage';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
 import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
@@ -294,6 +297,34 @@ export function App() {
   const caps = trainer.capabilities;
   const isBleMode = trainer.transportMode === 'ble';
   const isBleConnected = ble.connectionState === 'connected';
+  const resolvedCadence = resolveRideCadence({
+    telemetry: trainer.telemetry,
+    powerMeterTelemetry: trainer.powerMeterTelemetry,
+    powerMeterConnectionState: trainer.powerMeterConnectionState,
+  });
+  const latestRideSampleTs =
+    trainer.rideSamples.length > 0
+      ? trainer.rideSamples[trainer.rideSamples.length - 1].timestampMs
+      : 0;
+  const gear = useGearEstimator({
+    enabled: resolvedCadence.source !== null && trainer.activeDevice !== null,
+    speedMps: trainer.telemetry.speedMps ?? null,
+    cadenceRpm: resolvedCadence.cadenceRpm,
+    powerW:
+      trainer.powerMeterTelemetry?.instantPowerW ?? trainer.telemetry.instantPowerW ?? null,
+    sampleKey: latestRideSampleTs,
+    onShiftEvent: (est) => {
+      if (trainer.recording && est.shiftEvent) {
+        trainer.recordMarker('shift_event', {
+          development_m: est.developmentM !== null ? Number(est.developmentM.toFixed(3)) : null,
+          gear_ratio: est.gearRatio !== null ? Number(est.gearRatio.toFixed(3)) : null,
+          gear_front: est.gearFront,
+          gear_rear: est.gearRear,
+          shift_event: est.shiftEvent,
+        });
+      }
+    },
+  });
   const [activeTab, setActiveTab] = useState<NavTab>('bench');
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [navHidden, setNavHidden] = useState<boolean>(getInitialNavHidden);
@@ -750,6 +781,7 @@ export function App() {
       fecUserConfig: trainer.fecUserConfig,
       fecPowerAdjust: trainer.fecPowerAdjust,
       fecMagCal: trainer.fecMagCal,
+      gearConfig: gear.gearConfig,
     });
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -773,6 +805,10 @@ export function App() {
       );
       if (ok) {
         await trainer.restoreSettingsBackup(backup, persistSettings);
+        const restoredGear = normalizeGearConfig(backup.gearConfig);
+        if (restoredGear) {
+          gear.setGearConfig(restoredGear);
+        }
       }
     } catch (err) {
       window.alert(err instanceof Error ? err.message : String(err));
@@ -2914,7 +2950,10 @@ export function App() {
               onWindSpeedInputChange={setWindSpeedInput}
               onDraftingInputChange={setDraftingInput}
               onAeroBikeChange={setAeroBike}
-              onResetRide={trainer.resetRide}
+              onResetRide={() => {
+                trainer.resetRide();
+                gear.resetGearStats();
+              }}
               onSetTargetPower={async (w) => {
                 setTrainerMode(w === 0 && isBleMode ? 'standard' : 'erg');
                 setPowerInput(String(w));
@@ -2944,6 +2983,11 @@ export function App() {
               onPauseTrainer={() => void trainer.pauseTrainer().catch(() => {})}
               onResumeTrainer={() => void trainer.startOrResume().catch(() => {})}
               onRequestBleControl={() => void ble.requestControl().catch(() => {})}
+              gearConfig={gear.gearConfig}
+              gearEstimate={gear.gearEstimate}
+              gearCanExportCsv={gear.csvSampleCount > 0}
+              onGearConfigChange={gear.setGearConfig}
+              onExportGearCsv={gear.exportGearCsv}
             />
           ) : activeTab === 'explorer' ? (
             <ServoModelExplorerView

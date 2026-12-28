@@ -61,6 +61,13 @@ export function toggleAeroBikeWindCoeff(currentInput: string, nextAeroBike: bool
   return Math.min(1.86, Math.max(0, Math.round(scaled * 100) / 100)).toFixed(2);
 }
 import { LiveRideChart } from './LiveRideChart';
+import { GearInsightsCard } from './GearInsightsCard';
+import { GearSetupCard } from './GearSetupCard';
+import {
+  GearConfig,
+  GearEstimate,
+  formatGearChipText,
+} from '../model/gearEstimator';
 import {
   BikeIcon,
   CheckIcon,
@@ -336,6 +343,11 @@ interface RideViewProps {
   onPauseTrainer?: () => void;
   onResumeTrainer?: () => void;
   onRequestBleControl?: () => void;
+  gearConfig?: GearConfig;
+  gearEstimate?: GearEstimate | null;
+  gearCanExportCsv?: boolean;
+  onGearConfigChange?: (next: GearConfig) => void;
+  onExportGearCsv?: () => void;
 }
 
 export function RideView({
@@ -393,6 +405,11 @@ export function RideView({
   onPauseTrainer,
   onResumeTrainer,
   onRequestBleControl,
+  gearConfig,
+  gearEstimate = null,
+  gearCanExportCsv = false,
+  onGearConfigChange,
+  onExportGearCsv,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showSpeed, setShowSpeed] = useState(true);
@@ -571,6 +588,25 @@ export function RideView({
             {connectionState === 'searching' && <span className="md-chip warn sm">Searching…</span>}
             {connectionState === 'lost' && <span className="md-chip danger sm">No signal</span>}
             {trainerPaused && <span className="md-chip warn sm">Paused</span>}
+            {cadence.source !== null &&
+              gearEstimate &&
+              (() => {
+                const chip = formatGearChipText(gearEstimate);
+                if (!chip) return null;
+                return (
+                  <span
+                    className={`md-chip sm mono ${gearEstimate.crossChained ? 'warn' : 'primary'}`}
+                    title={
+                      gearEstimate.crossChained
+                        ? 'Cross-chained (big-big or small-small)'
+                        : 'Estimated gear ratio & development'
+                    }
+                  >
+                    {gearEstimate.crossChained && <WarningIcon size={13} />}
+                    {chip}
+                  </span>
+                );
+              })()}
             {screenAwake && (
               <span
                 className="md-wake-badge"
@@ -1412,6 +1448,37 @@ export function RideView({
           )}
         </div>
       </section>
+
+      {cadence.source !== null && gearConfig && gearEstimate && (
+        <GearInsightsCard
+          config={gearConfig}
+          stats={gearEstimate.stats}
+          onExportCsv={onExportGearCsv}
+          canExportCsv={gearCanExportCsv}
+        />
+      )}
+
+      {gearConfig && onGearConfigChange && (
+        <details className="md-stack">
+          <summary
+            className="md-muted"
+            style={{ cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, padding: '4px 2px' }}
+          >
+            Gear Setup ({gearConfig.chainrings.length > 0 ? gearConfig.chainrings.join('/') : 'Ratio only'}
+            {gearConfig.cassette.length > 0
+              ? ` × ${Math.min(...gearConfig.cassette)}-${Math.max(...gearConfig.cassette)}`
+              : ''}
+            {' · '}
+            {gearConfig.wheelCircumferenceMm} mm)
+          </summary>
+          <GearSetupCard
+            config={gearConfig}
+            measuredWheelMm={gearEstimate?.measuredWheelCircumferenceMm ?? null}
+            calibrationSamples={gearEstimate?.stats.calibrationSampleCount ?? 0}
+            onChange={onGearConfigChange}
+          />
+        </details>
+      )}
     </div>
   );
 }
