@@ -10,7 +10,6 @@
 #include "magnet.h"
 #include "speed.h"
 #include "power.h"
-#include "wahoo.h"
 #include "calibration.h"
 
 // ---------------------------------------------------------------------------

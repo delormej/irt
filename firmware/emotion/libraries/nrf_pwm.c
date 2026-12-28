@@ -81,6 +81,7 @@ static void inline pwm_timer_stop()
 	// Clear state flags.
 	m_is_running = false;
 	m_stop_requested = false;
+	m_step_us = 0;
 
 	//PWM_LOG("[PWM] Stopping at count: %i.\r\n", m_period_count);
 	m_period_count = 0;
@@ -101,27 +102,40 @@ static void inline pwm_set_pulse_us(uint16_t pulse_width_us)
 	m_last_us = pulse_width_us;
 }
 
+static int16_t pwm_calc_step_us(uint16_t current_us, uint16_t target_us, uint8_t smooth_steps)
+{
+	if (smooth_steps == 0u || target_us == current_us)
+	{
+		return 0;
+	}
+	if (target_us > current_us)
+	{
+		return (int16_t)smooth_steps * STEP_EASIER_FACTOR;
+	}
+	return (int16_t)smooth_steps * STEP_HARDER_FACTOR;
+}
+
 static void pwm_smooth_pulse(uint16_t target_us, uint8_t smooth_steps)
 {
 	uint16_t first_us;
 
 	// Set the goal.
 	m_target_us = target_us;
+	m_step_us = pwm_calc_step_us(m_last_us, target_us, smooth_steps);
 
-	if (m_target_us > m_last_us)
+	if (m_step_us > 0)
 	{
-		m_step_us = (int16_t)smooth_steps * STEP_EASIER_FACTOR;
-		first_us = m_last_us + (uint16_t)m_step_us;
-		if (first_us > m_target_us)
-		{
-			first_us = m_target_us;
-		}
+		int32_t next = (int32_t)m_last_us + (int32_t)m_step_us;
+		first_us = (next > (int32_t)m_target_us) ? m_target_us : (uint16_t)next;
+	}
+	else if (m_step_us < 0)
+	{
+		int32_t next = (int32_t)m_last_us + (int32_t)m_step_us;
+		first_us = (next < (int32_t)m_target_us) ? m_target_us : (uint16_t)next;
 	}
 	else
 	{
-		m_step_us = (int16_t)smooth_steps * STEP_HARDER_FACTOR;
-		int32_t next = (int32_t)m_last_us + m_step_us;
-		first_us = (next < (int32_t)m_target_us) ? m_target_us : (uint16_t)next;
+		first_us = m_target_us;
 	}
 
 	// Set first target.
@@ -196,28 +210,34 @@ static void pwm_ppi_init(void)
  */
 uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 {
-	uint32_t err_code;
-
 	if (pulse_width_us < PWM_PULSE_MIN ||
 				pulse_width_us > PWM_PULSE_MAX)
 	{
-		PWM_LOG("[PWM]:pwm_set_servo ERROR: Attempt to set servo out of range: %lu\r\n.",
-				pulse_width_us);
+		PWM_LOG("[PWM]:pwm_set_servo ERROR: Attempt to set servo out of range: %u\r\n.",
+				(unsigned int)pulse_width_us);
 
 		return NRF_ERROR_INVALID_PARAM;
 	}
 
-	// Ensure servo is not currently running.
+	// Mask TIMER2_IRQn while inspecting/updating shared ramp state.
+	sd_nvic_DisableIRQ(TIMER2_IRQn);
+	__asm__ volatile("" ::: "memory");
+
 	if (m_is_running)
 	{
-		err_code = pwm_stop_servo();
+		// Seamlessly retarget on the next clean CC[2] frame boundary without stopping TIMER2.
+		m_target_us = pulse_width_us;
+		m_step_us = pwm_calc_step_us(m_last_us, pulse_width_us, smooth_steps);
+		m_stop_requested = false;
+		m_period_count = 0;
 
-		if (err_code != NRF_SUCCESS)
-		{
-			return err_code;
-		}
+		__asm__ volatile("" ::: "memory");
+		// Do NOT clear pending IRQ so any CC[2] edge during the brief mask fires immediately.
+		sd_nvic_EnableIRQ(TIMER2_IRQn);
+		return NRF_SUCCESS;
 	}
 
+	m_target_us = pulse_width_us;
 	if (smooth_steps > 0 && m_last_us != 0)
 	{
 		// Setup smoothing.
@@ -229,8 +249,9 @@ uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 		pwm_set_pulse_us(pulse_width_us);
 	}
 
-	// Reset the counter & flag.
+	// Reset the counter & flags.
 	m_period_count = 0;
+	m_stop_requested = false;
 	m_is_running = true;
 
     // Assign the interrupt to fire on COMPARE[2].
@@ -239,6 +260,7 @@ uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
 
 	// Clear any stale pending IRQ and enable interrupt handler.
 	sd_nvic_ClearPendingIRQ(TIMER2_IRQn);
+	__asm__ volatile("" ::: "memory");
 	sd_nvic_EnableIRQ(TIMER2_IRQn);
 
 	//PWM_LOG("[PWM] Set Servo started: %.2f.\r\n", SECONDS_CURRENT);
@@ -270,6 +292,12 @@ uint32_t pwm_stop_servo(void)
 
 	pwm_timer_stop();
 
+	// Re-arm GPIOTE output LOW so toggle polarity can never be left inverted.
+	nrf_gpiote_task_config(IRT_GPIOTE_CH_TASK_TOGGLE,
+			m_pwm_pin_output,
+			NRF_GPIOTE_POLARITY_TOGGLE,
+			NRF_GPIOTE_INITIAL_VALUE_LOW);
+
 	if (retries > RETRY_STOP_MAX)
 	{
 		// Force off.
@@ -293,9 +321,23 @@ uint16_t pwm_get_servo_position()
 	return m_last_us;
 }
 
+/**@brief	Returns the ultimate commanded servo target position.
+ */
+uint16_t pwm_get_target_position(void)
+{
+	return m_target_us;
+}
+
 bool pwm_is_moving(void)
 {
-	return m_is_running && (m_step_us != 0 || m_period_count < 15);
+	if (!m_is_running)
+	{
+		return false;
+	}
+	int16_t step  = m_step_us;
+	uint8_t count = m_period_count;
+	__asm__ volatile("" ::: "memory");
+	return m_is_running && (step != 0 || count < 15);
 }
 
 /**@brief 	Initializes PWM.
@@ -330,25 +372,32 @@ void TIMER2_IRQHandler(void)
 
 	if (m_step_us != 0)
 	{
-		uint16_t next_pulse_us = (m_last_us + m_step_us);
+		int32_t next_pulse_us = (int32_t)m_last_us + (int32_t)m_step_us;
 
 		if ( m_step_us > 0 && m_last_us < m_target_us )
 		{
 			// Don't overshoot the goal.
 			pwm_set_pulse_us(
-					next_pulse_us < m_target_us ? next_pulse_us : m_target_us);
+					next_pulse_us < (int32_t)m_target_us ? (uint16_t)next_pulse_us : m_target_us);
 		}
 		else if ( m_step_us < 0 && m_last_us > m_target_us )
 		{
 			// Don't overshoot the goal.
 			pwm_set_pulse_us(
-					next_pulse_us > m_target_us ? next_pulse_us : m_target_us);
+					next_pulse_us > (int32_t)m_target_us ? (uint16_t)next_pulse_us : m_target_us);
 		}
 		else
 		{
+			// Reached target: clear stepping and hold final pulse for ~5 frames (100 ms settling).
 			m_step_us = 0;
-			m_stop_requested = true;
+			m_period_count = PULSE_TRAIN_MAX_COUNT - 5u;
 		}
+	}
+	else if (m_last_us != m_target_us)
+	{
+		// Unsmoothed retarget while running: apply new target on the clean frame boundary.
+		pwm_set_pulse_us(m_target_us);
+		m_period_count = 0;
 	}
 	else if (m_period_count++ >= PULSE_TRAIN_MAX_COUNT)
 	{

@@ -23,7 +23,6 @@
 #include "magnet.h"
 #include "irt_settings_codec.h"
 #include "calibration.h"
-#include "wahoo.h" // need a couple of defines from here.
 #include "debug.h"
 
 /**@brief Debug logging for module.
@@ -926,7 +925,7 @@ void ant_fec_apply_set_servo(uint8_t payload[TX_BUFFER_SIZE])
     rc_evt_t evt;
     memset(&evt, 0, sizeof(evt));
     evt.operation = RESISTANCE_SET_SERVO_POS;
-    evt.pBuffer   = &payload[3]; /* Matches evt_buffer[ANT_BP_COMMAND_OFFSET + 2] */
+    evt.pBuffer   = &payload[3]; /* 2-byte little-endian servo position in 0xF0 0x61 payload */
     mp_evt_handlers->on_set_resistance(evt);
 }
 

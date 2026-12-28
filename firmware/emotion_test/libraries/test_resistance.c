@@ -20,12 +20,15 @@ static uint32_t s_timer_start_count = 0;
 static uint32_t s_timer_stop_count = 0;
 
 static uint16_t s_pwm_pos = 0u;
+static uint16_t s_pwm_target_pos = 0u;
+static bool     s_pwm_defer_pos_update = false;
 static uint8_t  s_pwm_last_smooth = 0;
 static uint32_t s_pwm_set_count = 0;
 static bool     s_pwm_moving = false;
 
 static float    s_speed_mps = 9.0f;
 static float    s_accel_mps2 = 0.0f;
+static uint8_t  s_last_speed_avg_req_sec = 0u;
 
 static float    s_pm_avg_watts = 0.0f;
 static uint8_t  s_pm_samples = 0;
@@ -81,6 +84,8 @@ void pwm_init(uint32_t pwm_pin_output_number)
 {
     (void)pwm_pin_output_number;
     s_pwm_pos = 0u;
+    s_pwm_target_pos = 0u;
+    s_pwm_defer_pos_update = false;
     s_pwm_last_smooth = 0;
     s_pwm_set_count = 0;
     s_pwm_moving = false;
@@ -92,7 +97,11 @@ uint32_t pwm_set_servo(uint16_t pulse_width_us, uint8_t smooth_steps)
     {
         return NRF_ERROR_INVALID_PARAM;
     }
-    s_pwm_pos = pulse_width_us;
+    s_pwm_target_pos = pulse_width_us;
+    if (!s_pwm_defer_pos_update)
+    {
+        s_pwm_pos = pulse_width_us;
+    }
     s_pwm_last_smooth = smooth_steps;
     s_pwm_set_count++;
     return NRF_SUCCESS;
@@ -109,6 +118,11 @@ uint16_t pwm_get_servo_position(void)
     return s_pwm_pos;
 }
 
+uint16_t pwm_get_target_position(void)
+{
+    return s_pwm_target_pos;
+}
+
 bool pwm_is_moving(void)
 {
     return s_pwm_moving;
@@ -116,7 +130,7 @@ bool pwm_is_moving(void)
 
 float speed_average_mps(uint8_t seconds)
 {
-    (void)seconds;
+    s_last_speed_avg_req_sec = seconds;
     return s_speed_mps;
 }
 
@@ -233,6 +247,7 @@ static void setup_fixture(int16_t servo_offset, bool pm_paired)
 
     s_speed_mps     = 9.0f;
     s_accel_mps2    = 0.0f;
+    s_last_speed_avg_req_sec = 0u;
     s_pm_avg_watts  = 0.0f;
     s_pm_samples    = 0;
     s_pm_reset_count = 0;
@@ -248,6 +263,7 @@ static void setup_fixture(int16_t servo_offset, bool pm_paired)
     s_timer_start_count = 0;
     s_timer_stop_count  = 0;
     s_pwm_moving    = false;
+    s_pwm_defer_pos_update = false;
     s_app_error_count = 0u;
 
     magnet_init(&s_profile.ca_mag_factors);
@@ -499,7 +515,7 @@ static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
     // Enter SIM mode with extreme bogus PM reading: allow_pm_update is false so offset stays 0.
     s_pm_samples = 12;
     s_pm_avg_watts = 900.0f;
-    resistance_grade_set(0.02f);
+    resistance_sim_set(0.0f, 0.02f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
 
     float expected_sim_2pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
     target_power_e t;
@@ -521,7 +537,7 @@ static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
     CuAssertDblEquals(tc, expected_sim_2pct, actual_2pct, 3.0);
 
     // Grade change to 3% (~432 W, within Eddy v2 magnet physical range at 9 m/s): converges smoothly.
-    resistance_grade_set(0.03f);
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
     float expected_sim_3pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
     for (int i = 0; i < 12; i++)
     {
@@ -540,7 +556,7 @@ static void test_sim_mode_pm_convergence_and_grade_change(CuTest* tc)
     s_profile.power_adjust_seconds = 0;
     s_pm_samples = 12;
     s_pm_avg_watts = 1500.0f;
-    resistance_grade_set(0.025f);
+    resistance_sim_set(0.0f, 0.025f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
     float expected_sim_25pct = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
     float actual_25pct = (power_magoff(s_speed_mps) + 35.0f) +
                          magnet_watts(s_speed_mps, resistance_servo_position());
@@ -669,7 +685,7 @@ static void test_sim_speed_drop_parks_at_min_resistance(CuTest* tc)
     setup_fixture(351, false);
     s_speed_mps = 9.0f;
 
-    resistance_grade_set(0.03f);
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
     CuAssertTrue(tc, resistance_servo_position() < MAGNET_POSITION_MIN_RESISTANCE);
     CuAssertIntEquals(tc, TARGET_AT_POWER, resistance_state_get()->power_limit);
 
@@ -1190,8 +1206,7 @@ static void test_resistance_sim_set_atomic_no_stale_leak(CuTest* tc)
     s_speed_mps = 9.0f;
 
     // Seed non-default wind & drafting in SIM, then switch back to STANDARD.
-    resistance_windspeed_set(12.0f);
-    resistance_drafting_set(0.25f);
+    resistance_sim_set(12.0f, 0.0f, DEFAULT_CRR, SIM_C, 0.25f);
     resistance_level_set(0);
     CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
 
@@ -1306,6 +1321,363 @@ static void test_small_magnet_resistance_range_and_validation(CuTest* tc)
     CuAssertTrue(tc, !resistance_positions_validate(&presets));
 }
 
+// 31. v2.8.0: Immediate SIM updates on each of the 5 params move servo immediately
+//     without restarting m_adjust_timer_id, preserve allow_pm_update == false, and
+//     treat unchanged repeated SIM updates as no-ops.
+static void test_sim_immediate_updates_all_params_without_timer_restart(CuTest* tc)
+{
+    setup_fixture(351, true);
+    s_speed_mps = 9.0f;
+    s_profile.power_adjust_seconds = 3;
+
+    // Seed bogus PM reading to confirm immediate SIM updates never corrupt m_pm_offset_watts.
+    s_pm_samples = 12;
+    s_pm_avg_watts = 1500.0f;
+
+    uint32_t starts_before = s_timer_start_count;
+    resistance_sim_set(0.0f, 0.01f, 0.004f, 0.51f, 1.0f);
+    CuAssertIntEquals(tc, (int)(starts_before + 1u), (int)s_timer_start_count);
+
+    uint32_t timer_starts = s_timer_start_count;
+    uint32_t timer_stops  = s_timer_stop_count;
+    uint16_t prev_pos     = resistance_servo_position();
+
+    // 1) Grade change (1% -> 1.5%): moves immediately harder, timer untouched.
+    resistance_sim_set(0.0f, 0.015f, 0.004f, 0.51f, 1.0f);
+    CuAssertTrue(tc, resistance_servo_position() < prev_pos);
+    CuAssertIntEquals(tc, (int)timer_starts, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,  (int)s_timer_stop_count);
+    prev_pos = resistance_servo_position();
+
+    // 2) Wind speed change (0 -> +2 m/s headwind): moves immediately harder, timer untouched.
+    resistance_sim_set(2.0f, 0.015f, 0.004f, 0.51f, 1.0f);
+    CuAssertTrue(tc, resistance_servo_position() < prev_pos);
+    CuAssertIntEquals(tc, (int)timer_starts, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,  (int)s_timer_stop_count);
+    prev_pos = resistance_servo_position();
+
+    // 3) Crr change (0.004 -> 0.012): moves immediately harder, timer untouched.
+    resistance_sim_set(2.0f, 0.015f, 0.012f, 0.51f, 1.0f);
+    CuAssertTrue(tc, resistance_servo_position() < prev_pos);
+    CuAssertIntEquals(tc, (int)timer_starts, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,  (int)s_timer_stop_count);
+    prev_pos = resistance_servo_position();
+
+    // 4) Cw change (0.51 -> 0.30): moves immediately easier, timer untouched.
+    resistance_sim_set(2.0f, 0.015f, 0.012f, 0.30f, 1.0f);
+    CuAssertTrue(tc, resistance_servo_position() > prev_pos);
+    CuAssertIntEquals(tc, (int)timer_starts, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,  (int)s_timer_stop_count);
+    prev_pos = resistance_servo_position();
+
+    // 5) Drafting change (1.0 -> 0.5): moves immediately easier, timer untouched.
+    resistance_sim_set(2.0f, 0.015f, 0.012f, 0.30f, 0.5f);
+    CuAssertTrue(tc, resistance_servo_position() > prev_pos);
+    CuAssertIntEquals(tc, (int)timer_starts, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,  (int)s_timer_stop_count);
+
+    // Verify open-loop match (confirming bogus 1500 W PM never poisoned offset).
+    float expected_w = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    float mag_w = expected_w - power_magoff(s_speed_mps);
+    if (mag_w < 0.0f) mag_w = 0.0f;
+    target_power_e lim = TARGET_UNDETERMINED;
+    CuAssertIntEquals(tc, (int)magnet_position(s_speed_mps, mag_w, &lim), (int)resistance_servo_position());
+
+    // 6) Identical repeat is a complete no-op (no PWM call, no timer start/stop).
+    uint32_t pwm_sets_before = s_pwm_set_count;
+    resistance_sim_set(2.0f, 0.015f, 0.012f, 0.30f, 0.5f);
+    CuAssertIntEquals(tc, (int)pwm_sets_before, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, (int)timer_starts,    (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)timer_stops,     (int)s_timer_stop_count);
+}
+
+// 32. v2.8.0: FE_FINISHED_PAUSED handling on entering_sim and mid-SIM changes
+//     (both speed > 1.0 and speed < 1.0) plus recovery via resistance_resume().
+static void test_sim_paused_handling_and_resume(CuTest* tc)
+{
+    // Part A: entering_sim while paused with speed > 1.0 m/s.
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    resistance_erg_set(200); // Starts adjust timer and engages servo.
+    uint16_t pos_before_pause = resistance_servo_position();
+    uint32_t starts_before = s_timer_start_count;
+    uint32_t stops_before  = s_timer_stop_count;
+
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_sim_set(0.0f, 0.04f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, RESISTANCE_SET_SIM, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, (int)pos_before_pause, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, (int)starts_before, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)(stops_before + 1u), (int)s_timer_stop_count);
+
+    // Unpause and resume -> adjusts immediately to 4% SIM and restarts timer.
+    s_ctx.fe_state = FE_IN_USE;
+    resistance_resume();
+    CuAssertIntEquals(tc, (int)(starts_before + 1u), (int)s_timer_start_count);
+    float sim4_w = simulation_watts(s_speed_mps, s_profile.total_weight_kg, resistance_state_get());
+    target_power_e lim = TARGET_UNDETERMINED;
+    uint16_t expected_sim4 = magnet_position(s_speed_mps, sim4_w - power_magoff(s_speed_mps), &lim);
+    CuAssertIntEquals(tc, (int)expected_sim4, (int)resistance_servo_position());
+
+    // Part B: mid-SIM change while paused with speed > 1.0 m/s stops running timer and holds servo.
+    starts_before = s_timer_start_count;
+    stops_before  = s_timer_stop_count;
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    resistance_sim_set(0.0f, 0.01f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, (int)expected_sim4, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, (int)starts_before, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)(stops_before + 1u), (int)s_timer_stop_count);
+
+    // Part C: mid-SIM change while paused with speed < 1.0 m/s parks at min resistance without starting timer.
+    s_speed_mps = 0.5f;
+    resistance_sim_set(0.0f, 0.02f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MIN_RESISTANCE, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 0, (int)s_pwm_last_smooth);
+    CuAssertIntEquals(tc, (int)starts_before, (int)s_timer_start_count);
+
+    // Resume riding -> re-engages 2% SIM and restarts timer.
+    s_ctx.fe_state = FE_IN_USE;
+    s_speed_mps = 9.0f;
+    resistance_resume();
+    CuAssertIntEquals(tc, (int)(starts_before + 1u), (int)s_timer_start_count);
+    CuAssertTrue(tc, resistance_servo_position() < MAGNET_POSITION_MIN_RESISTANCE);
+
+    // Part D: entering_sim while paused with speed < 1.0 m/s parks at min resistance.
+    setup_fixture(0, false);
+    s_speed_mps = 0.5f;
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    starts_before = s_timer_start_count;
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, (int)MAGNET_POSITION_MIN_RESISTANCE, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, (int)starts_before, (int)s_timer_start_count);
+}
+
+// 33. v2.8.0: Runtime power_adjust_seconds 0 <-> >0 transitions during SIM,
+//     plus SIM -> STANDARD and SIM -> PERCENT stopping the adjust timer.
+static void test_sim_runtime_adjust_interval_transitions_and_mode_exit(CuTest* tc)
+{
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+    s_profile.power_adjust_seconds = 0;
+
+    // Enter SIM with interval == 0: timer must NOT start.
+    resistance_sim_set(0.0f, 0.02f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 0, (int)s_timer_start_count);
+
+    // Runtime toggle 0 -> 3 followed by SIM change: timer MUST start.
+    s_profile.power_adjust_seconds = 3;
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 1, (int)s_timer_start_count);
+
+    // Subsequent SIM change while running: timer stays running without restart.
+    uint32_t stops_before = s_timer_stop_count;
+    resistance_sim_set(0.0f, 0.025f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 1, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)stops_before, (int)s_timer_stop_count);
+
+    // Runtime toggle 3 -> 0 followed by SIM change: timer MUST stop.
+    s_profile.power_adjust_seconds = 0;
+    resistance_sim_set(0.0f, 0.02f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 1, (int)s_timer_start_count);
+    CuAssertIntEquals(tc, (int)(stops_before + 1u), (int)s_timer_stop_count);
+
+    // Re-enable 0 -> 3, start timer, then exit SIM -> STANDARD: timer MUST stop.
+    s_profile.power_adjust_seconds = 3;
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 2, (int)s_timer_start_count);
+    stops_before = s_timer_stop_count;
+    resistance_level_set(1);
+    CuAssertIntEquals(tc, RESISTANCE_SET_STANDARD, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, (int)(stops_before + 1u), (int)s_timer_stop_count);
+
+    // Re-enter SIM, then exit SIM -> PERCENT: timer MUST stop.
+    resistance_sim_set(0.0f, 0.03f, DEFAULT_CRR, SIM_C, SIM_DRAFTING_FACTOR);
+    CuAssertIntEquals(tc, 3, (int)s_timer_start_count);
+    stops_before = s_timer_stop_count;
+    resistance_pct_set(0.5f);
+    CuAssertIntEquals(tc, RESISTANCE_SET_PERCENT, resistance_state_get()->mode);
+    CuAssertIntEquals(tc, (int)(stops_before + 1u), (int)s_timer_stop_count);
+}
+
+// 34. v2.8.0: Mid-ramp target comparison (m_target_us vs m_last_us):
+//     crest retarget within 2 counts of m_last_us MUST move; tiny nudge within 2 counts
+//     of m_target_us MUST NOT re-invoke pwm_set_servo().
+static void test_mid_ramp_target_comparison_vs_instantaneous_pos(CuTest* tc)
+{
+    setup_fixture(351, false);
+
+    // Move to 1300 settled first (physical 1651).
+    resistance_position_set(1300u, 0u);
+    CuAssertIntEquals(tc, 1300, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 1300, (int)resistance_target_position());
+
+    // Begin smoothed ramp toward 1000 (physical 1351) while m_last_us stays mid-ramp at 1300.
+    s_pwm_defer_pos_update = true;
+    resistance_position_set(1000u, 4u);
+    CuAssertIntEquals(tc, 1300, (int)resistance_servo_position());
+    CuAssertIntEquals(tc, 1000, (int)resistance_target_position());
+
+    // Tiny nudge within 2 counts of m_target_us (1002 vs 1000): MUST NOT churn PWM.
+    uint32_t sets_before = s_pwm_set_count;
+    resistance_position_set(1002u, 4u);
+    CuAssertIntEquals(tc, (int)sets_before, (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1000, (int)resistance_target_position());
+
+    // Crest retarget within 2 counts of m_last_us (1301 vs 1300), but 301 counts from target 1000:
+    // MUST invoke pwm_set_servo() and update target to 1301!
+    resistance_position_set(1301u, 4u);
+    CuAssertIntEquals(tc, (int)(sets_before + 1u), (int)s_pwm_set_count);
+    CuAssertIntEquals(tc, 1301, (int)resistance_target_position());
+}
+
+// 35. v2.8.0: Cumulative PM reference tracking (m_pm_ref_servo_pos + threshold 12)
+//     prevents m_pm_offset_watts poisoning on 20-count single moves and 3x10-count climbs.
+static void test_cumulative_pm_ref_prevents_offset_poisoning(CuTest* tc)
+{
+    // Part A: Single 20-count move (> 12 threshold, < old 25 threshold) arms m_servo_ramping.
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+
+    resistance_erg_set(200);
+    s_pwm_moving = false;
+    resistance_poll();
+    uint16_t pos_settled = resistance_servo_position();
+
+    // Perform one clean PM update at pos_settled with exact model watts (syncs m_pm_ref_servo_pos).
+    s_pm_samples = 12;
+    s_pm_avg_watts = power_magoff(s_speed_mps) + magnet_watts(s_speed_mps, pos_settled);
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, (int)pos_settled, (int)resistance_servo_position());
+
+    // Move servo by 20 counts (while servo is moving) -> must arm m_servo_ramping.
+    s_pwm_moving = true;
+    resistance_position_set((uint16_t)(pos_settled - 20u), 4u);
+    uint32_t resets_before = s_pm_reset_count;
+
+    // Timer fires before ramp settles with huge bogus PM reading: must be skipped (offset stays 0).
+    s_pm_samples = 12;
+    s_pm_avg_watts = 900.0f;
+    fire_adjust_timer();
+    // Open-loop fallback returns to pos_settled (proving offset stayed 0.0f).
+    CuAssertIntEquals(tc, (int)pos_settled, (int)resistance_servo_position());
+
+    // Once servo settles, resistance_poll() flushes stale PM average exactly once.
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, (int)(resets_before + 1u), (int)s_pm_reset_count);
+
+    // Part B: 3 x 10-count multi-step climb accumulates > 12 counts from m_pm_ref_servo_pos.
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+    resistance_position_set(1400u, 0u);
+    s_pwm_moving = false;
+    resistance_poll(); // m_pm_ref_servo_pos = 1400
+    resets_before = s_pm_reset_count;
+
+    // Step 1: 1400 -> 1390 (delta 10 <= 12): does NOT arm m_servo_ramping.
+    resistance_position_set(1390u, 4u);
+    resistance_poll();
+    CuAssertIntEquals(tc, (int)resets_before, (int)s_pm_reset_count);
+
+    // Step 2: 1390 -> 1380 (cumulative delta 20 > 12 from 1400): arms m_servo_ramping!
+    s_pwm_moving = true;
+    resistance_position_set(1380u, 4u);
+
+    // Step 3: 1380 -> 1370 (cumulative delta 30 > 12 from 1400): remains armed!
+    resistance_position_set(1370u, 4u);
+
+    // Settle -> resistance_poll() triggers exactly one PM average reset and updates baseline to 1370.
+    s_pwm_moving = false;
+    resistance_poll();
+    CuAssertIntEquals(tc, (int)(resets_before + 1u), (int)s_pm_reset_count);
+}
+
+// 36. v2.8.0: Input validation for all 5 resistance_sim_set() parameters
+//     (rejects NaN, +/-Inf, and out-of-range; accepts valid boundaries & zeros).
+static void test_sim_input_validation_all_five_params(CuTest* tc)
+{
+    setup_fixture(0, false);
+    s_speed_mps = 9.0f;
+
+    resistance_sim_set(1.0f, 0.03f, 0.004f, 0.51f, 0.8f);
+    irt_resistance_state_t * st = resistance_state_get();
+    uint32_t sets_after_valid = s_pwm_set_count;
+
+    const float bad_vals[] = { NAN, INFINITY, -INFINITY };
+    for (unsigned i = 0; i < sizeof(bad_vals) / sizeof(bad_vals[0]); i++)
+    {
+        float b = bad_vals[i];
+        resistance_sim_set(b,    0.05f, 0.005f, 0.60f, 0.5f);
+        resistance_sim_set(2.0f, b,     0.005f, 0.60f, 0.5f);
+        resistance_sim_set(2.0f, 0.05f, b,      0.60f, 0.5f);
+        resistance_sim_set(2.0f, 0.05f, 0.005f, b,     0.5f);
+        resistance_sim_set(2.0f, 0.05f, 0.005f, 0.60f, b);
+    }
+
+    // Out-of-range finite values for each of the 5 parameters.
+    resistance_sim_set(-50.01f, 0.05f,  0.005f, 0.60f, 0.5f);
+    resistance_sim_set( 50.01f, 0.05f,  0.005f, 0.60f, 0.5f);
+    resistance_sim_set(  2.0f, -2.01f,  0.005f, 0.60f, 0.5f);
+    resistance_sim_set(  2.0f,  2.01f,  0.005f, 0.60f, 0.5f);
+    resistance_sim_set(  2.0f,  0.05f, -0.001f, 0.60f, 0.5f);
+    resistance_sim_set(  2.0f,  0.05f,  0.101f, 0.60f, 0.5f);
+    resistance_sim_set(  2.0f,  0.05f,  0.005f,-0.01f, 0.5f);
+    resistance_sim_set(  2.0f,  0.05f,  0.005f, 5.01f, 0.5f);
+    resistance_sim_set(  2.0f,  0.05f,  0.005f, 0.60f,-0.01f);
+    resistance_sim_set(  2.0f,  0.05f,  0.005f, 0.60f, 1.01f);
+
+    // State and PWM call count must remain completely unchanged.
+    CuAssertIntEquals(tc, (int)sets_after_valid, (int)s_pwm_set_count);
+    CuAssertDblEquals(tc, 1.0,   st->wind_speed_mps,  1e-5);
+    CuAssertDblEquals(tc, 0.03,  st->grade,           1e-5);
+    CuAssertDblEquals(tc, 0.004, st->crr,             1e-6);
+    CuAssertDblEquals(tc, 0.51,  st->c,               1e-5);
+    CuAssertDblEquals(tc, 0.8,   st->drafting_factor, 1e-5);
+
+    // Valid zeros and exact lower/upper boundaries MUST be accepted.
+    resistance_sim_set(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    CuAssertDblEquals(tc, 0.0, st->wind_speed_mps,  1e-5);
+    CuAssertDblEquals(tc, 0.0, st->grade,           1e-5);
+    CuAssertDblEquals(tc, 0.0, st->crr,             1e-6);
+    CuAssertDblEquals(tc, 0.0, st->c,               1e-5);
+    CuAssertDblEquals(tc, 0.0, st->drafting_factor, 1e-5);
+
+    resistance_sim_set(-50.0f, -2.0f, 0.0f, 0.0f, 0.0f);
+    CuAssertDblEquals(tc, -50.0, st->wind_speed_mps, 1e-5);
+    CuAssertDblEquals(tc,  -2.0, st->grade,          1e-5);
+
+    resistance_sim_set(50.0f, 2.0f, 0.1f, 5.0f, 1.0f);
+    CuAssertDblEquals(tc, 50.0, st->wind_speed_mps,  1e-5);
+    CuAssertDblEquals(tc,  2.0, st->grade,           1e-5);
+    CuAssertDblEquals(tc,  0.1, st->crr,             1e-5);
+    CuAssertDblEquals(tc,  5.0, st->c,               1e-5);
+    CuAssertDblEquals(tc,  1.0, st->drafting_factor, 1e-5);
+}
+
+// 37. v2.8.0: power_average_seconds == 0 falls back to DEFAULT_POWER_AVERAGE_SECONDS
+//     for both speed_average_mps() and ant_bp_avg_power_window().
+static void test_power_average_seconds_zero_fallback_guard(CuTest* tc)
+{
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+    s_profile.power_average_seconds = 0u;
+
+    resistance_erg_set(200);
+    CuAssertIntEquals(tc, (int)DEFAULT_POWER_AVERAGE_SECONDS, (int)s_last_speed_avg_req_sec);
+
+    s_pwm_moving = false;
+    resistance_poll();
+    s_pm_samples = 12;
+    s_pm_avg_watts = 200.0f;
+    s_last_speed_avg_req_sec = 0u;
+    s_last_bp_req_sec = 0u;
+
+    fire_adjust_timer();
+    CuAssertIntEquals(tc, (int)DEFAULT_POWER_AVERAGE_SECONDS, (int)s_last_speed_avg_req_sec);
+    CuAssertIntEquals(tc, (int)DEFAULT_POWER_AVERAGE_SECONDS, (int)s_last_bp_req_sec);
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1339,5 +1711,12 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_resistance_sim_set_atomic_no_stale_leak);
     SUITE_ADD_TEST(suite, test_resistance_resume_restarts_timer_after_pause);
     SUITE_ADD_TEST(suite, test_small_magnet_resistance_range_and_validation);
+    SUITE_ADD_TEST(suite, test_sim_immediate_updates_all_params_without_timer_restart);
+    SUITE_ADD_TEST(suite, test_sim_paused_handling_and_resume);
+    SUITE_ADD_TEST(suite, test_sim_runtime_adjust_interval_transitions_and_mode_exit);
+    SUITE_ADD_TEST(suite, test_mid_ramp_target_comparison_vs_instantaneous_pos);
+    SUITE_ADD_TEST(suite, test_cumulative_pm_ref_prevents_offset_poisoning);
+    SUITE_ADD_TEST(suite, test_sim_input_validation_all_five_params);
+    SUITE_ADD_TEST(suite, test_power_average_seconds_zero_fallback_guard);
     return suite;
 }

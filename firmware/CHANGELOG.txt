@@ -1,9 +1,85 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.7.1 down to 1.15.6 (newest first)
+Releases covered: 2.8.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.8.0  (2026-12-28)  [Instant SIM Response, Mid-Ramp PWM & Wahoo Cleanup]
+--------------------------------------------------------------------------------
+Changed
+  - Made Simulation (SIM) mode respond immediately to grade, wind, crr, cw, and
+    drafting updates—matching ERG mode responsiveness and eliminating the 0–3 s
+    dead time spent waiting for `m_adjust_timer_id` (`power_adjust_seconds`):
+      * Unified ANT+ FE-C Page 50 (`RESISTANCE_SET_FE_WIND`) and Page 51
+        (`RESISTANCE_SET_TRACK`) in `main.c` onto the atomic
+        `resistance_sim_set()` API shared with BLE FTMS Op `0x11`
+        (`BLE_FTMS_OP_SET_INDOOR_BIKE_SIM`), fixing partial-update ordering on
+        SIM entry and preserving untouched fields across split FE-C pages.
+      * On SIM entry (`entering_sim`), `resistance_sim_set()` moves immediately
+        and starts `m_adjust_timer_id`; on subsequent mid-SIM parameter changes,
+        it recomputes and moves the servo immediately (`allow_pm_update = false`)
+        without restarting the periodic adjustment timer so steady-state speed
+        and paired power-meter closed-loop feedback keep running on cadence.
+      * Added `resistance_target_position()` / `pwm_get_target_position()` so
+        `resistance_position_set()` compares new moves against the commanded
+        target (`m_target_us`) rather than instantaneous mid-ramp position
+        (`m_last_us`), preventing ignored crest reversals and redundant PWM
+        churn while keeping `resistance_servo_position()` physical for power
+        calculation; synchronous FTMS `0x2ADA` command-echo status updates now
+        read `resistance_target_position()`.
+  - Removed legacy Wahoo KICKR CPCP protocol dead code (`wahoo.c`, `wahoo.h`,
+    `set_sim_params()`, `set_wheel_params()`, dead Wahoo opcodes in `main.c`
+    and `resistance.h`, and the 5 legacy single-field SIM setters in
+    `resistance.c/.h`):
+      * Moved the 6 active IRT `0xF0` vendor command defines (`0x61`,
+        `0x64`–`0x68`) into `irt_common.h`.
+      * Preserved exact wire-ABI numeric values for Page `0xF1` modes
+        (`0x40`–`0x43`), ANT+ FE-C opcodes (`0x30`–`0x33`), and direct servo
+        control (`0x5B`), and kept standard BLE CPS (`0x1818`) intact.
+
+Fixed
+  - Replaced mid-ramp `pwm_stop_servo()` restarts in `nrf_pwm.c` with seamless
+    mid-ramp retargeting under masked `TIMER2_IRQn`, eliminating a GPIOTE
+    toggle-polarity inversion / `APP_ERROR_CHECK()` reboot hazard caused by
+    nRF51's disconnected output-pin input buffer under frequent 1 Hz SIM
+    updates:
+      * Retargeting while `m_is_running` updates `m_target_us` and `m_step_us`
+        in place without stopping `TIMER2` mid-pulse; smoothed ramps now hold
+        the final pulse for ~5 frames (~100 ms settling) while clearing
+        `pwm_is_moving()` immediately; `pwm_stop_servo()` re-arms GPIOTE LOW.
+      * Closed an ISR/main-loop torn-read race in `pwm_is_moving()` against
+        `pwm_timer_stop()` on terminal frame 50 by re-verifying `m_is_running`
+        after a compiler barrier.
+  - Hardened SIM/ERG resistance control edge cases in `resistance.c`:
+      * Preserved the `FE_FINISHED_PAUSED` guard on immediate SIM updates
+        (storing latest parameters for `resistance_resume()` without engaging
+        the magnet while paused).
+      * Tracked `m_adjust_timer_running` so runtime `power_adjust_seconds`
+        toggles (`0 <-> >0`) and mode exits (`STANDARD` / `PERCENT`) start or
+        stop `m_adjust_timer_id` cleanly.
+      * Tracked cumulative servo displacement since the last clean PM baseline
+        (`m_pm_ref_servo_pos`) with `AVG_RESET_SERVO_THRESHOLD = 12` so small
+        immediate SIM moves and gradual multi-step climbs flush stale PM samples
+        after settling instead of corrupting `m_pm_offset_watts`.
+      * Added full single-precision NaN/Inf/range validation for all 5
+        `resistance_sim_set()` parameters and guarded `power_average_seconds == 0`
+        against returning `0.0f` from `speed_average_mps()`.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_8_0`):
+      * `.bin`: `50,976 B` (`-272 B` vs `2.7.1`'s `51,248 B`; `70,880 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `51,479 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_8_0.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `896 B` (`-8 B` vs `2.7.1`'s
+        `904 B`; `__HeapLimit=0x20003400`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `192/192` firmware CuTest passing (`+7` new SIM/timer/PM
+    tests in `test_resistance.c` and `+9` new direct `nrf_pwm.c` retargeting
+    tests in `test_pwm.exe`); clean debug build passing, clean release restored
+    in `_build/`.
+  - Live hardware smoke test: Pending local roller smoke test after deployment.
 
 --------------------------------------------------------------------------------
 Version 2.7.1  (2026-12-26)  [S310 ANT+/BLE Coexistence & Discovery Hardening]

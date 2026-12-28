@@ -5,7 +5,6 @@
 #include <stddef.h>
 #include <string.h>
 #include "calibration.h"
-#include "wahoo.h"
 
 #define CAL_TS_MASK_20BIT           0xFFFFFu
 #define CAL_WARMUP_TOTAL_TICKS_MAX  2400u   // 600 s @ 4 Hz

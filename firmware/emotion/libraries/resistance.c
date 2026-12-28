@@ -54,8 +54,8 @@ typedef struct {
 /**@brief	Determines if the move is above the threshold for a servo move.
  */
 #define ABOVE_TRESHOLD(MOVE_POS, CURRENT_POS)										\
-		((MOVE_POS - CURRENT_POS) > MIN_THRESHOLD_MOVE || 			\
-				(CURRENT_POS - MOVE_POS > MIN_THRESHOLD_MOVE))		\
+		(((int32_t)(MOVE_POS) - (int32_t)(CURRENT_POS)) > MIN_THRESHOLD_MOVE || 	\
+				((int32_t)(CURRENT_POS) - (int32_t)(MOVE_POS)) > MIN_THRESHOLD_MOVE)
 
 // MACRO for getting to the array.
 #define RESISTANCE_LEVEL 	mp_user_profile->servo_positions.positions
@@ -70,6 +70,9 @@ static irt_context_t*			mp_current_state;
 static irt_resistance_state_t	m_resistance_state;
 static float					m_pm_offset_watts = 0.0f;
 static bool						m_servo_ramping   = false;
+static uint16_t					m_pm_ref_servo_pos = MAGNET_POSITION_OFF;
+static bool						m_adjust_timer_running = false;
+static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer);
 static void resistance_adjust(bool allow_pm_update);
 static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb);
 static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, bool allow_pm_update);
@@ -84,13 +87,14 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 static void adjustment_timeout_handler(void * p_context)
 {
 	(void)p_context;
-	resistance_adjust(true);
+	m_adjust_timer_running = false;
+	resistance_adjust_internal(true, true);
 }
 
-static bool should_reset_power_avg(uint16_t servo_pos, uint16_t current_servo_pos)
+static bool should_reset_power_avg(uint16_t servo_pos, uint16_t ref_servo_pos)
 {
-	const int16_t AVG_RESET_SERVO_THRESHOLD = 25;
-	int16_t change = (int16_t)servo_pos - (int16_t)current_servo_pos;
+	const int16_t AVG_RESET_SERVO_THRESHOLD = 12;
+	int16_t change = (int16_t)servo_pos - (int16_t)ref_servo_pos;
 	if (change < 0)
 	{
 		change = -change;
@@ -117,6 +121,8 @@ irt_resistance_state_t* resistance_init(uint32_t servo_pin_number,
 	memset(&m_resistance_state, 0, sizeof(m_resistance_state));
 	m_pm_offset_watts = 0.0f;
 	m_servo_ramping   = false;
+	m_pm_ref_servo_pos = MAGNET_POSITION_OFF;
+	m_adjust_timer_running = false;
 
 	 /*	fCrr is the coefficient of rolling resistance (unitless). Default value is 0.004.
 	 *
@@ -131,14 +137,15 @@ irt_resistance_state_t* resistance_init(uint32_t servo_pin_number,
 	// Initialize pulse-width-modulation.
 	pwm_init(servo_pin_number);
 
-	// Always start off with resistance at level 0.
-	resistance_level_set(0);
-
     // Timer set to interval to re-adjust in erg/sim mode based.
+    // Created before resistance_level_set(0) so m_adjust_timer_id is always valid.
     uint32_t err_code = app_timer_create(&m_adjust_timer_id,
                                 APP_TIMER_MODE_SINGLE_SHOT,
                                 adjustment_timeout_handler);
 	APP_ERROR_CHECK(err_code);
+
+	// Always start off with resistance at level 0.
+	resistance_level_set(0);
 
 	// Return the state object.
 	return &m_resistance_state;
@@ -170,6 +177,20 @@ uint16_t resistance_servo_position()
 	}
 	return MAGNET_POSITION_OFF;
 }
+
+/**@brief		Gets the current target user friendly magnet position,
+ * 				integrating any servo offset.
+ */
+uint16_t resistance_target_position(void)
+{
+	uint16_t raw_target_position = pwm_get_target_position();
+	if (raw_target_position > 0 && raw_target_position != MAGNET_POSITION_OFF)
+	{
+		return clamp_user_servo_pos(
+			(int32_t)raw_target_position - (int32_t)mp_user_profile->servo_offset);
+	}
+	return MAGNET_POSITION_OFF;
+}
 	
 /**@brief		Gets the current resistance state object.
  *
@@ -190,6 +211,7 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 	// Actual servo position after calibration.
 	uint16_t actual_servo_pos;
 	uint16_t current_servo_pos = resistance_servo_position();
+	uint16_t target_servo_pos  = resistance_target_position();
 
 	/*
 	 * NOTE: SERVO OFFSET LOGIC
@@ -250,10 +272,11 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 		}
 	}
 
-	// Check if we actually need to move.
+	// Check if we actually need to move (compare against commanded target so
+	// mid-ramp retargets aren't suppressed and converging ramps aren't churned).
 	bool servo_uninitialized = (pwm_get_servo_position() == 0u);
 	if ( servo_uninitialized ||
-		((current_servo_pos != servo_pos) && ABOVE_TRESHOLD(servo_pos, current_servo_pos)) )
+		((target_servo_pos != servo_pos) && ABOVE_TRESHOLD(servo_pos, target_servo_pos)) )
 	{
 		// Don't smooth on first servo move after boot or when reducing resistance in erg mode.
 		if (servo_uninitialized ||
@@ -266,7 +289,11 @@ void resistance_position_set(uint16_t servo_pos, uint8_t smooth_steps)
 		err_code = pwm_set_servo(actual_servo_pos, smooth_steps);
 		APP_ERROR_CHECK(err_code);
 
-		if (!servo_uninitialized && should_reset_power_avg(servo_pos, current_servo_pos))
+		if (servo_uninitialized)
+		{
+			m_pm_ref_servo_pos = servo_pos;
+		}
+		else if (should_reset_power_avg(servo_pos, m_pm_ref_servo_pos))
 		{
 			m_servo_ramping = true;
 		}
@@ -321,6 +348,8 @@ void resistance_level_set(uint8_t level)
 		level = RESISTANCE_LEVELS - 1;
 	}
 	
+	app_timer_stop(m_adjust_timer_id);
+	m_adjust_timer_running = false;
 	m_resistance_state.mode = RESISTANCE_SET_STANDARD;
 	m_resistance_state.level = level;
 	resistance_position_set(RESISTANCE_LEVEL[level], 0);
@@ -371,6 +400,8 @@ void resistance_pct_set(float percent)
 	*/
 	uint16_t position;
 	uint16_t max_res_pos = magnet_max_resistance_pos();
+	app_timer_stop(m_adjust_timer_id);
+	m_adjust_timer_running = false;
 	m_resistance_state.mode = RESISTANCE_SET_PERCENT;
 
 	if (!(percent > 0.0f))
@@ -479,6 +510,8 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 						m_pm_offset_watts = -base;
 					}
 
+					m_pm_ref_servo_pos = resistance_servo_position();
+
 					fb.pm_valid = true;
 					fb.avg_pm   = avg_pm;
 					fb.pm_speed = pm_speed;
@@ -578,13 +611,21 @@ static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_f
  * 				speed and watts, for erg/sim mode.
  *
  */
-static void resistance_adjust(bool allow_pm_update)
+static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 {
-	float speed_mps = speed_average_mps(mp_user_profile->power_average_seconds);
+	uint8_t avg_sec = (mp_user_profile->power_average_seconds > 0u)
+		? mp_user_profile->power_average_seconds
+		: DEFAULT_POWER_AVERAGE_SECONDS;
+	float speed_mps = speed_average_mps(avg_sec);
 
 	// Skip actual adjustment if we're paused.
 	if (mp_current_state->fe_state == FE_FINISHED_PAUSED)
 	{
+		if (m_adjust_timer_running)
+		{
+			app_timer_stop(m_adjust_timer_id);
+			m_adjust_timer_running = false;
+		}
 		if (speed_mps < 1.0f)
 		{
 			RC_LOG("[RC] Device is slowing to a stop, turning off erg resistance.\r\n");
@@ -594,17 +635,46 @@ static void resistance_adjust(bool allow_pm_update)
 		return;
 	}
 
-	// Stop the timer if we were in erg/sim mode, regardless of whether
-	// adjustment interval is 0 or not, it will not error if timer was
-	// never started.  This guarantees that timer will stop even if user
-	// changed the adjust timeout to 0 after a timer already started (possible case).
-	app_timer_stop(m_adjust_timer_id);
+	if (restart_timer)
+	{
+		// Stop the timer if we were in erg/sim mode, regardless of whether
+		// adjustment interval is 0 or not, it will not error if timer was
+		// never started.  This guarantees that timer will stop even if user
+		// changed the adjust timeout to 0 after a timer already started (possible case).
+		app_timer_stop(m_adjust_timer_id);
+		m_adjust_timer_running = false;
+	}
 
-	pm_feedback_t pm_fb = calc_avg_magoff_watts(mp_user_profile->power_average_seconds, speed_mps, allow_pm_update);
+	pm_feedback_t pm_fb = calc_avg_magoff_watts(avg_sec, speed_mps, allow_pm_update);
 	adjust_to_target(m_resistance_state.mode, speed_mps, &pm_fb);
-	if (adjustment_timer_in_use())
-		// Start the timer for next resistance adjustment.
-		APP_ERROR_CHECK(app_timer_start(m_adjust_timer_id, ADJUSTMENT_INTERVAL, NULL));
+
+	if (restart_timer)
+	{
+		if (adjustment_timer_in_use())
+		{
+			// Start the timer for next resistance adjustment.
+			APP_ERROR_CHECK(app_timer_start(m_adjust_timer_id, ADJUSTMENT_INTERVAL, NULL));
+			m_adjust_timer_running = true;
+		}
+	}
+	else
+	{
+		if (adjustment_timer_in_use() && !m_adjust_timer_running)
+		{
+			APP_ERROR_CHECK(app_timer_start(m_adjust_timer_id, ADJUSTMENT_INTERVAL, NULL));
+			m_adjust_timer_running = true;
+		}
+		else if (!adjustment_timer_in_use() && m_adjust_timer_running)
+		{
+			app_timer_stop(m_adjust_timer_id);
+			m_adjust_timer_running = false;
+		}
+	}
+}
+
+static void resistance_adjust(bool allow_pm_update)
+{
+	resistance_adjust_internal(allow_pm_update, true);
 }
 
 void resistance_poll(void)
@@ -612,6 +682,7 @@ void resistance_poll(void)
 	if (m_servo_ramping && !pwm_is_moving())
 	{
 		m_servo_ramping = false;
+		m_pm_ref_servo_pos = resistance_servo_position();
 		RC_LOG("[RC] resetting bp avg after ramp\r\n");
 		ant_bp_avg_power_reset();
 	}
@@ -620,10 +691,12 @@ void resistance_poll(void)
 void resistance_calibration_hold(uint16_t servo_pos)
 {
 	app_timer_stop(m_adjust_timer_id);
+	m_adjust_timer_running = false;
 	m_resistance_state.mode = RESISTANCE_SET_STANDARD;
 	m_resistance_state.level = 0u;
 	resistance_position_set(servo_pos, 0u);
 	m_servo_ramping = false;
+	m_pm_ref_servo_pos = resistance_target_position();
 }
 
 /**@brief		Sets erg mode with a watt target.  If 0, resumes last setting.
@@ -656,99 +729,18 @@ void resistance_erg_set(uint16_t watts)
 	}
 }
 
-/**@brief		Sets simulation grade.
- *				Range is -2.0 - +2.0.  E.g. 6% grade is 0.06.
- *
- */
-void resistance_grade_set(float grade)
-{
-	if (grade > 2.0f || grade < -2.0f)
-	{
-		RC_LOG("[RC]:Grade out of range: %.2f\r\n", grade);
-		return; //APP_ERROR_CHECK(NRF_ERROR_INVALID_PARAM);
-	}
-	
-	if (m_resistance_state.mode != RESISTANCE_SET_SIM)
-	{
-		m_resistance_state.mode = RESISTANCE_SET_SIM;
-		m_resistance_state.grade = grade;
-		resistance_adjust(false);
-	}
-	else if (m_resistance_state.grade != grade)
-	{
-		m_resistance_state.grade = grade;
-		if (ADJUSTMENT_INTERVAL == 0)
-			resistance_adjust(false);
-	}
-}
-
-/**@brief		Sets simulation wind speed.
- *
- */
-void resistance_windspeed_set(float wind_speed_mps)
-{
-	if (m_resistance_state.mode != RESISTANCE_SET_SIM)
-	{
-		m_resistance_state.mode = RESISTANCE_SET_SIM;
-		m_resistance_state.wind_speed_mps = wind_speed_mps;
-		resistance_adjust(false);
-	}
-	else if (m_resistance_state.wind_speed_mps != wind_speed_mps)
-	{
-		m_resistance_state.wind_speed_mps = wind_speed_mps;
-		if (ADJUSTMENT_INTERVAL == 0)
-			resistance_adjust(false);
-	}
-}
-
-/**@brief		Sets simulation coefficient of rolling resistance.
- *
- *@remarks      The drafting factor scales the total wind resistance depending 
- *              on the position of the user relative to other virtual competitors. 
- *              The drafting scale factor ranges from 0.0 to 1.0, where 0.0 removes
- *              all air resistance from the simulation, and 1.0 indicates no drafting
- *              effects (e.g. cycling alone, or in the lead of a pack). 
- */
-void resistance_drafting_set(float factor)
-{
-	if (m_resistance_state.mode != RESISTANCE_SET_SIM)
-	{
-		m_resistance_state.mode = RESISTANCE_SET_SIM;
-		m_resistance_state.drafting_factor = factor;
-		resistance_adjust(false);
-	}
-	else if (m_resistance_state.drafting_factor != factor)
-	{
-		m_resistance_state.drafting_factor = factor;
-		if (ADJUSTMENT_INTERVAL == 0)
-			resistance_adjust(false);
-	}
-}
-
-/**@brief		Sets simulation coefficient of drag.
- *
- */
-void resistance_c_set(float drag)
-{
-	m_resistance_state.c = drag;
-}
-
-/**@brief		Sets simulation coefficient of rolling resistance.
- *
- */
-void resistance_crr_set(float crr)
-{
-	m_resistance_state.crr = crr;
-}
-
 /**@brief		Atomically updates all simulation parameters and switches to SIM mode
- *				with a single resistance adjustment on mode entry.
+ *				with an immediate resistance adjustment.
  */
 void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float drafting)
 {
-	if (!(grade >= -2.0f && grade <= 2.0f))
+	if (!(grade >= -2.0f && grade <= 2.0f) ||
+	    !(wind_mps >= -50.0f && wind_mps <= 50.0f) ||
+	    !(crr >= 0.0f && crr <= 0.1f) ||
+	    !(cw >= 0.0f && cw <= 5.0f) ||
+	    !(drafting >= 0.0f && drafting <= 1.0f))
 	{
-		RC_LOG("[RC]:Grade out of range: %.2f\r\n", grade);
+		RC_LOG("[RC]:SIM param out of range\r\n");
 		return;
 	}
 
@@ -766,9 +758,13 @@ void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float 
 	m_resistance_state.drafting_factor = drafting;
 	m_resistance_state.mode            = RESISTANCE_SET_SIM;
 
-	if (entering_sim || (ADJUSTMENT_INTERVAL == 0 && changed))
+	if (entering_sim)
 	{
-		resistance_adjust(false);
+		resistance_adjust_internal(false, true);
+	}
+	else if (changed)
+	{
+		resistance_adjust_internal(false, false);
 	}
 }
 

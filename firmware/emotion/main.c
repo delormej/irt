@@ -51,7 +51,6 @@
 #include "speed.h"
 #include "power.h"
 #include "user_profile.h"
-#include "wahoo.h"
 #include "ble_ant.h"
 #include "ant_bike_power.h"
 #include "ant_bike_speed.h"
@@ -242,69 +241,6 @@ static void sys_evt_dispatch(uint32_t sys_evt)
     }
 }
 
-/*----------------------------------------------------------------------------
- * KICKR resistance commands.
- * ----------------------------------------------------------------------------*/
-
-/**@brief Parses the wheel params message from the KICKR.  It then advises the
- * 		  speed module and updates the user profile.  */
-static void set_wheel_params(uint16_t value)
-{
-	uint16_t wheel_size;
-	
-	// Comes as 20700 for example, we'll round to nearest mm.
-	wheel_size = value / 10;
-
-	if (mp_user_profile->wheel_size_mm != wheel_size && wheel_size > 1800)
-	{
-		LOG("[MAIN]:set_wheel_params {wheel:%lu}\r\n", wheel_size);
-
-		mp_user_profile->wheel_size_mm = wheel_size;
-		// Schedule an update to persist the profile to flash.
-		user_profile_store();
-	}
-}
-
-/**@brief	Parses the SET_SIM message from the KICKR and has user profile info.
- * 			Reinitializes the power module if weight changed.
- */
-static void set_sim_params(uint8_t *pBuffer)
-{
-	// Weight comes through in KG as 8500 85.00kg for example.
-	float c, crr;
-	uint16_t weight;
-
-	weight = uint16_decode(pBuffer);
-
-	if (weight  > 30.0f) // minimum weight.
-	{
-		if (mp_user_profile->total_weight_kg != weight)
-		{
-			mp_user_profile->total_weight_kg = weight;
-
-			// Schedule an update to persist the profile to flash.
-			user_profile_store();
-		}
-	}
-
-	// Co-efficient for rolling resistance.
-	crr = wahoo_decode_crr(&(pBuffer[2]));
-	// Co-efficient of drag.
-	c = wahoo_decode_c(&(pBuffer[4]));
-
-	// Store and just precision if new values came across.
-	if (crr > 0.0f)
-		resistance_crr_set(crr);
-	if (c > 0.0f)
-		resistance_c_set(c);
-
-	/*
-	LOG("[MAIN]:set_sim_params {weight:%.2f, crr:%i, c:%i}\r\n",
-		(mp_user_profile->total_weight_kg / 100.0f),
-		(uint16_t)(m_sim_forces.crr * 10000),
-		(uint16_t)(m_sim_forces.c * 1000) ); */
-}
-
 /**@brief	Helper method that updates context object with current resistance state.
  * 			Copies the resistance state for point in time reporting.
  *          NOTE: this must be called @4hz in main handler.
@@ -391,7 +327,7 @@ static void notify_ftms_resistance_state(void)
 		case RESISTANCE_SET_STANDARD:
 		case RESISTANCE_SET_PERCENT:
 		{
-			uint8_t lvl = resistance_pct_get(resistance_servo_position()) / 2u;
+			uint8_t lvl = resistance_pct_get(resistance_target_position()) / 2u;
 			if (lvl > (uint8_t)BLE_FTMS_RES_MAX)
 			{
 				lvl = (uint8_t)BLE_FTMS_RES_MAX;
@@ -990,38 +926,27 @@ static void on_ble_uart(uint8_t * data, uint16_t length)
 	LOG("[MAIN]:on_ble_uart data: %*.*s\r\n", length, length, data);
 }
 
-/*@brief	Event handler that the cycling power service calls when a set resistance
- *				command is received.
- *
+/**@brief	Event handler called when an ANT+ FE-C or Admin resistance control
+ *			command is received.
  */
 static void on_set_resistance(rc_evt_t rc_evt)
 {
-	uint16_t value = 0;
-
 	if (calibration_is_active())
 	{
 		return;
 	}
 
-    // Only applies to the older WAHOO messages and not FE-C
-    if (rc_evt.operation >= RESISTANCE_SET_PERCENT &&
-        rc_evt.operation <= RESISTANCE_START_STOP_TR )
-    {
-	   value =  uint16_decode(rc_evt.pBuffer);
-    }
-
-	LOG("[MAIN]:on_set_resistance {OP:%#.2x,VAL:%i}\r\n",
-			(uint8_t)rc_evt.operation, value);
-	// 
+	LOG("[MAIN]:on_set_resistance {OP:%#.2x}\r\n",
+			(uint8_t)rc_evt.operation);
+	//
 	// Parse the messages and set state or resistance as appropriate.
 	// Snapshot resistance state before applying so repeated identical ANT+ FE-C
 	// commands do not emit redundant BLE 0x2ADA notifications.
 	//
 	bool notify_ftms = false;
 	resistance_mode_t prev_mode    = mp_resistance_state->mode;
-	uint8_t           prev_level   = mp_resistance_state->level;
 	uint16_t          prev_erg     = mp_resistance_state->erg_watts;
-	uint8_t           prev_res_pct = resistance_pct_get(resistance_servo_position());
+	uint8_t           prev_res_pct = resistance_pct_get(resistance_target_position());
 	float             prev_wind    = mp_resistance_state->wind_speed_mps;
 	float             prev_grade   = mp_resistance_state->grade;
 	float             prev_crr     = mp_resistance_state->crr;
@@ -1029,92 +954,43 @@ static void on_set_resistance(rc_evt_t rc_evt)
 
 	switch (rc_evt.operation)
 	{
-		case RESISTANCE_SET_STANDARD:
-			value = (uint8_t)value;
-			resistance_level_set(value);
-			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
-			              (mp_resistance_state->level != prev_level) ||
-			              (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
-			break;
-			
-		case RESISTANCE_SET_PERCENT:
-			// Parse the buffer for percentage.
-			resistance_pct_set(wahoo_resistance_pct_decode(value));
-			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
-			              (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
-			break;
-
-		case RESISTANCE_SET_ERG:
-			// Assign target watt level.
-			resistance_erg_set(value);
-			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
-			              (mp_resistance_state->erg_watts != prev_erg);
-			break;
-
-		// This message never seems to come via the apps?
-		case RESISTANCE_SET_SIM:
-			set_sim_params(rc_evt.pBuffer);
-			break;
-			
-		case RESISTANCE_SET_SLOPE:
-			// Parse out the slope.
-			resistance_grade_set(wahoo_sim_grade_decode(value));
-			break;
-			
-		case RESISTANCE_SET_WIND:
-			// Parse out the wind speed.
-			resistance_windspeed_set(wahoo_sim_wind_decode(value));
-			break;
-			
-		case RESISTANCE_SET_WHEEL_CR:
-			//  Parse wheel size and update accordingly.
-			set_wheel_params(value);
-			break;
-			
-		case RESISTANCE_SET_CRR:
-			resistance_crr_set(wahoo_decode_crr(rc_evt.pBuffer));
-			break;
-
-		case RESISTANCE_SET_C:
-			resistance_c_set(wahoo_decode_c(rc_evt.pBuffer));
-			break;
-
 		case RESISTANCE_SET_SERVO_POS:
 			// Move the servo to a specific position.
-			resistance_position_set(value, 0);
+			if (rc_evt.pBuffer != NULL)
+			{
+				resistance_position_set(uint16_decode(rc_evt.pBuffer), 0);
+			}
 			break;
-
-		case RESISTANCE_SET_WEIGHT:
-			set_sim_params(rc_evt.pBuffer);
-            break;
 
 		case RESISTANCE_SET_BASIC:
             resistance_pct_set(rc_evt.total_resistance);
             notify_ftms = (mp_resistance_state->mode != prev_mode) ||
-                          (resistance_pct_get(resistance_servo_position()) != prev_res_pct);
+                          (resistance_pct_get(resistance_target_position()) != prev_res_pct);
             break;
-            
+
         case RESISTANCE_SET_TARGET_POWER:
              resistance_erg_set(rc_evt.target_power);
              notify_ftms = (mp_resistance_state->mode != prev_mode) ||
                            (mp_resistance_state->erg_watts != prev_erg);
             break;
-                    
+
         case RESISTANCE_SET_FE_WIND:
-			// set c, wind speed, drafting factor.
-            resistance_c_set(rc_evt.wind.wind_coefficient);
-            // Convert to meters per second.
-            resistance_windspeed_set(rc_evt.wind.wind_speed_km * 0.277778f);
-            // Set drafting factor.
-            resistance_drafting_set(rc_evt.wind.drafting_factor);
+            resistance_sim_set((float)rc_evt.wind.wind_speed_km * 0.277778f,
+                               mp_resistance_state->grade,
+                               mp_resistance_state->crr,
+                               rc_evt.wind.wind_coefficient,
+                               rc_evt.wind.drafting_factor);
             notify_ftms = (mp_resistance_state->mode != prev_mode) ||
                           (mp_resistance_state->wind_speed_mps != prev_wind) ||
                           (mp_resistance_state->c != prev_c);
 			break;
-			
+
         case RESISTANCE_SET_TRACK:
-        	resistance_grade_set(rc_evt.track.grade);
-			resistance_crr_set(rc_evt.track.crr);
+            resistance_sim_set(mp_resistance_state->wind_speed_mps,
+                               rc_evt.track.grade,
+                               rc_evt.track.crr,
+                               mp_resistance_state->c,
+                               mp_resistance_state->drafting_factor);
 			notify_ftms = (mp_resistance_state->mode != prev_mode) ||
 			              (mp_resistance_state->grade != prev_grade) ||
 			              (mp_resistance_state->crr != prev_crr);

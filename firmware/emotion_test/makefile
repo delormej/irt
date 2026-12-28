@@ -6,6 +6,7 @@ ANT_BP_TARGET = test_ant_bp.exe
 CALIBRATION_TARGET = test_calibration.exe
 ANT_FEC_TARGET = test_ant_fec.exe
 CTF_OFFSET_TARGET = test_ctf_offset.exe
+PWM_TARGET = test_pwm.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -85,9 +86,14 @@ CTF_OFFSET_SOURCES = ./cutest/CuTest.c
 CTF_OFFSET_SOURCES += ./ctf_offset/test_ctf_offset.c
 CTF_OFFSET_SOURCES += ../emotion/libraries/ctf_offset.c
 
+PWM_INCLUDES = -I./pwm/include/ $(INCLUDES)
+PWM_SOURCES = ./cutest/CuTest.c
+PWM_SOURCES += ./pwm/test_pwm.c
+PWM_SOURCES += ../emotion/libraries/nrf_pwm.c
+
 .PHONY: all clean
 
-all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET)
+all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET)
 
 $(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
@@ -107,5 +113,8 @@ $(ANT_FEC_TARGET): $(ANT_FEC_SOURCES) $(HEADERS) makefile
 $(CTF_OFFSET_TARGET): $(CTF_OFFSET_SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(CTF_OFFSET_TARGET) $(INCLUDES) $(CTF_OFFSET_SOURCES) $(LIB)
 
+$(PWM_TARGET): $(PWM_SOURCES) $(HEADERS) $(wildcard ./pwm/include/*.h) makefile
+	$(CC) $(CFLAGS) -o $(PWM_TARGET) $(PWM_INCLUDES) $(PWM_SOURCES) $(LIB)
+
 clean:
-	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET)

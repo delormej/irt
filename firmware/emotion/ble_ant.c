@@ -32,7 +32,6 @@
 #include "ant_fec.h"
 #include "user_profile.h"
 #include "irt_ant_channels.h"
-#include "wahoo.h"
 #include "ble_dis.h"
 #include "ble_cps.h"
 #include "ble_ftms.h"
@@ -391,7 +390,7 @@ static bool admin_encode_page(uint8_t page_id, uint8_t out[BLE_IRT_ADMIN_CMD_LEN
 static void admin_move_servo(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
 {
 	ant_fec_apply_set_servo(page);
-	uint8_t lvl = resistance_pct_get(resistance_servo_position()) / 2u;
+	uint8_t lvl = resistance_pct_get(resistance_target_position()) / 2u;
 	if (lvl > (uint8_t)BLE_FTMS_RES_MAX)
 	{
 		lvl = (uint8_t)BLE_FTMS_RES_MAX;

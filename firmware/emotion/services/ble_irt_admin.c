@@ -7,7 +7,6 @@
 #include "app_util.h"
 #include "ble_ant.h"
 #include "ant_fec.h"
-#include "wahoo.h"
 #include "irt_common.h"
 #include "fec_req_queue.h"
 #include "calibration.h"

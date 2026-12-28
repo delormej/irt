@@ -82,6 +82,16 @@ static bool __inline__ irt_feature_is_available(uint16_t feature)
 #endif
 
 //
+// Command identifiers for FE-C 0xF0 (IRT vendor command) messages.
+//
+#define ANT_BP_MOVE_SERVO_COMMAND			0x61
+#define ANT_BP_ENABLE_DFU_COMMAND			0x64
+#define TOGGLE_BG_SCANNING_COMMAND			0x65
+#define BLINK_LED_COMMAND					0x66
+#define SET_PARAMETER_COMMAND				0x67
+#define IRT_CALIBRATION_COMMAND				0x68
+
+//
 // Parameter identifiers for FE-C 0xF0 0x67 (SET_PARAMETER_COMMAND) subpages.
 //
 #define IRT_MSG_PAGE2_SUBPAGE_INDEX			2u					// Index of the subpage in the message buffer.
