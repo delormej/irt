@@ -95,6 +95,17 @@ export function isWebUsbSupported(): boolean {
 export const ANT_CHANNEL_TRAINER = 0;
 export const ANT_CHANNEL_POWER_METER = 1;
 
+const ACK_TIMEOUT_MS = 2000;
+const ACK_RETRY_DELAY_MS = 100;
+const ACK_BUSY_RETRY_DELAY_MS = 250;
+
+class WaitTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WaitTimeoutError';
+  }
+}
+
 export class WebUsbAntStick {
   private device: USBDevice | null = null;
   private epIn = 0;
@@ -102,6 +113,7 @@ export class WebUsbAntStick {
   private reading = false;
   private parser = new AntFrameParser();
   private waiters: PendingWaiter[] = [];
+  private ackQueues = new Map<number, Promise<void>>();
   private channels = new Map<number, { assigned: boolean; open: boolean }>();
   private extRxMode: 'none' | 'legacy' | 'libConfig' = 'none';
   private logSeq = 0;
@@ -335,45 +347,148 @@ export class WebUsbAntStick {
     note?: string,
     channel = ANT_CHANNEL_TRAINER,
   ): Promise<void> {
+    if (payload.length !== 8) {
+      throw new Error(`ANT+ payload must be 8 bytes, got ${payload.length}`);
+    }
     if (!this.isConnected || !this.channels.get(channel)?.open) {
       throw new Error('ANT+ channel is not open');
     }
-    if (payload.length !== 8) {
-      throw new Error(`ANT+ payload must be 8 bytes, got ${payload.length}`);
+
+    // ANT sticks allow only one active acknowledged transfer per channel at a time;
+    // serialize callers so overlapping commands cannot trigger TRANSFER_IN_PROGRESS
+    // (0x1F) or steal each other's EVENT_TRANSFER_TX_* waiters.
+    const prev = this.ackQueues.get(channel) ?? Promise.resolve();
+    const run = prev
+      .catch(() => {})
+      .then(() => this.sendAcknowledgedNow(payload, retries, note, channel));
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.ackQueues.set(channel, tail);
+    try {
+      await run;
+    } finally {
+      if (this.ackQueues.get(channel) === tail) {
+        this.ackQueues.delete(channel);
+      }
+    }
+  }
+
+  private async sendAcknowledgedNow(
+    payload: Uint8Array,
+    retries: number,
+    note: string | undefined,
+    channel: number,
+  ): Promise<void> {
+    if (!this.isConnected || !this.channels.get(channel)?.open) {
+      throw new Error('ANT+ channel is not open');
     }
 
     this.emitLog('TX', channel, payload, note);
 
     const frame = buildAntFrame(AntMsgId.ACKNOWLEDGED_DATA, [channel, ...payload]);
+    let lastReason = 'no response';
+
     for (let attempt = 1; attempt <= retries; attempt++) {
-      const waiter = this.waitForFrame(
-        (f) =>
-          f.msgId === AntMsgId.CHANNEL_RESPONSE &&
-          f.payload[0] === channel &&
-          f.payload[1] === 0x01 &&
-          (f.payload[2] === AntEventCode.EVENT_TRANSFER_TX_COMPLETED ||
-            f.payload[2] === AntEventCode.EVENT_TRANSFER_TX_FAILED),
-        2000,
+      if (!this.isConnected || !this.channels.get(channel)?.open) {
+        throw new Error('ANT+ channel is not open');
+      }
+
+      const waiter = this.createWaiter(
+        (f) => {
+          if (
+            f.msgId !== AntMsgId.CHANNEL_RESPONSE ||
+            f.payload.length < 3 ||
+            f.payload[0] !== channel
+          ) {
+            return false;
+          }
+          const respId = f.payload[1];
+          const code = f.payload[2];
+          if (respId === 0x01) {
+            return (
+              code === AntEventCode.EVENT_TRANSFER_TX_COMPLETED ||
+              code === AntEventCode.EVENT_TRANSFER_TX_FAILED ||
+              code === AntEventCode.EVENT_CHANNEL_CLOSED ||
+              code === AntEventCode.EVENT_RX_FAIL_GO_TO_SEARCH
+            );
+          }
+          return (
+            respId === AntMsgId.ACKNOWLEDGED_DATA && code !== AntEventCode.RESPONSE_NO_ERROR
+          );
+        },
+        ACK_TIMEOUT_MS,
+        'ACKNOWLEDGED_DATA',
       );
 
-      await this.writeRaw(frame);
-      const response = await waiter;
-      if (response.payload[2] === AntEventCode.EVENT_TRANSFER_TX_COMPLETED) {
-        return;
+      let response: AntFrame;
+      try {
+        await this.writeRaw(frame);
+        response = await waiter.promise;
+      } catch (err) {
+        waiter.cancel();
+        if (err instanceof WaitTimeoutError) {
+          lastReason = 'timeout';
+          if (attempt < retries) {
+            await this.sleep(ACK_RETRY_DELAY_MS);
+          }
+          continue;
+        }
+        throw err;
       }
-      await this.sleep(100);
+
+      const respId = response.payload[1];
+      const code = response.payload[2];
+
+      if (respId === 0x01) {
+        if (code === AntEventCode.EVENT_TRANSFER_TX_COMPLETED) {
+          return;
+        }
+        if (code === AntEventCode.EVENT_CHANNEL_CLOSED) {
+          throw new Error('ANT+ channel closed during acknowledged transfer');
+        }
+        if (code === AntEventCode.EVENT_RX_FAIL_GO_TO_SEARCH) {
+          lastReason = 'EVENT_RX_FAIL_GO_TO_SEARCH';
+          if (attempt < retries) {
+            await this.sleep(ACK_BUSY_RETRY_DELAY_MS);
+          }
+          continue;
+        }
+        lastReason = 'EVENT_TRANSFER_TX_FAILED';
+        if (attempt < retries) {
+          await this.sleep(ACK_RETRY_DELAY_MS);
+        }
+        continue;
+      }
+
+      // Synchronous 0x4F error response
+      if (
+        code === AntEventCode.TRANSFER_IN_PROGRESS ||
+        code === AntEventCode.TRANSFER_SEQUENCE_NUMBER_ERROR ||
+        code === AntEventCode.TRANSFER_IN_ERROR
+      ) {
+        lastReason = `0x${code.toString(16).toUpperCase()}`;
+        if (attempt < retries) {
+          await this.sleep(ACK_BUSY_RETRY_DELAY_MS);
+        }
+        continue;
+      }
+
+      throw new Error(
+        `ANT+ acknowledged transfer rejected with code 0x${code.toString(16).toUpperCase()}`,
+      );
     }
 
-    throw new Error(`ANT+ acknowledged transfer failed after ${retries} attempts`);
+    throw new Error(
+      `ANT+ acknowledged transfer failed after ${retries} attempts (${lastReason})`,
+    );
   }
 
   async close(): Promise<void> {
     this.reading = false;
-    for (const w of this.waiters) {
-      clearTimeout(w.timer);
-      w.reject(new Error('ANT+ stick closed'));
-    }
-    this.waiters = [];
+    this.rejectAllWaiters(new Error('ANT+ stick closed'));
+    this.ackQueues.clear();
 
     if (this.device) {
       const dev = this.device;
@@ -405,7 +520,7 @@ export class WebUsbAntStick {
   }
 
   private async sendCommand(msgId: number, payload: number[], timeoutMs = 2000): Promise<void> {
-    const waiter = this.waitForFrame(
+    const waiter = this.createWaiter(
       (f) =>
         f.msgId === AntMsgId.CHANNEL_RESPONSE &&
         f.payload[1] === msgId &&
@@ -413,8 +528,14 @@ export class WebUsbAntStick {
       timeoutMs,
       `cmd 0x${msgId.toString(16).toUpperCase()}`,
     );
-    await this.writeRaw(buildAntFrame(msgId, payload));
-    const resp = await waiter;
+    let resp: AntFrame;
+    try {
+      await this.writeRaw(buildAntFrame(msgId, payload));
+      resp = await waiter.promise;
+    } catch (err) {
+      waiter.cancel();
+      throw err;
+    }
     const code = resp.payload[2];
     if (code !== AntEventCode.RESPONSE_NO_ERROR) {
       throw new Error(
@@ -429,6 +550,7 @@ export class WebUsbAntStick {
     if (!this.device || !this.device.opened) {
       if (this.reading) {
         this.reading = false;
+        this.rejectAllWaiters(new Error('ANT+ USB stick disconnected: USB stick is no longer open'));
         this.onDisconnect?.('USB stick is no longer open');
       }
       throw new Error('ANT+ USB stick is not connected');
@@ -436,20 +558,29 @@ export class WebUsbAntStick {
     await this.device.transferOut(this.epOut, frame as BufferSource);
   }
 
-  private waitForFrame(
+  private rejectAllWaiters(err: Error): void {
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.reject(err);
+    }
+    this.waiters = [];
+  }
+
+  private createWaiter(
     predicate: (frame: AntFrame) => boolean,
     timeoutMs: number,
     label?: string,
-  ): Promise<AntFrame> {
-    return new Promise((resolve, reject) => {
-      const entry: PendingWaiter = {
+  ): { promise: Promise<AntFrame>; cancel: () => void } {
+    let entry: PendingWaiter;
+    const promise = new Promise<AntFrame>((resolve, reject) => {
+      entry = {
         predicate,
         resolve,
         reject,
         timer: setTimeout(() => {
           this.waiters = this.waiters.filter((w) => w !== entry);
           reject(
-            new Error(
+            new WaitTimeoutError(
               label
                 ? `Timed out waiting for ANT+ USB response (${label})`
                 : 'Timed out waiting for ANT+ USB response',
@@ -459,6 +590,21 @@ export class WebUsbAntStick {
       };
       this.waiters.push(entry);
     });
+    return {
+      promise,
+      cancel: () => {
+        clearTimeout(entry.timer);
+        this.waiters = this.waiters.filter((w) => w !== entry);
+      },
+    };
+  }
+
+  private waitForFrame(
+    predicate: (frame: AntFrame) => boolean,
+    timeoutMs: number,
+    label?: string,
+  ): Promise<AntFrame> {
+    return this.createWaiter(predicate, timeoutMs, label).promise;
   }
 
   private startReadLoop(): void {
@@ -482,6 +628,7 @@ export class WebUsbAntStick {
           if (this.reading) {
             this.reading = false;
             const msg = err instanceof Error ? err.message : String(err);
+            this.rejectAllWaiters(new Error(`ANT+ USB stick disconnected: ${msg}`));
             this.onDisconnect?.(msg);
           }
           break;
