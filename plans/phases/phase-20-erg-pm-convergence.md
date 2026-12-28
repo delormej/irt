@@ -138,7 +138,7 @@ Make the firmware's internal ERG view observable. **No control behavior changes.
 ### 4.3 Transport
 
 - **BLE Admin (`e8990001`):** notify `0xF6` + `0xF7` at **1 Hz and immediately after each adjust** (event-driven) via `ble_irt_admin_notify_data_page`. Drop the notification silently if the TX buffer is full (no `APP_ERROR_CHECK` on transient TX errors).
-- **ANT+ FE-C:** opt-in only. A new settings bit (in `user_profile` feature bits, preserving the 108 B ABI) swaps one page-17 slot in the 4 Hz pattern for `0xF6`/`0xF7` alternation (~0.5 Hz each). **Open decision:** which slot to give up (§11).
+- **ANT+ FE-C:** opt-in only. A new settings bit (in `user_profile` feature bits, preserving the 108 B ABI) uses the page-17 slot of the 8-message rotation (`16 26 25 17 16 26 25 F1`; slot = 0.5 Hz). **Variant 1 — replace:** `0xF6`/`0xF7` alternate → **~0.25 Hz each (every 4 s)**. **Variant 2 — share (safer for head units that show resistance % from page 17):** `17, F6, 17, F7` → page 17 every 4 s, `0xF6`/`0xF7` every 8 s each. Either way ANT sees fewer pages than there are 3 s adjusts; the shared adjust sequence counter (byte 7) exposes the gaps, and BLE event-driven notify remains the complete record. **Open decision:** D1 (§11).
 
 ### 4.4 Budget & tests
 
@@ -281,7 +281,7 @@ Measured against the PM, lag-aligned, on `erg_characterization` + free rides. Ta
 
 | # | Decision | Options | Needed by |
 |---|---|---|---|
-| D1 | ANT slot for the diagnostic pages | Replace a page-17 slot when the opt-in bit is set / BLE-only diagnostics | 20.2 |
+| D1 | ANT slot for the diagnostic pages | Replace the page-17 slot (F6/F7 every 4 s) / share it (17, F6, 17, F7 → F6/F7 every 8 s) / BLE-only diagnostics | 20.2 |
 | D2 | Flash location for persisted θ | New pstorage block / reserved bytes in an existing block | 20.6 |
 | D3 | Number of θ parameters | 2 (c0, κ) / 3 (c0, δF, κ) / +ΔT·P_mag | After A3 |
 | D4 | Inner-loop window | Stroke-synchronous (H1 pass) / fixed 0.5–0.7 s | After A1 |
