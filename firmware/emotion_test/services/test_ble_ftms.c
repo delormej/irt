@@ -953,6 +953,62 @@ static void test_ftms_service_paused_lockout_and_allowed_ops(CuTest * tc)
     CuAssertIntEquals(tc, BLE_FTMS_STATUS_TARGET_POWER, (int)s_hvx_log[1].data[0]);
 }
 
+/* Phase 18: Subscribing to 0x2ADA while already paused immediately pushes
+ * BLE_FTMS_STATUS_STOPPED_OR_PAUSED (0x02, 0x02); unpaused or duplicate writes stay quiet. */
+static void test_ftms_status_subscribe_pushes_paused_state(CuTest * tc)
+{
+    ble_ftms_t ftms;
+    const uint8_t cccd_on[2]  = { 0x01, 0x00 };
+    const uint8_t cccd_off[2] = { 0x00, 0x00 };
+
+    /* Case 1: Subscribe while NOT paused -> 0 notifications */
+    s_next_handle = 10u;
+    s_hvx_count   = 0u;
+    s_cmd_count   = 0u;
+    s_cal_active  = false;
+    s_paused      = false;
+    memset(s_hvx_log, 0, sizeof(s_hvx_log));
+
+    ble_ftms_init_t init;
+    memset(&init, 0, sizeof(init));
+    init.evt_handler           = stub_ftms_evt_handler;
+    init.is_calibration_active = stub_ftms_cal_active;
+    init.is_paused             = stub_ftms_is_paused;
+    (void)ble_ftms_init(&ftms, &init);
+
+    ble_evt_t conn_evt;
+    memset(&conn_evt, 0, sizeof(conn_evt));
+    conn_evt.header.evt_id = BLE_GAP_EVT_CONNECTED;
+    conn_evt.evt.gap_evt.conn_handle = 1u;
+    ble_ftms_on_ble_evt(&ftms, &conn_evt);
+
+    ftms_send_write(&ftms, ftms.status_handles.cccd_handle, cccd_on, 2u);
+    CuAssertIntEquals(tc, 0, (int)s_hvx_count);
+
+    /* Disable notifications */
+    ftms_send_write(&ftms, ftms.status_handles.cccd_handle, cccd_off, 2u);
+    CuAssertIntEquals(tc, 0, (int)s_hvx_count);
+
+    /* Case 2: Roller is paused before subscribe -> enabling 0x2ADA pushes [0x02, 0x02] */
+    s_paused = true;
+    ftms_send_write(&ftms, ftms.status_handles.cccd_handle, cccd_on, 2u);
+    CuAssertIntEquals(tc, 1, (int)s_hvx_count);
+    CuAssertIntEquals(tc, (int)ftms.status_handles.value_handle, (int)s_hvx_log[0].handle);
+    CuAssertIntEquals(tc, BLE_GATT_HVX_NOTIFICATION, (int)s_hvx_log[0].type);
+    CuAssertIntEquals(tc, 2, (int)s_hvx_log[0].len);
+    const uint8_t exp_paused[2] = { BLE_FTMS_STATUS_STOPPED_OR_PAUSED, BLE_FTMS_STOP_PAUSE_PAUSE };
+    assert_bytes_equal(tc, exp_paused, s_hvx_log[0].data, 2u);
+
+    /* Case 3: Duplicate enable write -> no spurious re-emit */
+    s_hvx_count = 0u;
+    ftms_send_write(&ftms, ftms.status_handles.cccd_handle, cccd_on, 2u);
+    CuAssertIntEquals(tc, 0, (int)s_hvx_count);
+
+    /* Case 4: Disable while paused -> no emit */
+    ftms_send_write(&ftms, ftms.status_handles.cccd_handle, cccd_off, 2u);
+    CuAssertIntEquals(tc, 0, (int)s_hvx_count);
+}
+
 CuSuite * cu_getsuite_ble_ftms(void)
 {
     CuSuite * suite = CuSuiteNew();
@@ -972,5 +1028,6 @@ CuSuite * cu_getsuite_ble_ftms(void)
     SUITE_ADD_TEST(suite, test_adv_and_scanrsp_byte_budget);
     SUITE_ADD_TEST(suite, test_encode_status_payloads);
     SUITE_ADD_TEST(suite, test_ftms_service_paused_lockout_and_allowed_ops);
+    SUITE_ADD_TEST(suite, test_ftms_status_subscribe_pushes_paused_state);
     return suite;
 }

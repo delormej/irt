@@ -261,7 +261,18 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
     {
         if (p_evt_write->len == BLE_CCCD_VALUE_LEN)
         {
+            bool was_enabled = p_ftms->status_notify_enabled;
             p_ftms->status_notify_enabled = ble_srv_is_notification_enabled(p_evt_write->data);
+            if (!was_enabled &&
+                p_ftms->status_notify_enabled &&
+                (p_ftms->is_paused != NULL) &&
+                p_ftms->is_paused())
+            {
+                uint8_t status_buf[BLE_FTMS_STATUS_MAX_LEN];
+                uint8_t status_len = ble_ftms_encode_status_stop_pause(
+                    BLE_FTMS_STOP_PAUSE_PAUSE, status_buf);
+                (void)ble_ftms_status_send(p_ftms, status_buf, status_len);
+            }
         }
     }
     else if (p_evt_write->handle == p_ftms->ctrl_pt_handles.value_handle)
