@@ -83,6 +83,16 @@ export const IrtSetParameterSubpage = {
   MAGNET_TYPE: 33,
   ANT_CHANNELS: 34,
   BLE_CPS: 35,
+  PAUSE: 36,
+} as const;
+
+export const IRT_SUBPAGE_PAUSE = IrtSetParameterSubpage.PAUSE;
+
+export const FecFeState = {
+  ASLEEP_OFF: 1,
+  READY: 2,
+  IN_USE: 3,
+  FINISHED_PAUSED: 4,
 } as const;
 
 export const IrtSettingFlagBit = {
@@ -122,6 +132,7 @@ export const MIN_NEG_SERVO_OFFSET_FW = '2.1.5';
 export const MIN_ANT_CHANNELS_FW = '2.5.0';
 export const MIN_SPINDOWN_V2_FW = '2.6.0';
 export const MIN_BLE_CPS_FW = '2.7.0';
+export const MIN_FW_GLOBAL_PAUSE = '2.9.0';
 
 function parseSemverParts(version: string | undefined): [number, number, number] | null {
   if (!version) return null;
@@ -163,6 +174,10 @@ export function supportsSpinDownV2(swRevision?: string): boolean {
 
 export function supportsBleCps(swRevision?: string): boolean {
   return isFirmwareAtLeast(swRevision, MIN_BLE_CPS_FW);
+}
+
+export function supportsGlobalPause(swRevision?: string): boolean {
+  return isFirmwareAtLeast(swRevision, MIN_FW_GLOBAL_PAUSE);
 }
 
 export function decodeAntChannelsFromSettings(settingsFlags: number): AntChannelConfig {
@@ -332,6 +347,7 @@ export interface TrainerTelemetry {
   elapsedTimeRaw?: number;
   distanceRaw?: number;
   targetPowerLimit?: TargetPowerLimit;
+  feState?: number;
 }
 
 export interface BikePowerTelemetry {
@@ -701,6 +717,7 @@ export function decodeTrainerTelemetry(
       elapsedTimeRaw: data[2],
       distanceRaw: data[3],
       speedMps: readU16LE(data, 4) / 1000,
+      feState: (data[7] >> 4) & 0x07,
     };
   }
   if (page === AntPage.GENERAL_SETTINGS) {
@@ -1169,6 +1186,26 @@ export function encodeFecWriteBleCps(enabled: boolean): Uint8Array {
     IrtCommand.SET_PARAMETER,
     IrtSetParameterSubpage.BLE_CPS,
     enabled ? 0x01 : 0x00,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode global firmware Pause/Resume control via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 36 (0x24).
+ * Byte 3: 0x00 = Resume, 0x01 = Pause.
+ */
+export function encodePauseControl(paused: boolean): Uint8Array {
+  if (typeof paused !== 'boolean') {
+    throw new RangeError('Pause control option must be a strict boolean');
+  }
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IRT_SUBPAGE_PAUSE,
+    paused ? 0x01 : 0x00,
     0xff,
     0xff,
     0xff,

@@ -117,6 +117,7 @@ typedef struct ant_ble_evt_handlers_s {
 	void (*on_toggle_bg_scanning)(void);			// Toggles background scanning channel on/off for discovering power meter.
 	void (*on_blink_led)(void);						// Blinks LED for identification.
 	void (*on_ftms_command)(const ble_ftms_cmd_t * p_cmd); // BLE FTMS Control Point command received.
+	bool (*is_paused)(void);						// Returns true when global pause lockout is active.
 } ant_ble_evt_handlers_t;
 
 /**@brief	Represents Common Data Page 70.
@@ -152,6 +153,7 @@ void ble_ant_ftms_notify_target_power(int16_t watts);
 void ble_ant_ftms_notify_sim(float wind_mps, float grade, float crr, float cw);
 void ble_ant_ftms_notify_stop_pause(uint8_t param);
 void ble_ant_ftms_notify_start_resume(void);
+void ble_ant_ftms_notify_reset(void);
 uint32_t ant_common_page_transmit(uint8_t ant_channel, uint8_t* common_page);
 
 #endif // BLE_ANT_H__

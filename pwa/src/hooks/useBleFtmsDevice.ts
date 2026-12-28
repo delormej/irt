@@ -51,6 +51,7 @@ import {
   encodeToggleBgScan,
   encodeToggleCharger,
   resistanceModeToTrainerMode,
+  supportsGlobalPause,
 } from '../ant/irtProtocol';
 import {
   CyclingPowerMeasurement,
@@ -230,7 +231,7 @@ export function applyFtmsStatusEvent(
           ...current,
           trainerMode: 'standard',
           ergTargetW: null,
-          trainerPaused: true,
+          trainerPaused: false,
           statusMessage: 'Trainer stopped.',
         };
       }
@@ -294,6 +295,7 @@ export function applyFtmsStatusEvent(
     case 'spin_down_status':
       return {
         ...current,
+        trainerPaused: false,
         statusMessage:
           event.status === 'requested'
             ? 'Spin-down calibration started.'
@@ -1495,6 +1497,10 @@ export function useBleFtmsDevice() {
     });
   }, [runCommand]);
 
+  const isNativePauseLocked = () =>
+    trainerPausedRef.current &&
+    supportsGlobalPause(productInfoRef.current?.swRevision ?? disInfoRef.current?.fwRevision);
+
   const setBasicResistance = useCallback(
     async (pct: number) => {
       await runCommand(`Basic Resistance ${pct}%`, async (client) => {
@@ -1502,6 +1508,7 @@ export function useBleFtmsDevice() {
         const level = scaleTargetResistanceLevel(pct, range);
         const format = resolveTargetResistanceFormat(range);
         await client.setTargetResistance(level, format);
+        if (isNativePauseLocked()) return;
         lastLocalControlWriteMsRef.current = Date.now();
         trainerModeRef.current = 'resistance';
         ergTargetWRef.current = null;
@@ -1519,6 +1526,7 @@ export function useBleFtmsDevice() {
     async (watts: number) => {
       await runCommand(`Target Power ${watts} W`, async (client) => {
         await client.setTargetPower(watts);
+        if (isNativePauseLocked()) return;
         lastLocalControlWriteMsRef.current = Date.now();
         if (watts === 0) {
           trainerModeRef.current = 'standard';
@@ -1547,6 +1555,7 @@ export function useBleFtmsDevice() {
       await runCommand(`Track Grade ${gradePct}%`, async (client) => {
         const nextParams = mergeTrackIntoSimParams(lastSimParamsRef.current, gradePct, crr);
         await client.setSimulationParams(nextParams);
+        if (isNativePauseLocked()) return;
         lastLocalControlWriteMsRef.current = Date.now();
         lastSimParamsRef.current = nextParams;
         trainerModeRef.current = 'simulation';
@@ -1569,6 +1578,7 @@ export function useBleFtmsDevice() {
       await runCommand(`Simulation ${opts.gradePct}%`, async (client) => {
         const nextParams = buildBleSimulationParams(opts);
         await client.setSimulationParams(nextParams);
+        if (isNativePauseLocked()) return;
         lastLocalControlWriteMsRef.current = Date.now();
         lastSimParamsRef.current = nextParams;
         trainerModeRef.current = 'simulation';
@@ -1614,10 +1624,10 @@ export function useBleFtmsDevice() {
       lastLocalControlWriteMsRef.current = Date.now();
       trainerModeRef.current = 'standard';
       ergTargetWRef.current = null;
-      trainerPausedRef.current = true;
+      trainerPausedRef.current = false;
       setTrainerMode('standard');
       setErgTargetW(null);
-      setTrainerPaused(true);
+      setTrainerPaused(false);
       setStatusMessage('BLE FTMS: Trainer stopped.');
     });
   }, [runCommand]);
@@ -1888,6 +1898,8 @@ export function useBleFtmsDevice() {
           if (adminSupportedRef.current) {
             const { payload } = buildMagOffSpinDownPayload(skipWarmup);
             await client.sendAdminPage(payload);
+            trainerPausedRef.current = false;
+            setTrainerPaused(false);
             recorderRef.current.recordMarker('spindown_start', {
               mode: 'mag_off',
               transport: 'ble_admin',
@@ -1899,6 +1911,8 @@ export function useBleFtmsDevice() {
               throw new Error('Skip warmup requires ANT+ USB or IRT Admin BLE.');
             }
             const rsp = await client.startSpinDown();
+            trainerPausedRef.current = false;
+            setTrainerPaused(false);
             if (
               rsp.targetSpeedLowKmh !== undefined &&
               rsp.targetSpeedHighKmh !== undefined
@@ -1970,6 +1984,8 @@ export function useBleFtmsDevice() {
             skipWarmup,
           });
           await client.sendAdminPage(payload);
+          trainerPausedRef.current = false;
+          setTrainerPaused(false);
           recorderRef.current.recordMarker('spindown_start', {
             mode: 'mag_on',
             transport: 'ble_admin',

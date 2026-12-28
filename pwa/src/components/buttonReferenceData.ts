@@ -97,9 +97,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Short press',
     trigger: 'On release',
     firmwareSymbol: 'ANT_CTRL_BUTTON_UP',
-    summary: '+1 level / +1% ERG',
+    summary: '+1 lvl / +5% Basic / +1% ERG / +0.5% SIM',
     description:
-      'Increases resistance by 1 level in Standard mode (flashes LED_BUTTON_UP, or LED_MIN_MAX at the limit). Ignored while calibration is active.',
+      'Increases resistance in the active mode: +1 level in Standard, +5% in Basic (%), +1% target in ERG, or +0.5% grade in Simulation (flashes LED_BUTTON_UP, or LED_MIN_MAX at the limit). Ignored while paused or calibrating; any subsequent ANT+/BLE command takes over normally.',
     ergBehavior: 'Increases ERG target power adjustment by +1% (ERG_ADJUST_MINOR).',
   },
   {
@@ -109,9 +109,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Short press',
     trigger: 'On release',
     firmwareSymbol: 'ANT_CTRL_BUTTON_DOWN',
-    summary: '−1 level / −1% ERG',
+    summary: '−1 lvl / −5% Basic / −1% ERG / −0.5% SIM',
     description:
-      'Decreases resistance by 1 level in Standard mode (flashes LED_BUTTON_DOWN, or LED_MIN_MAX at the limit). Ignored while calibration is active.',
+      'Decreases resistance in the active mode: −1 level in Standard, −5% in Basic (%), −1% target in ERG, or −0.5% grade in Simulation (flashes LED_BUTTON_DOWN, or LED_MIN_MAX at the limit). Ignored while paused or calibrating; any subsequent ANT+/BLE command takes over normally.',
     ergBehavior: 'Decreases ERG target power adjustment by −1% (ERG_ADJUST_MINOR).',
   },
   {
@@ -121,9 +121,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Long hold',
     trigger: 'While held',
     firmwareSymbol: 'ANT_CTRL_BUTTON_LONG_UP',
-    summary: 'Max level / +10% ERG',
+    summary: 'Max lvl / +20% Basic / +10% ERG / +2.0% SIM',
     description:
-      'Jumps straight to the maximum resistance level in Standard mode. Ignored while calibration is active.',
+      'Large resistance increase in the active mode: max level in Standard, +20% in Basic (%), +10% target in ERG, or +2.0% grade in Simulation. Ignored while paused or calibrating; any subsequent ANT+/BLE command takes over normally.',
     ergBehavior: 'Increases ERG target power adjustment by +10% (ERG_ADJUST_MAJOR).',
   },
   {
@@ -133,9 +133,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Long hold',
     trigger: 'While held',
     firmwareSymbol: 'ANT_CTRL_BUTTON_LONG_DOWN',
-    summary: 'Min level (0) / −10% ERG',
+    summary: 'Level 0 / −20% Basic / −10% ERG / −2.0% SIM',
     description:
-      'Jumps straight to minimum resistance (level 0) in Standard mode. Ignored while calibration is active.',
+      'Large resistance decrease in the active mode: level 0 in Standard, −20% in Basic (%), −10% target in ERG, or −2.0% grade in Simulation. Ignored while paused or calibrating; any subsequent ANT+/BLE command takes over normally.',
     ergBehavior: 'Decreases ERG target power adjustment by −10% (ERG_ADJUST_MAJOR).',
   },
   {
@@ -145,9 +145,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Short press',
     trigger: 'On release',
     firmwareSymbol: 'ANT_CTRL_BUTTON_MIDDLE',
-    summary: 'Toggle Standard ↔ ERG',
+    summary: 'Pause (1st) / Reset to Ready (2nd)',
     description:
-      'Toggles between Standard resistance mode and ERG mode. Ignored while calibration is active.',
+      '1st press pauses the roller: immediately parks the servo to 2000 and locks out incoming ANT+/BLE resistance commands while preserving the active mode/target for app Resume. 2nd press while paused resets to Ready / Standard level 0 (servo 2000, unlocked). Ignored while calibration is active.',
   },
   {
     id: 'remote_long_middle',
@@ -156,8 +156,8 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Long hold',
     trigger: 'While held',
     firmwareSymbol: 'ANT_CTRL_BUTTON_LONG_MIDDLE',
-    summary: 'Start spin-down calibration',
+    summary: 'Switch to Basic (%) mode',
     description:
-      'Starts standard Mag-OFF spin-down calibration (CAL_RX_START_MAG_OFF). Ignored if calibration is already active.',
+      'Switches to Basic resistance (%) mode at the current resistance level (any subsequent ANT+/BLE command takes over normally). Spin-down calibration is started from the PWA or CLI. Ignored while paused or calibrating.',
   },
 ];

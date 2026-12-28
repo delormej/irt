@@ -18,9 +18,11 @@ from irt_cli.protocol import (
     IRT_SUBPAGE_CHARGER,
     IRT_SUBPAGE_GAP_OFFSET,
     IRT_SUBPAGE_MAGNET_TYPE,
+    IRT_SUBPAGE_PAUSE,
     IRT_SUBPAGE_SLEEP,
     MIN_ANT_CHANNELS_FW,
     MIN_BLE_CPS_FW,
+    MIN_GLOBAL_PAUSE_FW,
     PAGE_BASIC_RESISTANCE,
     PAGE_COMMAND_STATUS,
     PAGE_FE_CAPABILITIES,
@@ -59,6 +61,7 @@ from irt_cli.protocol import (
     encode_basic_resistance,
     encode_blink_led,
     encode_device_sleep,
+    encode_pause_control,
     encode_request_data_page,
     encode_set_ant_channels,
     encode_set_ble_cps,
@@ -1127,4 +1130,198 @@ def test_ble_cps_settings_and_encode():
     for bad in (0, 1, "on", "off", None, []):
         with pytest.raises(TypeError):
             encode_set_ble_cps(bad)  # type: ignore[arg-type]
+
+
+def test_phase18_pause_control_protocol():
+    assert IRT_SUBPAGE_PAUSE == 36
+    assert IRT_SUBPAGE_PAUSE == 0x24
+    assert MIN_GLOBAL_PAUSE_FW == (2, 9, 0)
+
+    assert encode_pause_control(False) == [0xF0, 0x67, 0x24, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]
+    assert encode_pause_control(True) == [0xF0, 0x67, 0x24, 0x01, 0xFF, 0xFF, 0xFF, 0xFF]
+
+    for bad in (0, 1, "on", "off", None, []):
+        with pytest.raises(TypeError):
+            encode_pause_control(bad)  # type: ignore[arg-type]
+
+
+def test_cli_pause_resume_parsers():
+    parser = build_parser()
+
+    args_pause = parser.parse_args(["pause"])
+    assert args_pause.command == "pause"
+    assert args_pause.ant is False
+    assert args_pause.ble is False
+    assert args_pause.device_id == 0
+    assert args_pause.address is None
+    assert args_pause.timeout == 10.0
+
+    args_pause_ant = parser.parse_args(
+        ["pause", "--ant", "--device-id", "321", "--timeout", "4.0"]
+    )
+    assert args_pause_ant.command == "pause"
+    assert args_pause_ant.ant is True
+    assert args_pause_ant.device_id == 321
+    assert args_pause_ant.timeout == 4.0
+
+    args_resume_ble = parser.parse_args(
+        ["resume", "--ble", "--address", "AA:BB:CC:DD:EE:FF", "--timeout", "5.0"]
+    )
+    assert args_resume_ble.command == "resume"
+    assert args_resume_ble.ble is True
+    assert args_resume_ble.address == "AA:BB:CC:DD:EE:FF"
+    assert args_resume_ble.timeout == 5.0
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["pause", "--ant", "--ble"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["resume", "--ant", "--ble"])
+
+
+def test_cli_pause_resume_ant_flows(monkeypatch, capsys):
+    sent_payloads: list[list[int]] = []
+    product_reply: list[list[int]] = []
+    lock_channel = [True]
+
+    def _product_page(major: int, minor: int, patch: int) -> list[int]:
+        return [
+            PAGE_PRODUCT_INFO,
+            0xFF,
+            patch & 0xFF,
+            ((major & 0x0F) << 4) | (minor & 0x0F),
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+        ]
+
+    class _FakeFecClient:
+        def __init__(self, device_id=0, on_page=None):
+            self.device_id = device_id
+            self.on_page = on_page
+
+        def __enter__(self):
+            if lock_channel[0] and self.on_page is not None:
+                self.on_page([PAGE_GENERAL_FE_DATA, 0x19, 0, 0, 0, 0, 0xFF, 0x30])
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return None
+
+        def send_acknowledged(self, payload, retries=5):
+            sent_payloads.append(list(payload))
+            if payload[0] == PAGE_REQUEST_DATA and payload[6] == PAGE_PRODUCT_INFO:
+                for page in product_reply:
+                    if self.on_page is not None:
+                        self.on_page(page)
+
+    monkeypatch.setattr("irt_cli.cli.IrtFecClient", _FakeFecClient)
+
+    # 1. Pause over ANT+ on FW 2.9.0
+    sent_payloads.clear()
+    product_reply[:] = [_product_page(2, 9, 0)]
+    assert main(["pause", "--timeout", "0.05"]) == 0
+    assert sent_payloads == [
+        encode_request_data_page(PAGE_PRODUCT_INFO),
+        encode_pause_control(True),
+    ]
+    assert "pause" in capsys.readouterr().out.lower()
+
+    # 2. Resume over ANT+ on FW 2.9.1
+    sent_payloads.clear()
+    product_reply[:] = [_product_page(2, 9, 1)]
+    assert main(["resume", "--timeout", "0.05"]) == 0
+    assert sent_payloads == [
+        encode_request_data_page(PAGE_PRODUCT_INFO),
+        encode_pause_control(False),
+    ]
+    assert "restored" in capsys.readouterr().out.lower()
+
+    # 3. Legacy FW < 2.9.0 fails closed (exit 2, no pause command sent)
+    sent_payloads.clear()
+    product_reply[:] = [_product_page(2, 8, 1)]
+    assert main(["pause", "--timeout", "0.05"]) == 2
+    assert sent_payloads == [encode_request_data_page(PAGE_PRODUCT_INFO)]
+    assert "2.9.0" in capsys.readouterr().err
+
+    # 4. Unreadable FW fails closed (exit 2, no pause command sent)
+    sent_payloads.clear()
+    product_reply.clear()
+    assert main(["resume", "--timeout", "0.05"]) == 2
+    assert sent_payloads == [encode_request_data_page(PAGE_PRODUCT_INFO)]
+    assert "2.9.0" in capsys.readouterr().err
+
+    # 5. Channel lock timeout returns 1
+    sent_payloads.clear()
+    lock_channel[0] = False
+    assert main(["pause", "--timeout", "0.02"]) == 1
+    assert sent_payloads == []
+    capsys.readouterr()
+
+
+def test_cli_pause_resume_ble_flows(monkeypatch, capsys):
+    state = {
+        "fw": "2.9.0",
+        "commands": [],
+        "addresses": [],
+        "send_error": None,
+    }
+
+    class _FakeBleAdminClient:
+        def __init__(self, address=None, timeout=10.0):
+            state["addresses"].append(address)
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def read_fw_version(self):
+            return state["fw"]
+
+        async def send_command(self, payload):
+            state["commands"].append(list(payload))
+            if state["send_error"] is not None:
+                raise state["send_error"]
+            return 0x01
+
+    monkeypatch.setattr("irt_cli.cli.BleAdminClient", _FakeBleAdminClient)
+
+    # 1. Pause over BLE Admin on FW 2.9.0
+    state["fw"] = "2.9.0"
+    state["commands"] = []
+    assert main(["pause", "--ble", "--address", "AA:BB:CC:DD:EE:11", "--timeout", "0.5"]) == 0
+    assert state["addresses"][-1] == "AA:BB:CC:DD:EE:11"
+    assert state["commands"] == [encode_pause_control(True)]
+    assert "pause" in capsys.readouterr().out.lower()
+
+    # 2. Resume over BLE Admin on FW 2.9.0
+    state["commands"] = []
+    assert main(["resume", "--ble", "--timeout", "0.5"]) == 0
+    assert state["commands"] == [encode_pause_control(False)]
+    assert "restored" in capsys.readouterr().out.lower()
+
+    # 3. Legacy FW < 2.9.0 fails closed (exit 2)
+    state["fw"] = "2.8.0"
+    state["commands"] = []
+    assert main(["pause", "--ble", "--timeout", "0.5"]) == 2
+    assert state["commands"] == []
+    assert "2.9.0" in capsys.readouterr().err
+
+    # 4. Unreadable FW fails closed (exit 2)
+    state["fw"] = None
+    state["commands"] = []
+    assert main(["resume", "--ble", "--timeout", "0.5"]) == 2
+    assert state["commands"] == []
+    assert "2.9.0" in capsys.readouterr().err
+
+    # 5. BLE Admin rejection exits 1
+    state["fw"] = "2.9.0"
+    state["commands"] = []
+    state["send_error"] = RuntimeError("BLE Admin command rejected: ERR_BUSY_CAL (0x04)")
+    assert main(["pause", "--ble", "--timeout", "0.5"]) == 1
+    assert "ERR_BUSY_CAL" in capsys.readouterr().err
+
 

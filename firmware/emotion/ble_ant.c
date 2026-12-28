@@ -377,6 +377,7 @@ static void ble_ftms_service_init(void) {
 	memset(&ftms_init, 0, sizeof(ftms_init));
 	ftms_init.evt_handler = mp_ant_ble_evt_handlers->on_ftms_command;
 	ftms_init.is_calibration_active = calibration_is_active;
+	ftms_init.is_paused = mp_ant_ble_evt_handlers->is_paused;
 
 	err_code = ble_ftms_init(&m_ftms, &ftms_init);
 	APP_ERROR_CHECK(err_code);
@@ -389,6 +390,12 @@ static bool admin_encode_page(uint8_t page_id, uint8_t out[BLE_IRT_ADMIN_CMD_LEN
 
 static void admin_move_servo(uint8_t page[BLE_IRT_ADMIN_CMD_LEN])
 {
+	if (mp_ant_ble_evt_handlers != NULL &&
+	    mp_ant_ble_evt_handlers->is_paused != NULL &&
+	    mp_ant_ble_evt_handlers->is_paused())
+	{
+		return;
+	}
 	ant_fec_apply_set_servo(page);
 	uint8_t lvl = resistance_pct_get(resistance_target_position()) / 2u;
 	if (lvl > (uint8_t)BLE_FTMS_RES_MAX)
@@ -1026,6 +1033,15 @@ void ble_ant_ftms_notify_start_resume(void)
 #if defined(BLE_ENABLED)
 	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
 	uint8_t len = ble_ftms_encode_status_simple(BLE_FTMS_STATUS_STARTED_OR_RESUMED, buf);
+	(void)ble_ftms_status_send(&m_ftms, buf, len);
+#endif
+}
+
+void ble_ant_ftms_notify_reset(void)
+{
+#if defined(BLE_ENABLED)
+	uint8_t buf[BLE_FTMS_STATUS_MAX_LEN];
+	uint8_t len = ble_ftms_encode_status_simple(BLE_FTMS_STATUS_RESET, buf);
 	(void)ble_ftms_status_send(&m_ftms, buf, len);
 #endif
 }

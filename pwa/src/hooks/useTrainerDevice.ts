@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AntChannelConfig,
   DeviceType,
+  FecFeState,
   SERVO_LIMITS,
   TrainerMode,
   resistanceModeToTrainerMode,
+  supportsGlobalPause,
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
 import { ActiveDevice, DeviceConnectionState, useAntDevice } from './useAntDevice';
@@ -120,6 +122,162 @@ export async function restorePausedSnapshot(
   }
 }
 
+export const ANT_PAUSE_SYNC_GUARD_MS = 2_000;
+
+export function initSawAntPausedFeState(feState?: number): boolean {
+  return feState === FecFeState.FINISHED_PAUSED;
+}
+
+/**
+ * Reconcile PWA pause state from incoming ANT+ Page 0x10 `feState` / `speedMps` on FW >= 2.9.0.
+ * - `FE_FINISHED_PAUSED` (4) while moving (`speedMps > 1.0`) latches paused state (e.g. remote Middle press).
+ * - `FE_READY` (2) or `FE_IN_USE` (3) clears paused state once firmware has either previously confirmed
+ *   `FE_FINISHED_PAUSED` or the post-command guard window has elapsed (e.g. remote 2nd press Reset).
+ */
+export function reconcileAntPauseFromTelemetry(opts: {
+  feState?: number;
+  speedMps?: number;
+  currentPwaPaused: boolean;
+  sawPausedFeState: boolean;
+  nowMs: number;
+  lastAntPauseCmdMs: number;
+}): { pwaPaused: boolean; sawPausedFeState: boolean } {
+  if (opts.feState === FecFeState.FINISHED_PAUSED) {
+    if ((opts.speedMps ?? 0) > 1.0 || opts.currentPwaPaused) {
+      return { pwaPaused: true, sawPausedFeState: true };
+    }
+    return { pwaPaused: false, sawPausedFeState: false };
+  }
+
+  if (opts.feState === FecFeState.READY || opts.feState === FecFeState.IN_USE) {
+    if (!opts.currentPwaPaused) {
+      return { pwaPaused: false, sawPausedFeState: false };
+    }
+    if (opts.sawPausedFeState || opts.nowMs - opts.lastAntPauseCmdMs >= ANT_PAUSE_SYNC_GUARD_MS) {
+      return { pwaPaused: false, sawPausedFeState: false };
+    }
+    return { pwaPaused: true, sawPausedFeState: false };
+  }
+
+  return { pwaPaused: opts.currentPwaPaused, sawPausedFeState: opts.sawPausedFeState };
+}
+
+export function resolveEffectiveTrainerPaused(opts: {
+  isBle: boolean;
+  supportsNativePause: boolean;
+  pwaPaused: boolean;
+  bleTrainerPaused: boolean;
+  antFeState?: number;
+  antSpeedMps?: number;
+}): boolean {
+  if (opts.isBle) {
+    return opts.supportsNativePause
+      ? opts.bleTrainerPaused
+      : opts.pwaPaused || opts.bleTrainerPaused;
+  }
+  const antTelemetryPaused =
+    opts.supportsNativePause &&
+    opts.antFeState === FecFeState.FINISHED_PAUSED &&
+    (opts.antSpeedMps ?? 0) > 1.0;
+  return opts.pwaPaused || antTelemetryPaused;
+}
+
+export function shouldClearPauseOnResistanceCommand(opts: {
+  supportsNativePause: boolean;
+  trainerPaused: boolean;
+}): boolean {
+  return !(opts.supportsNativePause && opts.trainerPaused);
+}
+
+export async function executePauseTrainer(opts: {
+  isBle: boolean;
+  supportsNativePause: boolean;
+  blePause: () => Promise<void>;
+  antPause: () => Promise<void>;
+  rawSetBasicResistance: (pct: number) => Promise<void>;
+  resolveSnapshot: () => PausedResistanceSnapshot | null;
+  setPausedSnapshot: (snap: PausedResistanceSnapshot | null) => void;
+  setPwaPaused: (paused: boolean) => void;
+  onAntNativePaused?: () => void;
+}): Promise<void> {
+  if (opts.supportsNativePause) {
+    if (opts.isBle) {
+      await opts.blePause();
+      return;
+    }
+    await opts.antPause();
+    opts.onAntNativePaused?.();
+    opts.setPwaPaused(true);
+    return;
+  }
+
+  const snap = opts.resolveSnapshot();
+  opts.setPausedSnapshot(snap);
+  opts.setPwaPaused(true);
+  // Park immediately to 2000 (MAGNET_POSITION_OFF) and stop ERG/SIM 5 s adjust timer on legacy FW (< 2.9.0).
+  await opts.rawSetBasicResistance(0);
+}
+
+export async function executeStartOrResume(opts: {
+  isBle: boolean;
+  supportsNativePause: boolean;
+  bleTrainerPaused: boolean;
+  bleStartOrResume: () => Promise<void>;
+  antResume: () => Promise<void>;
+  takePausedSnapshot: () => PausedResistanceSnapshot | null;
+  setPwaPaused: (paused: boolean) => void;
+  onAntNativeResumed?: () => void;
+  restoreSnapshot: (snap: PausedResistanceSnapshot | null) => Promise<void>;
+}): Promise<void> {
+  if (opts.supportsNativePause) {
+    if (opts.isBle) {
+      opts.setPwaPaused(false);
+      await opts.bleStartOrResume();
+      return;
+    }
+    await opts.antResume();
+    opts.onAntNativeResumed?.();
+    opts.setPwaPaused(false);
+    return;
+  }
+
+  const snap = opts.takePausedSnapshot();
+  opts.setPwaPaused(false);
+  if (opts.isBle && opts.bleTrainerPaused) {
+    await opts.bleStartOrResume();
+  }
+  await opts.restoreSnapshot(snap);
+}
+
+export async function executeStopTrainer(opts: {
+  isBle: boolean;
+  supportsNativePause: boolean;
+  isPaused: boolean;
+  bleStop: () => Promise<void>;
+  antResume: () => Promise<void>;
+  rawSetBasicResistance: (pct: number) => Promise<void>;
+  clearLocalState: () => void;
+}): Promise<void> {
+  opts.clearLocalState();
+  if (opts.isBle) {
+    await opts.bleStop();
+    return;
+  }
+  if (opts.supportsNativePause && opts.isPaused) {
+    await opts.antResume();
+  }
+  await opts.rawSetBasicResistance(0);
+}
+
+export async function executeStartSpinDown(opts: {
+  clearPauseState: () => void;
+  startSpinDown: (spinDownOpts?: { skipWarmup?: boolean }) => Promise<void>;
+  spinDownOpts?: { skipWarmup?: boolean };
+}): Promise<void> {
+  opts.clearPauseState();
+  await opts.startSpinDown(opts.spinDownOpts);
+}
+
 export interface TrainerCapabilities {
   canControlErg: boolean;
   canControlSim: boolean;
@@ -127,6 +285,7 @@ export interface TrainerCapabilities {
   canControlDrafting: boolean;
   canControlBasicResistance: boolean;
   canControlPauseResume: boolean;
+  supportsNativePause: boolean;
   canSetWheelCircumference: boolean;
   canMoveServo: boolean;
   hasExtraInfo: boolean;
@@ -169,6 +328,7 @@ export function deriveTrainerCapabilities(opts: {
 }): TrainerCapabilities {
   if (opts.mode === 'ant') {
     const windSupported = supportsStandardWindSpeed(opts.swRevision);
+    const nativePauseSupported = supportsGlobalPause(opts.swRevision);
     return {
       canControlErg: true,
       canControlSim: true,
@@ -176,6 +336,7 @@ export function deriveTrainerCapabilities(opts: {
       canControlDrafting: windSupported,
       canControlBasicResistance: true,
       canControlPauseResume: true,
+      supportsNativePause: nativePauseSupported,
       canSetWheelCircumference: true,
       canMoveServo: true,
       hasExtraInfo: true,
@@ -200,6 +361,7 @@ export function deriveTrainerCapabilities(opts: {
     canControlDrafting: ftms,
     canControlBasicResistance: ftms,
     canControlPauseResume: ftms,
+    supportsNativePause: ftms && supportsGlobalPause(opts.swRevision),
     canSetWheelCircumference: ftms,
     canMoveServo: admin,
     hasExtraInfo: admin,
@@ -380,8 +542,16 @@ export function useTrainerDevice() {
   const [switchStatusToast, setSwitchStatusToast] = useState<string | null>(null);
   const switchToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pwaPaused, setPwaPaused] = useState(false);
+  const pwaPausedRef = useRef(false);
+  const sawAntPausedFeStateRef = useRef(false);
+  const lastAntPauseCmdMsRef = useRef(0);
   const lastCommandedRef = useRef<PausedResistanceSnapshot | null>(null);
   const pausedSnapshotRef = useRef<PausedResistanceSnapshot | null>(null);
+
+  const updatePwaPaused = useCallback((paused: boolean) => {
+    pwaPausedRef.current = paused;
+    setPwaPaused(paused);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -418,7 +588,9 @@ export function useTrainerDevice() {
         saveTransportMode(next);
         lastCommandedRef.current = null;
         pausedSnapshotRef.current = null;
-        setPwaPaused(false);
+        sawAntPausedFeStateRef.current = false;
+        lastAntPauseCmdMsRef.current = 0;
+        updatePwaPaused(false);
         showSwitchToast(
           next === 'ble' ? 'Switched to BLE FTMS mode' : 'Switched to ANT+ USB mode',
         );
@@ -426,7 +598,7 @@ export function useTrainerDevice() {
         setSwitching(false);
       }
     },
-    [ant, ble, blePm, showSwitchToast, transportMode],
+    [ant, ble, blePm, showSwitchToast, transportMode, updatePwaPaused],
   );
 
   const prepareForBleDfu = useCallback(async () => {
@@ -437,6 +609,9 @@ export function useTrainerDevice() {
   }, [ble]);
 
   const isBle = transportMode === 'ble';
+  const swRevision = isBle
+    ? (ble.productInfo?.swRevision ?? ble.disInfo?.fwRevision)
+    : ant.productInfo?.swRevision;
 
   const capabilities = useMemo(
     () =>
@@ -446,7 +621,7 @@ export function useTrainerDevice() {
         bleAdminSupported: ble.adminSupported,
         bleSpinDownSupported: ble.features?.spinDownSupported === true,
         bleHasControl: ble.hasControl,
-        swRevision: isBle ? ble.productInfo?.swRevision : ant.productInfo?.swRevision,
+        swRevision,
       }),
     [
       transportMode,
@@ -454,11 +629,10 @@ export function useTrainerDevice() {
       ble.adminSupported,
       ble.features?.spinDownSupported,
       ble.hasControl,
-      ble.productInfo?.swRevision,
-      ant.productInfo?.swRevision,
-      isBle,
+      swRevision,
     ],
   );
+  const supportsNativePause = capabilities.supportsNativePause;
 
   const bleActiveDevice = useMemo<ActiveDevice | null>(() => {
     if (ble.connectionState !== 'connected') return null;
@@ -501,9 +675,46 @@ export function useTrainerDevice() {
     if (!isConnected) {
       lastCommandedRef.current = null;
       pausedSnapshotRef.current = null;
-      setPwaPaused(false);
+      sawAntPausedFeStateRef.current = false;
+      lastAntPauseCmdMsRef.current = 0;
+      updatePwaPaused(false);
     }
-  }, [isConnected]);
+  }, [isConnected, updatePwaPaused]);
+
+  // Keep ANT+ UI pause state synchronized with firmware fe_state (remote Pause / remote 2nd-press Reset) on FW >= 2.9.0.
+  useEffect(() => {
+    if (isBle || !supportsNativePause || !isConnected) return;
+    const next = reconcileAntPauseFromTelemetry({
+      feState: ant.telemetry.feState,
+      speedMps: ant.telemetry.speedMps,
+      currentPwaPaused: pwaPausedRef.current,
+      sawPausedFeState: sawAntPausedFeStateRef.current,
+      nowMs: Date.now(),
+      lastAntPauseCmdMs: lastAntPauseCmdMsRef.current,
+    });
+    sawAntPausedFeStateRef.current = next.sawPausedFeState;
+    if (next.pwaPaused !== pwaPausedRef.current) {
+      updatePwaPaused(next.pwaPaused);
+    }
+  }, [
+    ant.telemetry,
+    ant.telemetry.feState,
+    ant.telemetry.speedMps,
+    isBle,
+    isConnected,
+    pwaPaused,
+    supportsNativePause,
+    updatePwaPaused,
+  ]);
+
+  const trainerPaused = resolveEffectiveTrainerPaused({
+    isBle,
+    supportsNativePause,
+    pwaPaused,
+    bleTrainerPaused: ble.trainerPaused,
+    antFeState: ant.telemetry.feState,
+    antSpeedMps: ant.telemetry.speedMps,
+  });
 
   const rawSetBasicResistance = isBle ? ble.setBasicResistance : ant.setBasicResistance;
   const rawSetTargetPower = isBle ? ble.setTargetPower : ant.setTargetPower;
@@ -513,36 +724,42 @@ export function useTrainerDevice() {
 
   const setBasicResistance = useCallback(
     async (pct: number) => {
-      pausedSnapshotRef.current = null;
-      setPwaPaused(false);
-      lastCommandedRef.current = { mode: 'resistance', basicPct: pct };
+      if (shouldClearPauseOnResistanceCommand({ supportsNativePause, trainerPaused })) {
+        pausedSnapshotRef.current = null;
+        updatePwaPaused(false);
+        lastCommandedRef.current = { mode: 'resistance', basicPct: pct };
+      }
       await rawSetBasicResistance(pct);
     },
-    [rawSetBasicResistance],
+    [rawSetBasicResistance, supportsNativePause, trainerPaused, updatePwaPaused],
   );
 
   const setTargetPower = useCallback(
     async (watts: number) => {
-      pausedSnapshotRef.current = null;
-      setPwaPaused(false);
-      lastCommandedRef.current = { mode: 'erg', watts };
+      if (shouldClearPauseOnResistanceCommand({ supportsNativePause, trainerPaused })) {
+        pausedSnapshotRef.current = null;
+        updatePwaPaused(false);
+        lastCommandedRef.current = { mode: 'erg', watts };
+      }
       await rawSetTargetPower(watts);
     },
-    [rawSetTargetPower],
+    [rawSetTargetPower, supportsNativePause, trainerPaused, updatePwaPaused],
   );
 
   const setTrackResistance = useCallback(
     async (gradePct: number, crr?: number) => {
-      pausedSnapshotRef.current = null;
-      setPwaPaused(false);
-      lastCommandedRef.current = {
-        mode: 'simulation',
-        gradePct,
-        ...(crr !== undefined ? { crr } : {}),
-      };
+      if (shouldClearPauseOnResistanceCommand({ supportsNativePause, trainerPaused })) {
+        pausedSnapshotRef.current = null;
+        updatePwaPaused(false);
+        lastCommandedRef.current = {
+          mode: 'simulation',
+          gradePct,
+          ...(crr !== undefined ? { crr } : {}),
+        };
+      }
       await rawSetTrackResistance(gradePct, crr);
     },
-    [rawSetTrackResistance],
+    [rawSetTrackResistance, supportsNativePause, trainerPaused, updatePwaPaused],
   );
 
   const setSimulation = useCallback(
@@ -553,41 +770,59 @@ export function useTrainerDevice() {
       windSpeedKmh?: number;
       draftingFactor?: number;
     }) => {
-      pausedSnapshotRef.current = null;
-      setPwaPaused(false);
-      lastCommandedRef.current = { mode: 'simulation', ...opts };
+      if (shouldClearPauseOnResistanceCommand({ supportsNativePause, trainerPaused })) {
+        pausedSnapshotRef.current = null;
+        updatePwaPaused(false);
+        lastCommandedRef.current = { mode: 'simulation', ...opts };
+      }
       await rawSetSimulation(opts);
     },
-    [rawSetSimulation],
+    [rawSetSimulation, supportsNativePause, trainerPaused, updatePwaPaused],
   );
 
   const moveServo = useCallback(
     async (pos: number) => {
-      pausedSnapshotRef.current = null;
-      setPwaPaused(false);
-      lastCommandedRef.current = { mode: 'standard', servoPos: pos };
+      if (shouldClearPauseOnResistanceCommand({ supportsNativePause, trainerPaused })) {
+        pausedSnapshotRef.current = null;
+        updatePwaPaused(false);
+        lastCommandedRef.current = { mode: 'standard', servoPos: pos };
+      }
       await rawMoveServo(pos);
     },
-    [rawMoveServo],
+    [rawMoveServo, supportsNativePause, trainerPaused, updatePwaPaused],
   );
 
   const startOrResume = useCallback(async () => {
-    const snap = pausedSnapshotRef.current;
-    pausedSnapshotRef.current = null;
-    setPwaPaused(false);
-    if (isBle && ble.trainerPaused) {
-      await ble.startOrResume();
-    }
-    await restorePausedSnapshot(snap, {
-      setTargetPower,
-      setTrackResistance,
-      setSimulation,
-      setBasicResistance,
-      moveServo,
-      canMoveServo: capabilities.canMoveServo,
+    await executeStartOrResume({
+      isBle,
+      supportsNativePause,
+      bleTrainerPaused: ble.trainerPaused,
+      bleStartOrResume: ble.startOrResume,
+      antResume: ant.resumeTrainer,
+      takePausedSnapshot: () => {
+        const snap = pausedSnapshotRef.current;
+        pausedSnapshotRef.current = null;
+        return snap;
+      },
+      setPwaPaused: updatePwaPaused,
+      onAntNativeResumed: () => {
+        sawAntPausedFeStateRef.current = false;
+        lastAntPauseCmdMsRef.current = 0;
+      },
+      restoreSnapshot: (snap) =>
+        restorePausedSnapshot(snap, {
+          setTargetPower,
+          setTrackResistance,
+          setSimulation,
+          setBasicResistance,
+          moveServo,
+          canMoveServo: capabilities.canMoveServo,
+        }),
     });
   }, [
-    ble,
+    ant.resumeTrainer,
+    ble.startOrResume,
+    ble.trainerPaused,
     capabilities.canMoveServo,
     isBle,
     moveServo,
@@ -595,48 +830,114 @@ export function useTrainerDevice() {
     setSimulation,
     setTargetPower,
     setTrackResistance,
+    supportsNativePause,
+    updatePwaPaused,
   ]);
 
   const pauseTrainer = useCallback(async () => {
-    const snap = resolvePauseSnapshot({
-      lastCommanded: lastCommandedRef.current,
-      trainerMode: activeTrainerMode,
-      ergTargetW: activeErgTargetW,
-      servoPosition: activeExtraInfo?.servoPosition ?? null,
-      resistancePct: activeTelemetry.resistancePct ?? null,
+    await executePauseTrainer({
+      isBle,
+      supportsNativePause,
+      blePause: ble.pauseTrainer,
+      antPause: ant.pauseTrainer,
+      rawSetBasicResistance,
+      resolveSnapshot: () =>
+        resolvePauseSnapshot({
+          lastCommanded: lastCommandedRef.current,
+          trainerMode: activeTrainerMode,
+          ergTargetW: activeErgTargetW,
+          servoPosition: activeExtraInfo?.servoPosition ?? null,
+          resistancePct: activeTelemetry.resistancePct ?? null,
+        }),
+      setPausedSnapshot: (snap) => {
+        pausedSnapshotRef.current = snap;
+      },
+      setPwaPaused: updatePwaPaused,
+      onAntNativePaused: () => {
+        lastAntPauseCmdMsRef.current = Date.now();
+        sawAntPausedFeStateRef.current = initSawAntPausedFeState(ant.telemetry.feState);
+      },
     });
-    pausedSnapshotRef.current = snap;
-    setPwaPaused(true);
-    // Park immediately to 2000 (MAGNET_POSITION_OFF) and stop ERG/SIM 5 s adjust timer on all FW versions.
-    await rawSetBasicResistance(0);
   }, [
     activeErgTargetW,
     activeExtraInfo?.servoPosition,
     activeTelemetry.resistancePct,
     activeTrainerMode,
+    ant.pauseTrainer,
+    ant.telemetry.feState,
+    ble.pauseTrainer,
+    isBle,
     rawSetBasicResistance,
+    supportsNativePause,
+    updatePwaPaused,
   ]);
 
   const stopTrainer = useCallback(async () => {
-    pausedSnapshotRef.current = null;
-    lastCommandedRef.current = null;
-    setPwaPaused(false);
-    if (isBle) {
-      await ble.stopTrainer();
-    } else {
-      await rawSetBasicResistance(0);
-    }
-  }, [ble, isBle, rawSetBasicResistance]);
+    await executeStopTrainer({
+      isBle,
+      supportsNativePause,
+      isPaused: trainerPaused,
+      bleStop: ble.stopTrainer,
+      antResume: ant.resumeTrainer,
+      rawSetBasicResistance,
+      clearLocalState: () => {
+        pausedSnapshotRef.current = null;
+        lastCommandedRef.current = null;
+        sawAntPausedFeStateRef.current = false;
+        lastAntPauseCmdMsRef.current = 0;
+        updatePwaPaused(false);
+      },
+    });
+  }, [
+    ant.resumeTrainer,
+    ble.stopTrainer,
+    isBle,
+    rawSetBasicResistance,
+    supportsNativePause,
+    trainerPaused,
+    updatePwaPaused,
+  ]);
 
   const resetTrainer = useCallback(async () => {
     pausedSnapshotRef.current = null;
     lastCommandedRef.current = null;
-    setPwaPaused(false);
+    sawAntPausedFeStateRef.current = false;
+    lastAntPauseCmdMsRef.current = 0;
+    updatePwaPaused(false);
     if (!isBle) {
       throw new Error('Reset Trainer is only supported in BLE FTMS mode.');
     }
     await ble.resetTrainer();
-  }, [ble, isBle]);
+  }, [ble, isBle, updatePwaPaused]);
+
+  const clearPauseStateForCalibration = useCallback(() => {
+    pausedSnapshotRef.current = null;
+    sawAntPausedFeStateRef.current = false;
+    lastAntPauseCmdMsRef.current = 0;
+    updatePwaPaused(false);
+  }, [updatePwaPaused]);
+
+  const startMagOffSpinDown = useCallback(
+    async (opts?: { skipWarmup?: boolean }) => {
+      await executeStartSpinDown({
+        clearPauseState: clearPauseStateForCalibration,
+        startSpinDown: isBle ? ble.startMagOffSpinDown : ant.startMagOffSpinDown,
+        spinDownOpts: opts,
+      });
+    },
+    [ant.startMagOffSpinDown, ble.startMagOffSpinDown, clearPauseStateForCalibration, isBle],
+  );
+
+  const startMagOnKGapSpinDown = useCallback(
+    async (opts?: { skipWarmup?: boolean }) => {
+      await executeStartSpinDown({
+        clearPauseState: clearPauseStateForCalibration,
+        startSpinDown: isBle ? ble.startMagOnKGapSpinDown : ant.startMagOnKGapSpinDown,
+        spinDownOpts: opts,
+      });
+    },
+    [ant.startMagOnKGapSpinDown, ble.startMagOnKGapSpinDown, clearPauseStateForCalibration, isBle],
+  );
 
   const writeFecMagnetType = useMemo(
     () =>
@@ -714,7 +1015,8 @@ export function useTrainerDevice() {
     extraInfo: isBle ? ble.extraInfo : ant.extraInfo,
     trainerMode: isBle ? ble.trainerMode : antTrainerMode,
     ergTargetW: isBle ? ble.ergTargetW : antErgTargetW,
-    trainerPaused: pwaPaused || (isBle && ble.trainerPaused),
+    trainerPaused,
+    supportsNativePause,
 
     rideSamples: isBle ? ble.rideSamples : ant.rideSamples,
     rideStats: isBle ? ble.rideStats : ant.rideStats,
@@ -762,8 +1064,8 @@ export function useTrainerDevice() {
     putDeviceToSleep: isBle ? ble.putDeviceToSleep : ant.putDeviceToSleep,
     toggleBatteryCharger: isBle ? ble.toggleBatteryCharger : ant.toggleBatteryCharger,
     toggleBgScanning: isBle ? ble.toggleBgScanning : ant.toggleBgScanning,
-    startMagOffSpinDown: isBle ? ble.startMagOffSpinDown : ant.startMagOffSpinDown,
-    startMagOnKGapSpinDown: isBle ? ble.startMagOnKGapSpinDown : ant.startMagOnKGapSpinDown,
+    startMagOffSpinDown,
+    startMagOnKGapSpinDown,
     abortSpinDown: isBle ? ble.abortSpinDown : ant.abortSpinDown,
     clearSpinDownResult: isBle ? ble.clearSpinDownResult : ant.clearSpinDownResult,
     readAllCalibration: isBle ? ble.readAllCalibration : ant.readAllCalibration,

@@ -72,6 +72,10 @@ static float					m_pm_offset_watts = 0.0f;
 static bool						m_servo_ramping   = false;
 static uint16_t					m_pm_ref_servo_pos = MAGNET_POSITION_OFF;
 static bool						m_adjust_timer_running = false;
+static struct {
+	bool     active;
+	uint16_t saved_servo_pos;
+} m_pause_state;
 static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer);
 static void resistance_adjust(bool allow_pm_update);
 static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb);
@@ -123,6 +127,7 @@ irt_resistance_state_t* resistance_init(uint32_t servo_pin_number,
 	m_servo_ramping   = false;
 	m_pm_ref_servo_pos = MAGNET_POSITION_OFF;
 	m_adjust_timer_running = false;
+	memset(&m_pause_state, 0, sizeof(m_pause_state));
 
 	 /*	fCrr is the coefficient of rolling resistance (unitless). Default value is 0.004.
 	 *
@@ -350,6 +355,7 @@ void resistance_level_set(uint8_t level)
 	
 	app_timer_stop(m_adjust_timer_id);
 	m_adjust_timer_running = false;
+	m_pause_state.active = false;
 	m_resistance_state.mode = RESISTANCE_SET_STANDARD;
 	m_resistance_state.level = level;
 	resistance_position_set(RESISTANCE_LEVEL[level], 0);
@@ -619,12 +625,16 @@ static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 	float speed_mps = speed_average_mps(avg_sec);
 
 	// Skip actual adjustment if we're paused.
-	if (mp_current_state->fe_state == FE_FINISHED_PAUSED)
+	if (mp_current_state->fe_state == FE_FINISHED_PAUSED || m_pause_state.active)
 	{
 		if (m_adjust_timer_running)
 		{
 			app_timer_stop(m_adjust_timer_id);
 			m_adjust_timer_running = false;
+		}
+		if (m_pause_state.active)
+		{
+			return;
 		}
 		if (speed_mps < 1.0f)
 		{
@@ -692,6 +702,7 @@ void resistance_calibration_hold(uint16_t servo_pos)
 {
 	app_timer_stop(m_adjust_timer_id);
 	m_adjust_timer_running = false;
+	m_pause_state.active = false;
 	m_resistance_state.mode = RESISTANCE_SET_STANDARD;
 	m_resistance_state.level = 0u;
 	resistance_position_set(servo_pos, 0u);
@@ -768,18 +779,50 @@ void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float 
 	}
 }
 
-/**@brief		Resumes ERG/SIM adjustment timer and re-adjusts servo after a pause.
+/**@brief		Captures pre-pause servo target, stops ERG/SIM adjustment timer, and parks
+ *				the servo immediately to MAGNET_POSITION_OFF (2000).
+ */
+void resistance_pause(void)
+{
+	if (!m_pause_state.active)
+	{
+		m_pause_state.saved_servo_pos = resistance_target_position();
+		m_pause_state.active = true;
+	}
+	app_timer_stop(m_adjust_timer_id);
+	m_adjust_timer_running = false;
+	resistance_position_set(MAGNET_POSITION_OFF, 0);
+}
+
+/**@brief		Returns true when an explicit pause snapshot is active.
+ */
+bool resistance_pause_is_active(void)
+{
+	return m_pause_state.active;
+}
+
+/**@brief		Restores pre-pause resistance mode/position and restarts ERG/SIM adjustment timer.
  */
 void resistance_resume(void)
 {
+	bool     was_paused = m_pause_state.active;
+	uint16_t saved_pos  = m_pause_state.saved_servo_pos;
+	m_pause_state.active = false;
+
 	if (m_resistance_state.mode == RESISTANCE_SET_ERG ||
 	    m_resistance_state.mode == RESISTANCE_SET_SIM)
 	{
 		resistance_adjust(false);
 	}
+	else if (was_paused &&
+	         (m_resistance_state.mode == RESISTANCE_SET_PERCENT ||
+	          m_resistance_state.mode == RESISTANCE_SET_STANDARD))
+	{
+		resistance_position_set(saved_pos, 0);
+	}
 }
 
-/**@brief		Adjusts resistance +/- by either a step or % (erg mode).
+/**@brief		Adjusts resistance +/- by either a step or % (erg/percent/sim/standard modes).
  * 				If major step for standard, maxes resistance.
  * 				If minor step for standard, turns resistance off.
  *
@@ -787,7 +830,7 @@ void resistance_resume(void)
 uint32_t resistance_step(bool increment, bool minor_step)
 {
 	uint32_t err_code = NRF_ERROR_INVALID_STATE;
-	int8_t step;
+	int16_t step;
 
 	switch (m_resistance_state.mode)
 	{
@@ -810,10 +853,53 @@ uint32_t resistance_step(bool increment, bool minor_step)
 					step = minor_step ? (m_resistance_state.level - 1) : 0;
 				}
 
-				resistance_level_set(step);
+				resistance_level_set((uint8_t)step);
 				err_code = NRF_SUCCESS;
 			}
 			break;
+
+		case RESISTANCE_SET_PERCENT:
+		{
+			float cur_pct  = (float)resistance_pct_get(resistance_target_position()) / 200.0f;
+			float delta    = minor_step ? 0.05f : 0.20f;
+			float next_pct = increment ? (cur_pct + delta) : (cur_pct - delta);
+			if (next_pct < 0.0f)
+			{
+				next_pct = 0.0f;
+			}
+			else if (next_pct > 1.0f)
+			{
+				next_pct = 1.0f;
+			}
+			if (next_pct != cur_pct)
+			{
+				resistance_pct_set(next_pct);
+				err_code = NRF_SUCCESS;
+			}
+			break;
+		}
+
+		case RESISTANCE_SET_SIM:
+		{
+			float delta      = minor_step ? 0.005f : 0.02f;
+			float next_grade = increment ? (m_resistance_state.grade + delta)
+			                             : (m_resistance_state.grade - delta);
+			if (next_grade < -2.0f)
+			{
+				next_grade = -2.0f;
+			}
+			else if (next_grade > 2.0f)
+			{
+				next_grade = 2.0f;
+			}
+			if (next_grade != m_resistance_state.grade)
+			{
+				m_resistance_state.grade = next_grade;
+				resistance_adjust_internal(false, false);
+				err_code = NRF_SUCCESS;
+			}
+			break;
+		}
 
 		case RESISTANCE_SET_ERG:
 			// If adjusting in erg mode, we keep this value around for the session.
@@ -826,34 +912,27 @@ uint32_t resistance_step(bool increment, bool minor_step)
 			if (increment)
 			{
 				// Adjust by minor or major increment.
-				step = m_resistance_state.adjust_pct + (minor_step ? ERG_ADJUST_MINOR :
-						ERG_ADJUST_MAJOR);
+				step = (int16_t)m_resistance_state.adjust_pct +
+				       (int16_t)(minor_step ? ERG_ADJUST_MINOR : ERG_ADJUST_MAJOR);
 
-				// Ensure we won't overflow as a result.
-				if (m_resistance_state.adjust_pct < (UINT8_MAX - step))
+				// Clamp cleanly to UINT8_MAX (255).
+				if (step > (int16_t)UINT8_MAX)
 				{
-					m_resistance_state.adjust_pct = step;
+					step = (int16_t)UINT8_MAX;
 				}
-				else
-				{
-					// Otherwise set to max.
-					m_resistance_state.adjust_pct = UINT8_MAX;
-				}
+				m_resistance_state.adjust_pct = (uint8_t)step;
 			}
 			else // decrement
 			{
-				step = m_resistance_state.adjust_pct - (minor_step ? ERG_ADJUST_MINOR :
-						ERG_ADJUST_MAJOR);
+				step = (int16_t)m_resistance_state.adjust_pct -
+				       (int16_t)(minor_step ? ERG_ADJUST_MINOR : ERG_ADJUST_MAJOR);
 
 				// Never go below the step change of ERG_ADJUST_MAJOR.
-				if (step > ERG_ADJUST_MAJOR)
+				if (step < (int16_t)ERG_ADJUST_MAJOR)
 				{
-					m_resistance_state.adjust_pct = step;
+					step = (int16_t)ERG_ADJUST_MAJOR;
 				}
-				else
-				{
-					step = ERG_ADJUST_MAJOR;
-				}
+				m_resistance_state.adjust_pct = (uint8_t)step;
 			}
 
 			RC_LOG("[RC]:resistance_step erg adjust %i\r\n", m_resistance_state.adjust_pct);

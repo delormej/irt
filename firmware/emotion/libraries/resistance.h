@@ -157,7 +157,16 @@ void resistance_erg_set(uint16_t watts);
  */
 void resistance_sim_set(float wind_mps, float grade, float crr, float cw, float drafting);
 
-/**@brief		Resumes ERG/SIM adjustment timer and re-adjusts servo after a pause.
+/**@brief		Captures pre-pause servo target, stops ERG/SIM adjustment timer, and parks
+ *				the servo immediately to MAGNET_POSITION_OFF (2000).
+ */
+void resistance_pause(void);
+
+/**@brief		Returns true when an explicit pause snapshot is active.
+ */
+bool resistance_pause_is_active(void);
+
+/**@brief		Restores pre-pause resistance mode/position and restarts ERG/SIM adjustment timer.
  */
 void resistance_resume(void);
 

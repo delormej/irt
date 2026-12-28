@@ -261,7 +261,18 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
     {
         if (p_evt_write->len == BLE_CCCD_VALUE_LEN)
         {
+            bool was_enabled = p_ftms->status_notify_enabled;
             p_ftms->status_notify_enabled = ble_srv_is_notification_enabled(p_evt_write->data);
+            if (!was_enabled &&
+                p_ftms->status_notify_enabled &&
+                (p_ftms->is_paused != NULL) &&
+                p_ftms->is_paused())
+            {
+                uint8_t status_buf[BLE_FTMS_STATUS_MAX_LEN];
+                uint8_t status_len = ble_ftms_encode_status_stop_pause(
+                    BLE_FTMS_STOP_PAUSE_PAUSE, status_buf);
+                (void)ble_ftms_status_send(p_ftms, status_buf, status_len);
+            }
         }
     }
     else if (p_evt_write->handle == p_ftms->ctrl_pt_handles.value_handle)
@@ -283,6 +294,8 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
             return;
         }
 
+        bool paused_drop = false;
+
         if (result == BLE_FTMS_RSP_SUCCESS)
         {
             if (req_op == BLE_FTMS_OP_REQUEST_CONTROL)
@@ -291,9 +304,25 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
             }
             else
             {
-                if (p_ftms->evt_handler != NULL)
+                bool is_res_cmd = (req_op == BLE_FTMS_OP_SET_TARGET_RESISTANCE) ||
+                                  (req_op == BLE_FTMS_OP_SET_TARGET_POWER) ||
+                                  (req_op == BLE_FTMS_OP_SET_INDOOR_BIKE_SIM);
+                bool paused = (p_ftms->is_paused != NULL) && p_ftms->is_paused();
+
+                if (is_res_cmd && paused)
                 {
-                    p_ftms->evt_handler(&cmd);
+                    paused_drop = true;
+                }
+                else
+                {
+                    if (req_op == BLE_FTMS_OP_RESET)
+                    {
+                        p_ftms->has_control = false;
+                    }
+                    if (p_ftms->evt_handler != NULL)
+                    {
+                        p_ftms->evt_handler(&cmd);
+                    }
                 }
             }
         }
@@ -310,7 +339,9 @@ static void on_write(ble_ftms_t * p_ftms, ble_evt_t * p_ble_evt)
             }
         }
 
-        if ((result == BLE_FTMS_RSP_SUCCESS) && (req_op != BLE_FTMS_OP_REQUEST_CONTROL))
+        if ((result == BLE_FTMS_RSP_SUCCESS) &&
+            (req_op != BLE_FTMS_OP_REQUEST_CONTROL) &&
+            !paused_drop)
         {
             uint8_t status_buf[BLE_FTMS_STATUS_MAX_LEN];
             uint8_t status_len = ble_ftms_encode_status_for_cmd(&cmd, status_buf);
@@ -339,6 +370,7 @@ uint32_t ble_ftms_init(ble_ftms_t * p_ftms, const ble_ftms_init_t * p_ftms_init)
     memset(p_ftms, 0, sizeof(*p_ftms));
     p_ftms->evt_handler           = p_ftms_init->evt_handler;
     p_ftms->is_calibration_active = p_ftms_init->is_calibration_active;
+    p_ftms->is_paused             = p_ftms_init->is_paused;
     p_ftms->conn_handle           = BLE_CONN_HANDLE_INVALID;
     reset_session_state(p_ftms);
 

@@ -22,11 +22,15 @@ typedef void (*ble_ftms_evt_handler_t)(const ble_ftms_cmd_t * p_cmd);
 /**@brief Callback returning true when spin-down calibration is active. */
 typedef bool (*ble_ftms_cal_check_t)(void);
 
+/**@brief Callback returning true when global pause lockout is active. */
+typedef bool (*ble_ftms_pause_check_t)(void);
+
 /**@brief FTMS service initialization parameters. */
 typedef struct
 {
     ble_ftms_evt_handler_t evt_handler;
     ble_ftms_cal_check_t   is_calibration_active;
+    ble_ftms_pause_check_t is_paused;
 } ble_ftms_init_t;
 
 /**@brief FTMS service runtime state. */
@@ -34,6 +38,7 @@ typedef struct ble_ftms_s
 {
     ble_ftms_evt_handler_t   evt_handler;
     ble_ftms_cal_check_t     is_calibration_active;
+    ble_ftms_pause_check_t   is_paused;
     uint16_t                 service_handle;
     uint16_t                 conn_handle;
     ble_gatts_char_handles_t ibd_handles;

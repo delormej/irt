@@ -1,9 +1,38 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.8.0 down to 1.15.6 (newest first)
+Releases covered: 2.9.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.9.0  (2026-12-28)  [Global Pause Lockout, Remote Pause/Reset & Mode Arrows]
+--------------------------------------------------------------------------------
+Added
+  - Phase 18 global firmware pause lockout, remote Pause/Reset, and mode-aware
+    arrow controls across firmware, PWA, and CLI (PR #2):
+      * Global pause lockout prevents resistance changes while paused across
+        ANT+ FE-C, BLE FTMS, and Admin commands.
+      * Remote Pause/Reset support and mode-aware arrow button behavior.
+
+Fixed
+  - Push initial Paused status on BLE FTMS `0x2ADA` subscribe when the roller
+    is already paused.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_0`):
+      * `.bin`: `51,784 B` (`+808 B` vs `2.8.0`'s `50,976 B`; `70,072 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,287 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_0.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `880 B` (`-16 B` vs `2.8.0`'s
+        `896 B`; `__HeapLimit=0x20003410`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `199/199` firmware CuTest passing (`+7` vs `2.8.0`'s
+    `192/192`); clean debug build passing, clean release restored in `_build/`.
+  - Live hardware smoke test: PASS on roller `C1:36:13:D9:7B:FA` (flashed
+    `IRT_V2_REV_A1_C_2_9_0.zip`, ANT+ `0x51`/`0xF4`, BLE advertising & GATT,
+    FTMS 10A/10C, Admin 10D, buttonless DFU `0xF0:0x64` + re-flash, and ANT+
+    coexistence all passed; `last_err=0x0000`).
 
 --------------------------------------------------------------------------------
 Version 2.8.0  (2026-12-28)  [Instant SIM Response, Mid-Ramp PWM & Wahoo Cleanup]
