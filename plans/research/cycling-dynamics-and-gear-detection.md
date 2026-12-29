@@ -112,7 +112,12 @@ Because the tire rides on the drum, the measured drum surface speed equals tire 
 
 ## 6. Export & Interop Hooks
 
-- **FIT** (if/when the PWA exports FIT): the FIT profile has gear-change events (`front_gear_change` / `rear_gear_change` with `front_gear`, `rear_gear` teeth & indices), `rider_position_change` events, session `time_standing` / `stand_count`, and `combined_pedal_smoothness` fields — so Garmin Connect / Strava-style tools could render them natively. *(Verify field names against the FIT SDK profile at implementation time.)*
+- **On-the-wire transport (live):**
+  - **Raw capture stream (19B):** BLE-only via the existing proprietary **IRT Admin Service** (`e8990001-efd1-41bf-408c-e54bbbc844c4`) event/TX notify characteristic (`evt_handles`). ANT+ FE-C (~4 Hz, 8 B pages) is too low-bandwidth for 100 Hz accel + per-tick deltas.
+  - **Standard trainer protocols lack fields:** neither **ANT+ FE-C** (device type 17) nor **BLE FTMS** (`0x1826` Indoor Bike Data) defines fields for roller stability, seated/standing, or pedal smoothness.
+  - **ANT+ Bike Power (device type 11) *does* define standard wire pages:** Page `0x13` (Torque Effectiveness & Pedal Smoothness) and Garmin Cycling Dynamics pages `0xE0–0xE2` (Power Phase, Platform Center Offset, Rider Position — which head units record into FIT `rider_position_change` / `time_standing` / `stand_count`). However, BP **TX** was removed in Phase 7; using them live would require re-enabling an ANT+ BP TX channel (spending an ANT+ channel + RAM/flash on the nRF51422).
+  - **Roller stability score (19C):** no standard ANT+ or BLE cycling field exists; stays PWA-only or proprietary IRT Admin.
+- **FIT** (if/when the PWA exports FIT): the FIT profile has gear-change events (`front_gear_change` / `rear_gear_change` with `front_gear`, `rear_gear` teeth & indices), `rider_position_change` events, session `time_standing` / `stand_count`, and `combined_pedal_smoothness` fields — so Garmin Connect / Strava-style tools could render them natively without a live ANT+ BP TX channel. *(Verify field names against the FIT SDK profile at implementation time.)*
 - **CSV/JSONL:** add `development_m`, `gear_ratio`, `gear_front`, `gear_rear`, `shift_event` columns to existing ride/lab logs.
 
 ---
