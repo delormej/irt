@@ -16,7 +16,7 @@ from typing import Any, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from irt_cloud import __version__
 from irt_cloud.auth import (
@@ -856,5 +856,44 @@ def create_app(
     @app.exception_handler(AuthError)
     async def auth_error_handler(_: Request, exc: AuthError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+    # -------------------------------------------------------------------------
+    # Optional same-origin PWA static hosting (registered after all API/WS routes)
+    # -------------------------------------------------------------------------
+    if cfg.pwa_dist_dir:
+        dist_root = Path(cfg.pwa_dist_dir).resolve()
+        index_file = dist_root / "index.html"
+        if index_file.is_file():
+            no_cache_names = {"index.html", "sw.js", "registerSW.js", "manifest.webmanifest"}
+
+            def _cache_control_for(rel_path: str) -> str:
+                if rel_path.startswith("assets/"):
+                    return "public, max-age=31536000, immutable"
+                name = Path(rel_path).name
+                if name in no_cache_names or (name.startswith("workbox-") and name.endswith(".js")):
+                    return "no-cache"
+                return "public, max-age=3600"
+
+            @app.get("/", include_in_schema=False)
+            async def serve_pwa_root() -> FileResponse:
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def serve_pwa_path(full_path: str) -> FileResponse:
+                if full_path == "api" or full_path.startswith("api/"):
+                    raise HTTPException(status_code=404, detail="Not Found")
+                if ".." in Path(full_path).parts:
+                    raise HTTPException(status_code=404, detail="Not Found")
+                candidate = (dist_root / full_path).resolve()
+                if not candidate.is_relative_to(dist_root):
+                    raise HTTPException(status_code=404, detail="Not Found")
+                if full_path and candidate.is_file():
+                    return FileResponse(
+                        candidate,
+                        headers={"Cache-Control": _cache_control_for(full_path)},
+                    )
+                if "." in Path(full_path).name:
+                    raise HTTPException(status_code=404, detail="Not Found")
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     return app

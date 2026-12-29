@@ -29,6 +29,7 @@ __pycache__/
 cli/dist/
 *.egg-info/
 backend/vendor/
+backend/pwa_dist/
 backend/dist/
 backend/.local_storage/
 .env

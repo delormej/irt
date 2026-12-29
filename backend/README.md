@@ -58,6 +58,7 @@ All `/api/v1/*` REST routes require `Authorization: Bearer <token>`.
 | `IRT_ALLOWED_ORIGINS` | No | GitHub Pages + localhost Vite | Comma-separated CORS allowlist |
 | `IRT_AUTH_RATE_LIMIT_REQUESTS` | No | `30` | Failed-auth attempts allowed per window per IP |
 | `IRT_AUTH_RATE_LIMIT_WINDOW_SECONDS` | No | `60` | Sliding rate-limit window (seconds) |
+| `IRT_PWA_DIST_DIR` | No | auto-detects `./pwa_dist` | Optional path to built Vite `pwa/dist` served at `/` |
 
 ## Cloud Run Deployment (`--no-build --base-image=python313 --run-upload`)
 
@@ -68,7 +69,7 @@ All `/api/v1/*` REST routes require `Authorization: Bearer <token>`.
 PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh
 ```
 
-The script vendors Linux x86_64 Python 3.13 wheels from `backend/requirements.txt` plus `cli/src/irt_cli/__init__.py` and `cli/src/irt_cli/model/` into gitignored `backend/vendor/` (cleaned up on exit) and runs `gcloud alpha run deploy irt-emotion-api --no-build --base-image=python313 --run-upload`, executing `Procfile` without needing Cloud Build.
+The script vendors Linux x86_64 Python 3.13 wheels from `backend/requirements.txt` plus `cli/src/irt_cli/__init__.py` and `cli/src/irt_cli/model/` into gitignored `backend/vendor/`, builds and stages `pwa/dist` into gitignored `backend/pwa_dist/` (both cleaned up on exit), and runs `gcloud alpha run deploy irt-emotion-api --no-build --base-image=python313 --run-upload`, executing `Procfile` without needing Cloud Build.
 
 ## Token Rotation
 

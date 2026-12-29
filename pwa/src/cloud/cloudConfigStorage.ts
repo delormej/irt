@@ -25,9 +25,18 @@ function defaultClientName(): string {
   return 'IRT PWA';
 }
 
+export function defaultApiUrl(): string {
+  if (typeof window === 'undefined' || !window.location) return '';
+  const { protocol, hostname, port, origin } = window.location;
+  if (protocol !== 'http:' && protocol !== 'https:') return '';
+  if (hostname.endsWith('.github.io')) return '';
+  if ((hostname === 'localhost' || hostname === '127.0.0.1') && port === '5173') return '';
+  return origin;
+}
+
 export function createDefaultCloudConfig(): CloudConfig {
   return {
-    apiUrl: '',
+    apiUrl: defaultApiUrl(),
     apiToken: '',
     clientName: defaultClientName(),
     autoStreamEnabled: false,

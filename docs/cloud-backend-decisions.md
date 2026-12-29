@@ -169,6 +169,29 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
 
 ---
 
+## ADR-007: Same-Origin PWA Hosting on Cloud Run (Branch Testing)
+
+**Status:** Accepted  
+**Context:** A single free `.cloud.run` domain (`https://irt-emotion.cloud.run`) maps to one Cloud Run service rather than a GCS bucket + API path split. To test the Phase 12 / Phase 20 stack end-to-end without merging into `master` (which continues to publish the public standalone PWA to GitHub Pages), we want the Cloud Run service to also serve the built Vite PWA bundle.
+
+**Decision:**
+- Stage `pwa/dist` into gitignored `backend/pwa_dist/` during `backend/scripts/deploy_cloud_run.sh` (included in Cloud Run source upload via `backend/.gcloudignore`).
+- Configure `IRT_PWA_DIST_DIR=./pwa_dist` in Cloud Run. FastAPI registers `/` and `/{full_path:path}` **after** all `/api/v1/*`, `/healthz`, and WebSocket routes:
+  - `/api/*` misses return JSON `404` (never HTML).
+  - Path traversal (`..`) and escapes outside `dist_root` return `404`.
+  - Hashed `assets/*` files are served with `Cache-Control: public, max-age=31536000, immutable`; `index.html`, `sw.js`, `registerSW.js`, `manifest.webmanifest`, and `workbox-*.js` use `Cache-Control: no-cache`; other static assets use `public, max-age=3600`.
+- In `pwa/src/cloud/cloudConfigStorage.ts`, `defaultApiUrl()` automatically defaults the **Backend URL** to `window.location.origin` when served over HTTP(S) from a non-`*.github.io`, non-Vite-dev (`localhost:5173`) host.
+
+**Rationale:**
+- Zero extra GCP cost (no Load Balancer), single origin (no CORS preflight), frontend/backend revisions stay locked together, and repeat opens load instantaneously from the Vite PWA Service Worker cache.
+- Leaves `master` and GitHub Pages completely unaffected until ready to merge.
+
+**Trade-offs:**
+- Uncached first visits wake Cloud Run (`--min-instances=0`, ~2–4 s cold start).
+- `localStorage` is per-origin, so settings/custom workouts saved on `delormej.github.io/irt` do not carry over automatically to `irt-emotion.cloud.run`.
+
+---
+
 ## Bearer Auth & Live Streaming Sequence
 
 ```mermaid

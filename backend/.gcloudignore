@@ -15,3 +15,5 @@ __pycache__/
 tests/
 !vendor/
 !vendor/**
+!pwa_dist/
+!pwa_dist/**

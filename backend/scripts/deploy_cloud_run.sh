@@ -24,7 +24,7 @@ BILLING_PROJECT="${BILLING_PROJECT:-${PROJECT_ID}}"
 REGION="${REGION:-us-west4}"
 SERVICE_NAME="${SERVICE_NAME:-irt-emotion-api}"
 GCS_BUCKET="${GCS_BUCKET:-irt-emotion-cloud-rides}"
-ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://delormej.github.io,http://localhost:5173,http://127.0.0.1:5173}"
+ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://irt-emotion.cloud.run,https://delormej.github.io,http://localhost:5173,http://127.0.0.1:5173}"
 SECRET_API_TOKEN="${SECRET_API_TOKEN:-irt-api-token}"
 
 if [[ -z "${PROJECT_ID}" ]]; then
@@ -32,14 +32,16 @@ if [[ -z "${PROJECT_ID}" ]]; then
   exit 2
 fi
 
-# Vendor Linux x86_64 Python 3.13 wheels + cli/src/irt_cli/model (no openant/bleak).
+# Vendor Linux x86_64 Python 3.13 wheels + cli/src/irt_cli/model (no openant/bleak)
+# and stage the built PWA bundle into backend/pwa_dist for same-origin hosting.
 VENDOR_DIR="${BACKEND_DIR}/vendor"
+PWA_STAGE_DIR="${BACKEND_DIR}/pwa_dist"
 cleanup() {
-  rm -rf "${VENDOR_DIR}"
+  rm -rf "${VENDOR_DIR}" "${PWA_STAGE_DIR}"
 }
 trap cleanup EXIT
 
-rm -rf "${VENDOR_DIR}"
+rm -rf "${VENDOR_DIR}" "${PWA_STAGE_DIR}"
 mkdir -p "${VENDOR_DIR}/cli_src/irt_cli"
 
 python3 -m pip install \
@@ -54,6 +56,16 @@ python3 -m pip install \
 
 cp "${REPO_ROOT}/cli/src/irt_cli/__init__.py" "${VENDOR_DIR}/cli_src/irt_cli/__init__.py"
 cp -R "${REPO_ROOT}/cli/src/irt_cli/model" "${VENDOR_DIR}/cli_src/irt_cli/model"
+
+(
+  cd "${REPO_ROOT}/pwa"
+  if [[ ! -d node_modules ]]; then
+    npm ci --prefer-offline --no-audit --no-fund
+  fi
+  node scripts/fetch-github-releases.mjs || true
+  npm run build
+)
+cp -R "${REPO_ROOT}/pwa/dist" "${PWA_STAGE_DIR}"
 
 # Use semicolon delimiter so comma-separated IRT_ALLOWED_ORIGINS is preserved verbatim.
 CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${SERVICE_NAME}" \
@@ -73,7 +85,7 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${SERVICE_NAME}"
   --cpu=1 \
   --min-instances=0 \
   --max-instances=4 \
-  --update-env-vars="^;^PYTHONPATH=./vendor:./vendor/cli_src:./src:.;IRT_STORAGE_BACKEND=gcs;IRT_GCS_BUCKET=${GCS_BUCKET};IRT_REGION=${REGION};IRT_ALLOWED_ORIGINS=${ALLOWED_ORIGINS}" \
+  --update-env-vars="^;^PYTHONPATH=./vendor:./vendor/cli_src:./src:.;IRT_STORAGE_BACKEND=gcs;IRT_GCS_BUCKET=${GCS_BUCKET};IRT_REGION=${REGION};IRT_PWA_DIST_DIR=./pwa_dist;IRT_ALLOWED_ORIGINS=${ALLOWED_ORIGINS}" \
   --set-secrets="IRT_API_TOKEN=${SECRET_API_TOKEN}:latest"
 
 SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" \
