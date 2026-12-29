@@ -1756,6 +1756,11 @@ a:hover {
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.md-banner.with-action {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .md-banner.update {
   align-items: center;
   flex-wrap: wrap;

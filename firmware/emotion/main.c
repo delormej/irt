@@ -786,7 +786,7 @@ static void on_button_menu(void)
 	{
 		if (m_forced_pause)
 		{
-			reset_to_ready(true);
+			exit_forced_pause(true);
 		}
 		else
 		{

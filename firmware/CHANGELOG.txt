@@ -1,9 +1,60 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.0 down to 1.15.6 (newest first)
+Releases covered: 2.9.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.9.1  (2026-12-28)  [Remote Pause/Resume Toggle & BLE State Cleanup]
+--------------------------------------------------------------------------------
+Changed
+  - Changed the ANT+ remote middle button (`on_button_menu()` in `main.c`) from
+    Pause / Reset to Ready into a Pause / Resume toggle:
+      * 1st press pauses the roller (`enter_forced_pause(false, true)`), parking
+        the servo at `2000` and locking out incoming ANT+/BLE commands while
+        preserving the active mode/target.
+      * 2nd press while paused now calls `exit_forced_pause(true)` instead of
+        `reset_to_ready(true)`, restoring the saved mode/target (or restarting
+        the ERG/SIM loop), emitting BLE FTMS `Started or Resumed` (`0x07` ->
+        status `0x04`) plus the restored resistance target, and preserving FTMS
+        control permission.
+      * Explicit BLE FTMS `Reset` (`0x01`) writes still call
+        `reset_to_ready(false)`.
+  - Updated PWA remote button reference text/tests, `useTrainerDevice` pause
+    sync comments/tests, and `README.md` to match the Pause / Resume toggle.
+
+Fixed
+  - PWA BLE stale-state cleanup (`useBleFtmsDevice.ts`): always clear
+    `clientRef.current` and call `clearDeviceState()` on unexpected disconnects
+    (e.g. roller idle sleep) and on failed/timed-out `connect()` attempts
+    (guarded by `clientRef.current === client`), without changing the `3000 ms`
+    FTMS command timeout.
+  - PWA ANT+ power meter search cancel UX (`App.tsx`, `useAntDevice.ts`,
+    `styles.css`): added Cancel action on the Ch 1 power meter search banner
+    without clobbering global `busy` state.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_1`):
+      * `.bin`: `51,760 B` (`-24 B` vs `2.9.0`'s `51,784 B`; `70,096 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,263 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_1.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `880 B` (`0 B` vs `2.9.0`'s
+        `880 B`; `__HeapLimit=0x20003410`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `199/199` firmware CuTest passing; clean debug build
+    passing, clean release restored in `_build/`. PWA: `27/27` test files
+    (`410/410` tests) passing and production build succeeded.
+  - Live hardware smoke test: PASS on roller `62350` (`C1:36:13:D9:7B:FA`) —
+    flashed `IRT_V2_REV_A1_C_2_9_1.zip`, ANT+ `0x51`/`0xF4`, BLE advertising &
+    GATT, FTMS 10A/10C, Admin 10D, buttonless DFU `0xF0:0x64` (`dt=299 ms`) +
+    re-flash, ANT+ coexistence, and post-reflash `0xF4` clean (`boot=3
+    reason=0x04 err=0x0000 up=10s`).
+  - Live E2E browser verification (identical code on `62350`): BLE FTMS Pause
+    (`0x2ADA [02 02]`, servo `1400 -> 2000`) -> Resume (`0x2ADA [04]` +
+    `[07 19]`, servo `2000 -> 1400`, `Control Granted` preserved) and ANT+
+    Pause/Resume (`p=0xF1` servo `1400 -> 2000 -> 1400`, `p=0x11` resistance
+    `25% -> 0% -> 25%`, `feState` `2 -> 4 -> 2`) both passed.
 
 --------------------------------------------------------------------------------
 Version 2.9.0  (2026-12-28)  [Global Pause Lockout, Remote Pause/Reset & Mode Arrows]

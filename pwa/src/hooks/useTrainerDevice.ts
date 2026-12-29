@@ -132,7 +132,7 @@ export function initSawAntPausedFeState(feState?: number): boolean {
  * Reconcile PWA pause state from incoming ANT+ Page 0x10 `feState` / `speedMps` on FW >= 2.9.0.
  * - `FE_FINISHED_PAUSED` (4) while moving (`speedMps > 1.0`) latches paused state (e.g. remote Middle press).
  * - `FE_READY` (2) or `FE_IN_USE` (3) clears paused state once firmware has either previously confirmed
- *   `FE_FINISHED_PAUSED` or the post-command guard window has elapsed (e.g. remote 2nd press Reset).
+ *   `FE_FINISHED_PAUSED` or the post-command guard window has elapsed (e.g. remote 2nd press Resume).
  */
 export function reconcileAntPauseFromTelemetry(opts: {
   feState?: number;
@@ -681,7 +681,7 @@ export function useTrainerDevice() {
     }
   }, [isConnected, updatePwaPaused]);
 
-  // Keep ANT+ UI pause state synchronized with firmware fe_state (remote Pause / remote 2nd-press Reset) on FW >= 2.9.0.
+  // Keep ANT+ UI pause state synchronized with firmware fe_state (remote Pause / remote 2nd-press Resume) on FW >= 2.9.0.
   useEffect(() => {
     if (isBle || !supportsNativePause || !isConnected) return;
     const next = reconcileAntPauseFromTelemetry({

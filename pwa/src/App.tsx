@@ -1049,8 +1049,11 @@ export function App() {
       /^searching for power meter/i.test(rawStatusMessage)) ||
       (ant.deviceConnectionState === 'connected' &&
         /^searching for fe-c roller/i.test(rawStatusMessage)));
+  const isSearchingPowerMeter =
+    !isBleMode &&
+    Boolean(ant.powerMeterDevice && ant.powerMeterConnectionState === 'searching');
   const isTransientStatusMessage =
-    /^(finished calibration readout|reconnected to |paired roller |unpaired power meter |roller set to |ack:|connected to |disconnected from |scan stopped|spin-down calibration passed|spin-down calibration failed|charger toggle sent|sleep command sent|pm background scan toggle sent|switched to |ble |ftms |control granted|wheel circumference|target power|target resistance|erg target|simulation|trainer started|trainer paused|trainer stopped|trainer reset|paused|resumed|stopped|reset|bluetooth device selection cancelled|saved ble log|saved ant log)/i.test(
+    /^(finished calibration readout|reconnected to |paired roller |unpaired power meter |roller set to |ack:|connected to |disconnected from |power meter search cancelled|scan stopped|spin-down calibration passed|spin-down calibration failed|charger toggle sent|sleep command sent|pm background scan toggle sent|switched to |ble |ftms |control granted|wheel circumference|target power|target resistance|erg target|simulation|trainer started|trainer paused|trainer stopped|trainer reset|paused|resumed|stopped|reset|bluetooth device selection cancelled|saved ble log|saved ant log)/i.test(
       trimmedStatusMessage,
     );
   const [dismissedStatusMsg, setDismissedStatusMsg] = useState<string | null>(null);
@@ -1693,11 +1696,29 @@ export function App() {
           )}
 
           {showStatusBanner && (
-            <div className="md-banner info" role="status" aria-live="polite">
+            <div
+              className={`md-banner info${isSearchingPowerMeter ? ' with-action' : ''}`}
+              role="status"
+              aria-live="polite"
+            >
               <span className="md-banner-icon">
                 <InfoIcon size={18} />
               </span>
               <span>{trimmedStatusMessage}</span>
+              {isSearchingPowerMeter && (
+                <div className="md-banner-actions">
+                  <button
+                    type="button"
+                    className="md-btn md-btn-outlined sm"
+                    onClick={() => void ant.disconnectPowerMeter()}
+                    title="Cancel power meter search and close ANT+ Ch 1"
+                  >
+                    {/^searching for power meter/i.test(trimmedStatusMessage)
+                      ? 'Cancel'
+                      : 'Cancel PM Search'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2446,9 +2467,18 @@ export function App() {
                               type="button"
                               className="md-btn md-btn-outlined sm md-push-end"
                               onClick={() => void ant.disconnectPowerMeter()}
-                              disabled={ant.busy}
+                              disabled={
+                                ant.busy && ant.powerMeterConnectionState !== 'searching'
+                              }
+                              title={
+                                ant.powerMeterConnectionState === 'searching'
+                                  ? 'Cancel power meter search and close ANT+ Ch 1'
+                                  : 'Disconnect from Power Meter'
+                              }
                             >
-                              Disconnect
+                              {ant.powerMeterConnectionState === 'searching'
+                                ? 'Cancel'
+                                : 'Disconnect'}
                             </button>
                           </div>
                         </div>

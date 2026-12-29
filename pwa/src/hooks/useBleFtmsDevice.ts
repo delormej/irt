@@ -1180,13 +1180,9 @@ export function useBleFtmsDevice() {
     (reason?: string) => {
       const expectingDfu = expectingDfuDisconnectRef.current;
       expectingDfuDisconnectRef.current = false;
-      hasControlRef.current = false;
-      setHasControl(false);
+      clientRef.current = null;
+      clearDeviceState();
       const outcome = classifyBleDisconnectOutcome(expectingDfu, reason);
-      if (expectingDfu) {
-        clientRef.current = null;
-        clearDeviceState();
-      }
       setConnectionState(outcome.connectionState);
       setStatusMessage(outcome.statusMessage);
     },
@@ -1387,14 +1383,15 @@ export function useBleFtmsDevice() {
     } catch (err) {
       if (clientRef.current === client) {
         clientRef.current = null;
-      }
-      setConnectionState('disconnected');
-      if (isBlePickerCancelledError(err)) {
-        setStatusMessage('Bluetooth device selection cancelled.');
-      } else {
-        const msg = err instanceof Error ? err.message : String(err);
-        setError(msg);
-        setStatusMessage(null);
+        clearDeviceState();
+        setConnectionState('disconnected');
+        if (isBlePickerCancelledError(err)) {
+          setStatusMessage('Bluetooth device selection cancelled.');
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          setError(msg);
+          setStatusMessage(null);
+        }
       }
     } finally {
       inFlightCommandsRef.current = Math.max(0, inFlightCommandsRef.current - 1);

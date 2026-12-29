@@ -145,9 +145,9 @@ export const BUTTON_REFERENCE: ButtonReferenceEntry[] = [
     duration: 'Short press',
     trigger: 'On release',
     firmwareSymbol: 'ANT_CTRL_BUTTON_MIDDLE',
-    summary: 'Pause (1st) / Reset to Ready (2nd)',
+    summary: 'Pause / Resume toggle',
     description:
-      '1st press pauses the roller: immediately parks the servo to 2000 and locks out incoming ANT+/BLE resistance commands while preserving the active mode/target for app Resume. 2nd press while paused resets to Ready / Standard level 0 (servo 2000, unlocked). Ignored while calibration is active.',
+      'Toggles global pause. 1st press pauses the roller: immediately parks the servo to 2000 and locks out incoming ANT+/BLE resistance commands while preserving the active mode/target. 2nd press while paused resumes the roller and restores the saved mode/target (emitting FTMS Started or Resumed). Ignored while calibration is active.',
   },
   {
     id: 'remote_long_middle',

@@ -37,7 +37,7 @@ Ignored while spin-down calibration is active. Outside of Pause, pressing any re
 
 | Button / Press | Active (Not Paused) | Paused |
 | :--- | :--- | :--- |
-| **Middle** (short) | **Global Pause** — parks servo to `2000` and ignores incoming ANT+, BLE, and arrow commands (saves current mode/target for app/PWA Resume). | **Reset** *(2nd press)* — returns to Ready / Standard level `0` (`2000`, unlocked; emits FTMS `Reset`). |
+| **Middle** (short) | **Global Pause** — parks servo to `2000` and ignores incoming ANT+, BLE, and arrow commands (saves current mode/target). | **Resume** *(2nd press)* — unlocks commands, restores the saved mode/target, and emits FTMS `Started or Resumed`. |
 | **Middle** (long) | Switch to **Basic resistance (`%`)** mode at the current resistance *(spin-down calibration is in the PWA/CLI)*. | Ignored. |
 | **Up / Down** (short) | **Basic `%`** (`±5%`), **Standard** (`±1` level), **ERG** (`±1%` target), **SIM** (`±0.5%` grade). | Ignored. |
 | **Up / Down** (long) | **Basic `%`** (`±20%`), **Standard** (max / `0`), **ERG** (`±10%` target), **SIM** (`±2.0%` grade). | Ignored. |

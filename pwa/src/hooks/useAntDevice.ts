@@ -1818,7 +1818,12 @@ export function useAntDevice() {
   const disconnectPowerMeter = useCallback(async () => {
     const stick = stickRef.current;
     if (!stick) return;
-    setBusy(true);
+    const wasSearching = pmConnectionStateRef.current === 'searching';
+    // When cancelling a Ch 1 search, do not toggle global `busy` so an
+    // in-flight Ch 0 command's busy state is not clobbered.
+    if (!wasSearching) {
+      setBusy(true);
+    }
     try {
       powerMeterDeviceRef.current = null;
       pmConnectedAtMsRef.current = null;
@@ -1833,9 +1838,13 @@ export function useAntDevice() {
       pmCadenceSourcePageRef.current = null;
       setPowerMeterTelemetry(null);
       recorderRef.current.recordMeta(getSessionMetadata());
-      setStatusMessage('Disconnected from Power Meter.');
+      setStatusMessage(
+        wasSearching ? 'Power meter search cancelled.' : 'Disconnected from Power Meter.',
+      );
     } finally {
-      setBusy(false);
+      if (!wasSearching) {
+        setBusy(false);
+      }
     }
   }, [getSessionMetadata]);
 

@@ -52,9 +52,11 @@ describe('buttonReferenceData', () => {
     expect(longDown.description).toMatch(/ignored while paused/i);
 
     expect(middle.summary).toMatch(/pause/i);
-    expect(middle.summary).toMatch(/reset/i);
+    expect(middle.summary).toMatch(/resume/i);
+    expect(middle.summary).not.toMatch(/reset/i);
     expect(middle.description).toContain('2000');
     expect(middle.description).toMatch(/2nd press/i);
+    expect(middle.description).toMatch(/resume/i);
 
     expect(longMiddle.summary).toMatch(/basic/i);
     expect(longMiddle.description).toMatch(/basic resistance/i);

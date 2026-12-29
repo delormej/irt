@@ -1435,7 +1435,7 @@ describe('Phase 18 native firmware pause/resume, legacy fallback, and ANT+ remot
     expect(restoreSnapshot).toHaveBeenCalledWith({ mode: 'erg', watts: 210 });
   });
 
-  it('syncs ANT+ remote Pause and remote 2nd-press Reset via Page 0x10 feState', () => {
+  it('syncs ANT+ remote Pause and remote 2nd-press Resume via Page 0x10 feState', () => {
     // Moving > 1.0 m/s with FE_FINISHED_PAUSED (4) => remote-initiated pause detected & latched
     expect(
       resolveEffectiveTrainerPaused({
@@ -1494,7 +1494,7 @@ describe('Phase 18 native firmware pause/resume, legacy fallback, and ANT+ remot
     });
     expect(coasted).toEqual({ pwaPaused: true, sawPausedFeState: true });
 
-    // Remote 2nd press Reset -> feState moves to FE_READY (2) -> clears pwaPaused
+    // Remote 2nd press Resume -> feState moves to FE_READY (2) -> clears pwaPaused
     expect(
       reconcileAntPauseFromTelemetry({
         feState: FecFeState.READY,
