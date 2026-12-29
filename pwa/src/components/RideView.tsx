@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useRef, useState } from 'react';
 import {
   BikePowerTelemetry,
@@ -302,7 +302,8 @@ const TRAINER_MODE_LABELS: Record<TrainerMode, string> = {
   simulation: 'Simulation',
 };
 
-interface RideViewProps {
+export interface RideViewProps {
+  headerBanner?: ReactNode;
   transportMode?: 'ant' | 'ble';
   activeDevice: ActiveDevice | null;
   connectionState?: DeviceConnectionState;
@@ -370,6 +371,7 @@ interface RideViewProps {
 }
 
 export function RideView({
+  headerBanner,
   transportMode = 'ant',
   activeDevice,
   connectionState = 'disconnected',
@@ -595,6 +597,7 @@ export function RideView({
         ref={rideCardRef as RefObject<HTMLDivElement>}
         className={`md-ride-cockpit${isFullscreen ? ' is-fullscreen' : ''}`}
       >
+      {headerBanner}
       {/* Hero Ride Metrics */}
       <section className="md-card md-ride-hero-section">
         <div className="md-card-header">

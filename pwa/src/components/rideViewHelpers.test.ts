@@ -5,6 +5,7 @@ import type { RideSample } from '../hooks/useAntDevice';
 import {
   formatCalibrationHeroTargetLabel,
   getCalibrationBleReadiness,
+  getStepDisplayDetails,
   protocolUsesServo,
   resolveNoServoAutoSwitch,
 } from './CalibrationLabView';
@@ -448,6 +449,109 @@ describe('resolveNoServoAutoSwitch', () => {
         selectedProtocolId: 'full_suite',
       }),
     ).toEqual({ nextDidAutoSwitch: true, nextProtocol: ergProto });
+  });
+});
+
+describe('getStepDisplayDetails', () => {
+  it('formats ERG ramp current step with countdown, cadence, and description', () => {
+    const details = getStepDisplayDetails(
+      {
+        id: 'warmup',
+        phase: 'erg',
+        title: 'Warm-up',
+        instruction: 'Easy ramp into R1',
+        targetPowerW: 110,
+        targetPowerEndW: 160,
+        targetCadenceRpm: 85,
+        durationSec: 600,
+      },
+      { remainingSec: 45.2, effectiveTargetPowerW: 156 },
+    );
+    expect(details).toEqual({
+      durationLabel: '00:46',
+      targetKind: 'ERG',
+      targetValue: '156 W (110→160)',
+      speedTarget: null,
+      cadenceTarget: '85 rpm',
+      description: 'Easy ramp into R1',
+    });
+  });
+
+  it('formats upcoming ERG ramp without live countdown or effective power', () => {
+    const details = getStepDisplayDetails({
+      id: 'warmup',
+      phase: 'erg',
+      title: 'Warm-up',
+      instruction: 'Easy ramp into R1',
+      targetPowerW: 110,
+      targetPowerEndW: 160,
+      targetCadenceRpm: 90,
+      durationSec: 600,
+    });
+    expect(details.durationLabel).toBe('10:00');
+    expect(details.targetKind).toBe('ERG');
+    expect(details.targetValue).toBe('110→160 W');
+    expect(details.speedTarget).toBeNull();
+    expect(details.cadenceTarget).toBe('90 rpm');
+  });
+
+  it('formats servo hold step with speed tolerance and parked BLE mode', () => {
+    const hold = getStepDisplayDetails({
+      id: 'hold',
+      phase: 'hold',
+      title: 'Heat Soak',
+      instruction: 'Hold steady speed',
+      targetServo: 1150,
+      targetSpeedMph: 15,
+      speedToleranceMph: 1.5,
+      durationSec: 900,
+    });
+    expect(hold).toEqual({
+      durationLabel: '15:00',
+      targetKind: 'Servo',
+      targetValue: '1150',
+      speedTarget: '15 ± 1.5 mph',
+      cadenceTarget: null,
+      description: 'Hold steady speed',
+    });
+
+    const parkedBle = getStepDisplayDetails(
+      {
+        id: 'free',
+        phase: 'rest',
+        title: 'Free Ride',
+        instruction: 'Spin easy',
+        targetServo: SERVO_LIMITS.PARKED_OFF,
+        durationSec: 120,
+      },
+      { canMoveServo: false },
+    );
+    expect(parkedBle.targetKind).toBe('Target');
+    expect(parkedBle.targetValue).toBe('Parked (0 W)');
+  });
+
+  it('formats spinup and coastdown speed thresholds without duration', () => {
+    const spinup = getStepDisplayDetails({
+      id: 'spinup',
+      phase: 'spinup',
+      title: 'Spin-Up',
+      instruction: 'Accelerate to 25 mph',
+      targetServo: 2000,
+      targetMinSpeedMph: 25,
+    });
+    expect(spinup.durationLabel).toBeNull();
+    expect(spinup.speedTarget).toBe('≥ 25 mph');
+
+    const coast = getStepDisplayDetails({
+      id: 'coast',
+      phase: 'coastdown',
+      title: 'Coastdown',
+      instruction: 'Stop pedaling',
+      targetServo: 2000,
+      targetMaxSpeedMph: 5,
+    });
+    expect(coast.durationLabel).toBeNull();
+    expect(coast.speedTarget).toBe('≤ 5 mph');
   });
 });
 

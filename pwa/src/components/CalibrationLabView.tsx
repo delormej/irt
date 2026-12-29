@@ -1,7 +1,6 @@
-import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, useRef, useState } from 'react';
 import {
   BikePowerTelemetry,
-  FecPowerAdjustSettings,
   IrtExtraInfo,
   SERVO_LIMITS,
   TrainerTelemetry,
@@ -9,71 +8,36 @@ import {
 import { ActiveDevice, DeviceConnectionState } from '../hooks/useAntDevice';
 import {
   CalibrationProtocol,
-  CalibrationProtocolId,
   CalibrationStep,
   MPS_TO_MPH,
   PHASE_LABELS,
+  formatDurationMmSs,
   formatStepSummary,
 } from '../calibration/protocols';
+import { FTP_MAX_W, FTP_MIN_W } from '../calibration/workoutStorage';
 import {
-  serializeProtocolToWorkoutJson,
-  slugifyProtocolId,
-} from '../calibration/workoutSchema';
-import {
-  detectWorkoutFormat,
-  loadShippedWorkouts,
-  parseWorkoutFile,
-} from '../calibration/workoutLoader';
-import {
-  FTP_MAX_W,
-  FTP_MIN_W,
-  StoredCustomWorkout,
-  deleteStoredCustomWorkout,
-  hydrateCustomWorkouts,
-  loadSavedFtpW,
-  loadStoredCustomWorkouts,
-  saveFtpW,
-  upsertStoredCustomWorkout,
-} from '../calibration/workoutStorage';
-import {
-  CalibrationSessionState,
-  PowerAdjustWriteParams,
-  ROLLER_PM_DISABLED_ID,
-  SessionTransitionResult,
-  TelemetrySnapshot,
-  abortSession,
-  buildCalibrationCsv,
-  buildRollerPmOverride,
-  canShareCsvFiles,
-  createIdleSession,
-  formatCalibrationCsvFilename,
   getCurrentStep,
   getEffectiveTargetPowerW,
   getNextStep,
   getStepRemainingSec,
-  nextStep,
-  pauseSession,
-  repeatStep,
-  resumeSession,
-  shareCsvFile,
-  startSession,
-  tickSession,
-  triggerCsvDownload,
 } from '../calibration/calibrationSession';
+import {
+  CalibrationSessionController,
+  EMPTY_CALIBRATION_PROTOCOL,
+  getCalibrationBleReadiness,
+  protocolUsesServo,
+  resolveNoServoAutoSwitch,
+} from '../hooks/useCalibrationSession';
+import { RideView, RideViewProps } from './RideView';
 import {
   CheckIcon,
   DeleteIcon,
   DownloadIcon,
-  FullscreenExitIcon,
-  FullscreenIcon,
   InfoIcon,
   PauseIcon,
   PlayIcon,
   ReplayIcon,
   ScienceIcon,
-  ScreenLockLandscapeIcon,
-  ScreenLockPortraitIcon,
-  ScreenRotationIcon,
   ShareIcon,
   SkipNextIcon,
   StopIcon,
@@ -81,43 +45,13 @@ import {
   WarningIcon,
 } from './m3/Icons';
 import { MdSwitch } from './m3/MdSwitch';
-import {
-  getOrientationLockLabel,
-  useFullscreenOrientation,
-} from '../hooks/useFullscreenOrientation';
 
-const SAMPLE_INTERVAL_MS = 250; // 4 Hz synchronized telemetry sampling
-
-const EMPTY_PROTOCOL: CalibrationProtocol = {
-  id: 'loading',
-  name: 'Loading Workouts…',
-  shortName: 'Loading…',
-  estimatedMinutes: 0,
-  description: 'Loading shipped calibration & verification workouts…',
-  purpose: '',
-  steps: [],
+export {
+  getCalibrationBleReadiness,
+  protocolUsesServo,
+  resolveNoServoAutoSwitch,
 };
-
-const CUE_RESET_MARKERS = new Set([
-  'calibration_start',
-  'calibration_step',
-  'calibration_step_skipped',
-  'calibration_step_repeat',
-  'calibration_complete',
-  'calibration_abort',
-]);
-
-const RESERVED_SHIPPED_IDS = new Set<string>([
-  'full_suite',
-  'verification_ride',
-  'erg_pm_paired_check',
-  'thermal_soak',
-  'coastdown',
-  'speed_sweep',
-  'small_mag_sweep',
-  'small_mag_inner_peak',
-  'sprints',
-]);
+export type { CalibrationBleReadiness } from '../hooks/useCalibrationSession';
 
 function formatClock(totalSeconds: number): string {
   const sec = Math.max(0, Math.ceil(totalSeconds));
@@ -133,12 +67,6 @@ function formatElapsed(totalSeconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function formatSpeechPhrase(text: string): string {
-  return text
-    .replace(/\bMPH\b/gi, 'miles per hour')
-    .replace(/(\d+)\s*W\b/g, '$1 watts');
-}
-
 function formatGradePct(gradePct: number): string {
   const sign = gradePct > 0 ? '+' : '';
   return `${sign}${gradePct.toFixed(1)}%`;
@@ -146,46 +74,6 @@ function formatGradePct(gradePct: number): string {
 
 function formatBasicPct(basicPct: number): string {
   return Number.isInteger(basicPct) ? `${basicPct}%` : `${basicPct.toFixed(1)}%`;
-}
-
-export function protocolUsesServo(p: CalibrationProtocol): boolean {
-  return p.steps.some(
-    (s) =>
-      s.targetPowerW === undefined &&
-      s.targetGradePct === undefined &&
-      s.targetBasicPct === undefined &&
-      s.targetServo !== SERVO_LIMITS.PARKED_OFF,
-  );
-}
-
-export function resolveNoServoAutoSwitch(params: {
-  canMoveServo: boolean;
-  didAutoSwitchForNoServo: boolean;
-  isUiLocked: boolean;
-  loadingShipped: boolean;
-  allProtocols: CalibrationProtocol[];
-  selectedProtocolId: CalibrationProtocolId;
-}): { nextDidAutoSwitch: boolean; nextProtocol: CalibrationProtocol | null } {
-  if (params.canMoveServo) {
-    return { nextDidAutoSwitch: false, nextProtocol: null };
-  }
-  if (
-    params.didAutoSwitchForNoServo ||
-    params.isUiLocked ||
-    params.loadingShipped ||
-    params.allProtocols.length === 0
-  ) {
-    return { nextDidAutoSwitch: params.didAutoSwitchForNoServo, nextProtocol: null };
-  }
-  const current = params.allProtocols.find((p) => p.id === params.selectedProtocolId);
-  if (!current || !protocolUsesServo(current)) {
-    return { nextDidAutoSwitch: true, nextProtocol: null };
-  }
-  const nextProtocol =
-    params.allProtocols.find((p) => p.id === 'erg_pm_paired_check' && !protocolUsesServo(p)) ??
-    params.allProtocols.find((p) => !protocolUsesServo(p)) ??
-    null;
-  return { nextDidAutoSwitch: true, nextProtocol };
 }
 
 export function formatCalibrationHeroTargetLabel(params: {
@@ -215,46 +103,97 @@ export function formatCalibrationHeroTargetLabel(params: {
   return `TARGET SERVO ${targetServo}`;
 }
 
-export interface CalibrationBleReadiness {
-  bleCpsReadOnly: boolean;
-  bleControlLost: boolean;
-  startBlockedByBleControl: boolean;
-  chipTone: 'ok' | 'warn';
-  chipLabel: string;
+export interface StepDisplayDetails {
+  durationLabel: string | null;
+  targetKind: string;
+  targetValue: string;
+  speedTarget: string | null;
+  cadenceTarget: string | null;
+  description: string;
 }
 
-export function getCalibrationBleReadiness(params: {
-  isBle: boolean;
-  trainerConnected: boolean;
-  bleFtmsSupported: boolean;
-  bleHasControl: boolean;
-}): CalibrationBleReadiness {
-  const bleCpsReadOnly = params.isBle && params.trainerConnected && !params.bleFtmsSupported;
-  const bleControlLost =
-    params.isBle && params.trainerConnected && params.bleFtmsSupported && !params.bleHasControl;
-  const startBlockedByBleControl = bleCpsReadOnly || bleControlLost;
-  const chipTone: 'ok' | 'warn' = bleCpsReadOnly || bleControlLost ? 'warn' : 'ok';
-  const chipLabel = bleCpsReadOnly
-    ? 'CPS Read-Only (FW < 2.2.0)'
-    : bleControlLost
-      ? 'BLE Control Lost'
-      : 'Connected (BLE FTMS)';
+export function getStepDisplayDetails(
+  step: CalibrationStep,
+  opts?: {
+    canMoveServo?: boolean;
+    remainingSec?: number | null;
+    effectiveTargetPowerW?: number | null;
+  },
+): StepDisplayDetails {
+  const canMoveServo = opts?.canMoveServo ?? true;
+
+  let durationLabel: string | null = null;
+  if (opts?.remainingSec !== undefined) {
+    durationLabel = opts.remainingSec !== null ? formatClock(opts.remainingSec) : null;
+  } else if (step.durationSec !== undefined) {
+    durationLabel = formatDurationMmSs(step.durationSec);
+  }
+
+  let targetKind = 'Target';
+  let targetValue = '—';
+  if (step.targetPowerW !== undefined) {
+    targetKind = 'ERG';
+    const startW = Math.round(step.targetPowerW);
+    const hasRamp =
+      step.targetPowerEndW !== undefined && Math.round(step.targetPowerEndW) !== startW;
+    if (hasRamp && step.targetPowerEndW !== undefined) {
+      const endW = Math.round(step.targetPowerEndW);
+      if (opts?.effectiveTargetPowerW !== undefined && opts.effectiveTargetPowerW !== null) {
+        targetValue = `${Math.round(opts.effectiveTargetPowerW)} W (${startW}→${endW})`;
+      } else {
+        targetValue = `${startW}→${endW} W`;
+      }
+    } else {
+      targetValue = `${Math.round(opts?.effectiveTargetPowerW ?? startW)} W`;
+    }
+  } else if (step.targetGradePct !== undefined) {
+    targetKind = 'Grade';
+    targetValue = formatGradePct(step.targetGradePct);
+  } else if (step.targetBasicPct !== undefined) {
+    targetKind = 'Basic';
+    targetValue = formatBasicPct(step.targetBasicPct);
+  } else {
+    const targetServo = step.targetServo ?? SERVO_LIMITS.PARKED_OFF;
+    if (!canMoveServo && targetServo === SERVO_LIMITS.PARKED_OFF) {
+      targetKind = 'Target';
+      targetValue = 'Parked (0 W)';
+    } else {
+      targetKind = 'Servo';
+      targetValue = String(Math.round(targetServo));
+    }
+  }
+
+  let speedTarget: string | null = null;
+  if (step.phase === 'spinup' && step.targetMinSpeedMph !== undefined) {
+    speedTarget = `≥ ${step.targetMinSpeedMph} mph`;
+  } else if (step.phase === 'coastdown' && step.targetMaxSpeedMph !== undefined) {
+    speedTarget = `≤ ${step.targetMaxSpeedMph} mph`;
+  } else if (step.targetSpeedMph !== undefined && step.speedToleranceMph !== undefined) {
+    speedTarget = `${step.targetSpeedMph} ± ${step.speedToleranceMph} mph`;
+  } else if (step.targetSpeedMph !== undefined) {
+    speedTarget = `${step.targetSpeedMph} mph`;
+  }
+
+  const cadenceTarget =
+    step.targetCadenceRpm !== undefined ? `${Math.round(step.targetCadenceRpm)} rpm` : null;
+
   return {
-    bleCpsReadOnly,
-    bleControlLost,
-    startBlockedByBleControl,
-    chipTone,
-    chipLabel,
+    durationLabel,
+    targetKind,
+    targetValue,
+    speedTarget,
+    cadenceTarget,
+    description: step.instruction,
   };
 }
 
 export interface CalibrationLabViewProps {
+  calibration: CalibrationSessionController;
+  rideViewProps: Omit<RideViewProps, 'headerBanner'>;
   transportMode?: 'ant' | 'ble';
   canMoveServo?: boolean;
   hasExtraInfo?: boolean;
   canReadWriteSettings?: boolean;
-  bleFtmsSupported?: boolean;
-  bleHasControl?: boolean;
   activeDevice: ActiveDevice | null;
   connectionState: DeviceConnectionState;
   powerMeterDevice: ActiveDevice | null;
@@ -265,25 +204,18 @@ export interface CalibrationLabViewProps {
   recording?: boolean;
   extraInfo: IrtExtraInfo | null;
   telemetry: TrainerTelemetry;
-  fecPowerAdjust?: FecPowerAdjustSettings | null;
-  onMoveServo: (pos: number) => Promise<void>;
-  onSetTargetPower?: (watts: number) => Promise<void>;
-  onSetTrackResistance?: (gradePct: number) => Promise<void>;
-  onSetBasicResistance?: (basicPct: number) => Promise<void>;
-  onWritePowerAdjust?: (opts: PowerAdjustWriteParams) => Promise<void>;
-  onStartRecording?: () => Promise<void>;
   onStopRecording?: () => Promise<void>;
-  onRecordMarker?: (label: string, details?: Record<string, unknown>) => void;
   onRequestBleControl?: () => void;
+  hasWritePowerAdjust?: boolean;
 }
 
 export function CalibrationLabView({
+  calibration,
+  rideViewProps,
   transportMode = 'ant',
   canMoveServo = true,
   hasExtraInfo = true,
   canReadWriteSettings = true,
-  bleFtmsSupported = true,
-  bleHasControl = true,
   activeDevice,
   connectionState,
   powerMeterDevice,
@@ -294,480 +226,60 @@ export function CalibrationLabView({
   recording = false,
   extraInfo,
   telemetry,
-  fecPowerAdjust = null,
-  onMoveServo,
-  onSetTargetPower,
-  onSetTrackResistance,
-  onSetBasicResistance,
-  onWritePowerAdjust,
-  onStartRecording,
   onStopRecording,
-  onRecordMarker,
   onRequestBleControl,
+  hasWritePowerAdjust = false,
 }: CalibrationLabViewProps) {
-  // Shipped & custom workout catalog state
-  const [shippedProtocols, setShippedProtocols] = useState<CalibrationProtocol[]>([]);
-  const [loadingShipped, setLoadingShipped] = useState(true);
-  const [shippedLoadError, setShippedLoadError] = useState<string | null>(null);
-
-  const [ftpW, setFtpW] = useState<number>(() => loadSavedFtpW());
-  const [ftpInput, setFtpInput] = useState<string>(() => String(loadSavedFtpW()));
-  const [storedCustomWorkouts, setStoredCustomWorkouts] = useState<StoredCustomWorkout[]>(() =>
-    loadStoredCustomWorkouts(),
-  );
-  const [importError, setImportError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [selectedProtocolId, setSelectedProtocolId] = useState<CalibrationProtocolId>('full_suite');
-
-  const [voiceCues, setVoiceCues] = useState(true);
-  const [disableRollerPm, setDisableRollerPm] = useState(true);
-  const [autoRecordAntLog, setAutoRecordAntLog] = useState(true);
-  const [preparingSession, setPreparingSession] = useState(false);
-  const [servoError, setServoError] = useState<string | null>(null);
-  const [activeCueText, setActiveCueText] = useState<string | null>(null);
-
-  const voiceCuesRef = useRef(voiceCues);
-  voiceCuesRef.current = voiceCues;
-  const savedRollerPmIdRef = useRef<number | null>(null);
-  const fecPowerAdjustRef = useRef(fecPowerAdjust);
-  fecPowerAdjustRef.current = fecPowerAdjust;
-  const onWritePowerAdjustRef = useRef(onWritePowerAdjust);
-  onWritePowerAdjustRef.current = onWritePowerAdjust;
-  const initialDefaultsAppliedRef = useRef(false);
-  const sessionCardRef = useRef<HTMLElement | null>(null);
   const {
-    isFullscreen,
-    orientationLock,
-    orientationLockAvailable,
-    orientationNotice,
-    toggleFullscreen: handleToggleFullscreen,
-    cycleOrientationLock: handleCycleOrientationLock,
-  } = useFullscreenOrientation(sessionCardRef);
-
-  const applyProtocolDefaults = useCallback((proto: CalibrationProtocol | null | undefined) => {
-    if (!proto?.defaults) return;
-    if (typeof proto.defaults.standaloneRollerPm === 'boolean') {
-      setDisableRollerPm(proto.defaults.standaloneRollerPm);
-    }
-    if (typeof proto.defaults.autoRecordAntLog === 'boolean') {
-      setAutoRecordAntLog(proto.defaults.autoRecordAntLog);
-    }
-  }, []);
-
-  const fetchShippedCatalog = useCallback(async () => {
-    setLoadingShipped(true);
-    setShippedLoadError(null);
-    try {
-      const loaded = await loadShippedWorkouts();
-      setShippedProtocols(loaded);
-    } catch (err) {
-      setShippedLoadError(
-        err instanceof Error ? err.message : `Failed to load shipped workouts: ${String(err)}`,
-      );
-    } finally {
-      setLoadingShipped(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchShippedCatalog();
-  }, [fetchShippedCatalog]);
-
-  const { protocols: customProtocols, errors: customHydrationErrors } = useMemo(
-    () => hydrateCustomWorkouts(storedCustomWorkouts, ftpW),
-    [storedCustomWorkouts, ftpW],
-  );
-
-  const allProtocols = useMemo(
-    () => [...shippedProtocols, ...customProtocols],
-    [shippedProtocols, customProtocols],
-  );
-
-  const selectedProtocol = useMemo(() => {
-    if (allProtocols.length === 0) return null;
-    const exact = allProtocols.find((p) => p.id === selectedProtocolId);
-    if (exact) return exact;
-    if (loadingShipped && shippedProtocols.length === 0) return null;
-    return allProtocols[0];
-  }, [allProtocols, selectedProtocolId, loadingShipped, shippedProtocols.length]);
-
-  // Ensure selectedProtocolId points to an available protocol and apply initial defaults once
-  useEffect(() => {
-    if (loadingShipped) return;
-    if (!selectedProtocol) return;
-    if (selectedProtocol.id !== selectedProtocolId) {
-      setSelectedProtocolId(selectedProtocol.id);
-    }
-    if (!initialDefaultsAppliedRef.current) {
-      initialDefaultsAppliedRef.current = true;
-      applyProtocolDefaults(selectedProtocol);
-    }
-  }, [loadingShipped, selectedProtocol, selectedProtocolId, applyProtocolDefaults]);
-
-  const [session, setSession] = useState<CalibrationSessionState>(() =>
-    createIdleSession(EMPTY_PROTOCOL),
-  );
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
-
-  // Keep latest telemetry & callbacks in refs so the 4 Hz interval never resets
-  const telemetryRef = useRef<TelemetrySnapshot>({
-    actualServo: null,
-    flywheelTicks: null,
-    rollerSpeedMps: null,
-    rollerWatts: null,
-    pmWatts: null,
-    pmCadence: null,
-    pcbTempC: null,
-  });
-
-  telemetryRef.current = {
-    actualServo: extraInfo?.servoPosition ?? null,
-    flywheelTicks: extraInfo?.flywheelRevs ?? null,
-    rollerSpeedMps: telemetry.speedMps ?? null,
-    rollerWatts: telemetry.instantPowerW ?? null,
-    pmWatts: powerMeterTelemetry?.instantPowerW ?? null,
-    pmCadence: powerMeterTelemetry?.cadenceRpm ?? null,
-    pcbTempC: extraInfo?.temperature ?? null,
-  };
-
-  const activeDeviceRef = useRef(activeDevice);
-  activeDeviceRef.current = activeDevice;
-
-  const canMoveServoRef = useRef(canMoveServo);
-  canMoveServoRef.current = canMoveServo;
-
-  const canReadWriteSettingsRef = useRef(canReadWriteSettings);
-  canReadWriteSettingsRef.current = canReadWriteSettings;
-
-  const onMoveServoRef = useRef(onMoveServo);
-  onMoveServoRef.current = onMoveServo;
-
-  const onSetTargetPowerRef = useRef(onSetTargetPower);
-  onSetTargetPowerRef.current = onSetTargetPower;
-
-  const onSetTrackResistanceRef = useRef(onSetTrackResistance);
-  onSetTrackResistanceRef.current = onSetTrackResistance;
-
-  const onSetBasicResistanceRef = useRef(onSetBasicResistance);
-  onSetBasicResistanceRef.current = onSetBasicResistance;
-
-  const onRecordMarkerRef = useRef(onRecordMarker);
-  onRecordMarkerRef.current = onRecordMarker;
-
-  const isSessionActive = session.status === 'running' || session.status === 'paused';
-  const isUiLocked = isSessionActive || preparingSession;
-
-  const didAutoSwitchForNoServoRef = useRef(false);
-
-  // When entering non-servo mode (initial load or ANT+ -> BLE transition) while idle,
-  // auto-select a BLE-compatible workout once without preventing manual browsing afterward.
-  useEffect(() => {
-    const { nextDidAutoSwitch, nextProtocol } = resolveNoServoAutoSwitch({
-      canMoveServo,
-      didAutoSwitchForNoServo: didAutoSwitchForNoServoRef.current,
-      isUiLocked,
-      loadingShipped,
-      allProtocols,
-      selectedProtocolId,
-    });
-    didAutoSwitchForNoServoRef.current = nextDidAutoSwitch;
-    if (nextProtocol) {
-      setSelectedProtocolId(nextProtocol.id);
-      applyProtocolDefaults(nextProtocol);
-    }
-  }, [
-    canMoveServo,
-    isUiLocked,
     loadingShipped,
+    shippedLoadError,
+    fetchShippedCatalog,
+    ftpInput,
+    handleFtpInputChange,
+    handleFtpInputBlur,
+    importError,
+    customHydrationErrors,
     allProtocols,
-    selectedProtocolId,
-    applyProtocolDefaults,
-  ]);
-
-  // Keep idle session synced with selected protocol changes
-  useEffect(() => {
-    if (sessionRef.current.status === 'idle') {
-      const nextIdle = createIdleSession(selectedProtocol ?? EMPTY_PROTOCOL);
-      sessionRef.current = nextIdle;
-      setSession(nextIdle);
-    }
-  }, [selectedProtocol]);
-
-  const applyTransition = useCallback((result: SessionTransitionResult) => {
-    sessionRef.current = result.state;
-    setSession(result.state);
-
-    if (result.marker && onRecordMarkerRef.current) {
-      onRecordMarkerRef.current(result.marker.label, result.marker.details);
-    }
-
-    if (result.marker && CUE_RESET_MARKERS.has(result.marker.label)) {
-      setActiveCueText(null);
-    }
-    if (result.cueText) {
-      setActiveCueText(result.cueText);
-    }
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        if (result.marker?.label === 'calibration_abort') {
-          window.speechSynthesis.cancel();
-        } else if (voiceCuesRef.current) {
-          if (result.marker) {
-            const nextStepObj = getCurrentStep(result.state);
-            let phrase: string | null = null;
-            if (result.marker.label === 'calibration_complete') {
-              phrase = 'Calibration complete. Magnet parked.';
-            } else if (
-              (result.marker.label === 'calibration_start' ||
-                result.marker.label === 'calibration_step' ||
-                result.marker.label === 'calibration_step_skipped' ||
-                result.marker.label === 'calibration_step_repeat') &&
-              nextStepObj
-            ) {
-              phrase = formatSpeechPhrase(nextStepObj.instruction);
-            }
-            if (phrase) {
-              window.speechSynthesis.cancel();
-              window.speechSynthesis.speak(new SpeechSynthesisUtterance(phrase));
-            }
-          }
-          if (result.cueText) {
-            window.speechSynthesis.speak(
-              new SpeechSynthesisUtterance(formatSpeechPhrase(result.cueText)),
-            );
-          }
-          if (result.upcomingCueText) {
-            window.speechSynthesis.speak(
-              new SpeechSynthesisUtterance(formatSpeechPhrase(result.upcomingCueText)),
-            );
-          }
-        }
-      } catch {
-        // Ignore speech synthesis errors on unsupported browsers
-      }
-    }
-
-    if (result.servoCommand !== null) {
-      if (activeDeviceRef.current) {
-        const target = result.servoCommand;
-        if (canMoveServoRef.current) {
-          setServoError(null);
-          void onMoveServoRef.current(target).catch((err) => {
-            setServoError(
-              `Servo ${target} command failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          });
-        } else if (target === SERVO_LIMITS.PARKED_OFF && onSetTargetPowerRef.current) {
-          setServoError(null);
-          void onSetTargetPowerRef.current(0).catch((err) => {
-            setServoError(
-              `Park magnet (0 W) command failed: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          });
-        }
-      }
-    }
-
-    if (result.ergCommand !== null) {
-      if (activeDeviceRef.current && onSetTargetPowerRef.current) {
-        const watts = result.ergCommand;
-        setServoError(null);
-        void onSetTargetPowerRef.current(watts).catch((err) => {
-          setServoError(
-            `ERG ${watts} W command failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      }
-    }
-
-    if (result.gradeCommand !== null) {
-      if (activeDeviceRef.current && onSetTrackResistanceRef.current) {
-        const gradePct = result.gradeCommand;
-        setServoError(null);
-        void onSetTrackResistanceRef.current(gradePct).catch((err) => {
-          setServoError(
-            `SIM Grade ${formatGradePct(gradePct)} command failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      }
-    }
-
-    if (result.basicCommand !== null) {
-      if (activeDeviceRef.current && onSetBasicResistanceRef.current) {
-        const basicPct = result.basicCommand;
-        setServoError(null);
-        void onSetBasicResistanceRef.current(basicPct).catch((err) => {
-          setServoError(
-            `Basic Resistance ${formatBasicPct(basicPct)} command failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-      }
-    }
-
-    // Restore the roller's original PM pairing (RAM-only) when a session ends.
-    if (
-      canReadWriteSettingsRef.current &&
-      (result.state.status === 'completed' || result.state.status === 'aborted') &&
-      savedRollerPmIdRef.current !== null &&
-      activeDeviceRef.current &&
-      onWritePowerAdjustRef.current
-    ) {
-      const restoreId = savedRollerPmIdRef.current;
-      savedRollerPmIdRef.current = null;
-      const params = buildRollerPmOverride(fecPowerAdjustRef.current, restoreId);
-      void onWritePowerAdjustRef.current(params).catch((err) => {
-        setServoError(
-          `Restore roller PM (${restoreId}) failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
-    }
-  }, []);
-
-  // Restore the roller's original PM pairing (RAM-only) if unmounted mid-session.
-  useEffect(() => {
-    return () => {
-      if (
-        canReadWriteSettingsRef.current &&
-        savedRollerPmIdRef.current !== null &&
-        activeDeviceRef.current &&
-        onWritePowerAdjustRef.current
-      ) {
-        const restoreId = savedRollerPmIdRef.current;
-        savedRollerPmIdRef.current = null;
-        const params = buildRollerPmOverride(fecPowerAdjustRef.current, restoreId);
-        void onWritePowerAdjustRef.current(params).catch(() => {});
-      }
-    };
-  }, []);
-
-  // 4 Hz sampling & auto-transition tick loop while running
-  useEffect(() => {
-    if (session.status !== 'running') return;
-    const timer = setInterval(() => {
-      const current = sessionRef.current;
-      if (current.status !== 'running') return;
-      const result = tickSession(current, Date.now(), telemetryRef.current, {
-        recordSample: true,
-      });
-      applyTransition(result);
-    }, SAMPLE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [session.status, applyTransition]);
-
-  const disableRollerPowerMeterNow = useCallback(async () => {
-    if (!activeDeviceRef.current || !onWritePowerAdjustRef.current) return;
-    const cur = fecPowerAdjustRef.current;
-    if (
-      savedRollerPmIdRef.current === null &&
-      cur &&
-      cur.powerMeterId !== ROLLER_PM_DISABLED_ID
-    ) {
-      savedRollerPmIdRef.current = cur.powerMeterId;
-    }
-    const params = buildRollerPmOverride(cur, ROLLER_PM_DISABLED_ID);
-    await onWritePowerAdjustRef.current(params);
-  }, []);
-
-  const handleSelectProtocol = (proto: CalibrationProtocol) => {
-    if (isUiLocked) return;
-    setSelectedProtocolId(proto.id);
-    setActiveCueText(null);
-    applyProtocolDefaults(proto);
-    if (
-      !isSessionActive &&
-      sessionRef.current.status !== 'idle' &&
-      sessionRef.current.samples.length === 0
-    ) {
-      const nextIdle = createIdleSession(proto);
-      sessionRef.current = nextIdle;
-      setSession(nextIdle);
-    }
-  };
-
-  const handleFtpInputChange = (raw: string) => {
-    if (isUiLocked) return;
-    setFtpInput(raw);
-    const num = Number(raw);
-    if (raw.trim() !== '' && Number.isFinite(num) && num >= FTP_MIN_W && num <= FTP_MAX_W) {
-      const saved = saveFtpW(num);
-      setFtpW(saved);
-    }
-  };
-
-  const handleFtpInputBlur = () => {
-    if (isUiLocked) return;
-    const num = Number(ftpInput);
-    const saved = saveFtpW(Number.isFinite(num) ? num : ftpW);
-    setFtpW(saved);
-    setFtpInput(String(saved));
-  };
-
-  const handleImportFile = async (file: File | null) => {
-    if (!file || isUiLocked) return;
-    setImportError(null);
-    try {
-      const text = await file.text();
-      const format = detectWorkoutFormat(file.name, text);
-      const parsed = parseWorkoutFile(text, file.name, { ftpW, format });
-
-      const shippedIds = new Set<string>([
-        ...RESERVED_SHIPPED_IDS,
-        ...shippedProtocols.map((p) => p.id),
-      ]);
-      const existingById = new Map(storedCustomWorkouts.map((w) => [w.id, w]));
-
-      const identicalExisting = storedCustomWorkouts.find(
-        (w) => w.filename === file.name && w.rawText === text,
-      );
-      let stableId: string;
-      if (identicalExisting) {
-        stableId = identicalExisting.id;
-      } else {
-        const rawSlug = slugifyProtocolId(parsed.id || file.name);
-        const baseId = shippedIds.has(rawSlug) ? `custom_${rawSlug}` : rawSlug;
-        stableId = baseId;
-        let suffix = 2;
-        while (shippedIds.has(stableId) || existingById.has(stableId)) {
-          stableId = `${baseId}_${suffix++}`;
-        }
-      }
-
-      const nextEntries = upsertStoredCustomWorkout({
-        id: stableId,
-        filename: file.name,
-        format,
-        rawText: text,
-        importedAtIso: new Date().toISOString(),
-      });
-      setStoredCustomWorkouts(nextEntries);
-      setSelectedProtocolId(stableId);
-      setActiveCueText(null);
-      applyProtocolDefaults(parsed);
-      if (
-        !isSessionActive &&
-        sessionRef.current.status !== 'idle' &&
-        sessionRef.current.samples.length === 0
-      ) {
-        const nextIdle = createIdleSession({ ...parsed, id: stableId });
-        sessionRef.current = nextIdle;
-        setSession(nextIdle);
-      }
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : `Failed to import "${file.name}"`);
-    } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }
-  };
+    selectedProtocol,
+    handleSelectProtocol,
+    handleImportFile,
+    handleDeleteCustomWorkout,
+    handleExportJson,
+    voiceCues,
+    setVoiceCues,
+    disableRollerPm,
+    setDisableRollerPm,
+    autoRecordAntLog,
+    setAutoRecordAntLog,
+    preparingSession,
+    servoError,
+    activeCueText,
+    session,
+    isSessionActive,
+    isUiLocked,
+    bleReadiness,
+    canShareCsv,
+    disableRollerPowerMeterNow,
+    handleStart,
+    handlePauseResume,
+    handleNext,
+    handleSkip,
+    handleRepeat,
+    handleAbort,
+    handleDownloadCsv,
+    handleShareCsv,
+  } = calibration;
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
-    void handleImportFile(file);
+    void handleImportFile(file).finally(() => {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    });
   };
 
   const handleGridDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -790,159 +302,16 @@ export function CalibrationLabView({
     void handleImportFile(file);
   };
 
-  const handleDeleteCustomWorkout = (id: string) => {
-    if (isUiLocked) return;
-    const nextEntries = deleteStoredCustomWorkout(id);
-    setStoredCustomWorkouts(nextEntries);
-    if (selectedProtocolId === id) {
-      const remaining = allProtocols.filter((p) => p.id !== id);
-      const fallback = remaining[0] ?? null;
-      setActiveCueText(null);
-      if (fallback) {
-        setSelectedProtocolId(fallback.id);
-        applyProtocolDefaults(fallback);
-        if (
-          !isSessionActive &&
-          sessionRef.current.status !== 'idle' &&
-          sessionRef.current.samples.length === 0
-        ) {
-          const nextIdle = createIdleSession(fallback);
-          sessionRef.current = nextIdle;
-          setSession(nextIdle);
-        }
-      } else if (!isSessionActive && sessionRef.current.samples.length === 0) {
-        const nextIdle = createIdleSession(EMPTY_PROTOCOL);
-        sessionRef.current = nextIdle;
-        setSession(nextIdle);
-      }
-    }
-  };
-
-  const handleExportJson = () => {
-    if (isUiLocked || !selectedProtocol) return;
-    const json = serializeProtocolToWorkoutJson(selectedProtocol);
-    const filename = `${slugifyProtocolId(selectedProtocol.id)}.json`;
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const isBle = transportMode === 'ble';
   const trainerConnected = Boolean(activeDevice && connectionState === 'connected');
-  const bleReadiness = getCalibrationBleReadiness({
-    isBle,
-    trainerConnected,
-    bleFtmsSupported,
-    bleHasControl,
-  });
+  const pmConnected = Boolean(powerMeterDevice && powerMeterConnectionState === 'connected');
+  const selectedUsesServo = Boolean(selectedProtocol && protocolUsesServo(selectedProtocol));
+  const startBlockedByTransport = !canMoveServo && selectedUsesServo;
 
-  const handleStart = async () => {
-    if (!selectedProtocol || selectedProtocol.steps.length === 0) return;
-    if (!canMoveServo && protocolUsesServo(selectedProtocol)) return;
-    if (bleReadiness.startBlockedByBleControl) return;
-    setServoError(null);
-    setActiveCueText(null);
-    setPreparingSession(true);
-    try {
-      if (
-        canReadWriteSettings &&
-        disableRollerPm &&
-        activeDeviceRef.current &&
-        onWritePowerAdjustRef.current &&
-        (extraInfo?.powerMeterConnected ||
-          fecPowerAdjustRef.current?.powerMeterId !== ROLLER_PM_DISABLED_ID)
-      ) {
-        try {
-          await disableRollerPowerMeterNow();
-        } catch (err) {
-          setServoError(
-            `Disable roller PM pass-through failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-
-      if (autoRecordAntLog && !recording && onStartRecording) {
-        try {
-          await onStartRecording();
-        } catch (err) {
-          setServoError(
-            `Auto-record ${transportMode === 'ble' ? 'BLE' : 'ANT+'} log failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-
-      applyTransition(startSession(selectedProtocol, Date.now()));
-      if (
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(orientation: landscape) and (max-height: 500px) and (max-width: 1024px)')
-          .matches
-      ) {
-        requestAnimationFrame(() => {
-          sessionCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      }
-    } finally {
-      setPreparingSession(false);
-    }
-  };
-
-  const handlePauseResume = () => {
-    const now = Date.now();
-    if (session.status === 'running') {
-      applyTransition(pauseSession(sessionRef.current, now));
-    } else if (session.status === 'paused') {
-      applyTransition(resumeSession(sessionRef.current, now));
-    }
-  };
-
-  const handleNext = () => {
-    applyTransition(nextStep(sessionRef.current, Date.now(), false));
-  };
-
-  const handleSkip = () => {
-    applyTransition(nextStep(sessionRef.current, Date.now(), true));
-  };
-
-  const handleRepeat = () => {
-    applyTransition(repeatStep(sessionRef.current, Date.now()));
-  };
-
-  const handleAbort = () => {
-    applyTransition(abortSession(sessionRef.current, Date.now()));
-  };
-
-  const handleDownloadCsv = () => {
-    if (session.samples.length === 0) return;
-    const csv = buildCalibrationCsv(session.samples);
-    const filename = formatCalibrationCsvFilename(session.protocol.id);
-    triggerCsvDownload(filename, csv);
-  };
-
-  const canShareCsv = useMemo(() => canShareCsvFiles(), []);
-
-  const handleShareCsv = async () => {
-    if (session.samples.length === 0) return;
-    const csv = buildCalibrationCsv(session.samples);
-    const filename = formatCalibrationCsvFilename(session.protocol.id);
-    try {
-      const result = await shareCsvFile(filename, csv, `IRT ${session.protocol.shortName}`);
-      if (result === 'unsupported') {
-        triggerCsvDownload(filename, csv);
-      }
-    } catch (err) {
-      setServoError(`Share CSV failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const activeProtocol =
+  const activeProtocol: CalibrationProtocol =
     isSessionActive || session.samples.length > 0
       ? session.protocol
-      : (selectedProtocol ?? EMPTY_PROTOCOL);
+      : (selectedProtocol ?? EMPTY_CALIBRATION_PROTOCOL);
   const currentStep = getCurrentStep(session);
   const nextStepObj = getNextStep(session);
   const remainingSec = getStepRemainingSec(session);
@@ -950,18 +319,8 @@ export function CalibrationLabView({
   const effectiveTargetPowerW = currentStep
     ? getEffectiveTargetPowerW(currentStep, session.stepElapsedSec)
     : null;
-  const isErgRamp = Boolean(
-    currentStep &&
-      currentStep.targetPowerW !== undefined &&
-      currentStep.targetPowerEndW !== undefined &&
-      Math.round(currentStep.targetPowerEndW) !== Math.round(currentStep.targetPowerW),
-  );
 
   const liveSpeedMph = telemetry.speedMps !== undefined ? telemetry.speedMps * MPS_TO_MPH : null;
-  const liveCadenceRpm = powerMeterTelemetry?.cadenceRpm ?? telemetry.cadenceRpm ?? null;
-  const pmConnected = Boolean(powerMeterDevice && powerMeterConnectionState === 'connected');
-  const selectedUsesServo = Boolean(selectedProtocol && protocolUsesServo(selectedProtocol));
-  const startBlockedByTransport = !canMoveServo && selectedUsesServo;
 
   const isCountdownSoon =
     session.status === 'running' &&
@@ -969,7 +328,6 @@ export function CalibrationLabView({
     remainingSec > 0 &&
     remainingSec <= 10;
 
-  // Speed band evaluation for `hold` / `cooldown` steps
   const speedBandStatus = (() => {
     if (!currentStep || liveSpeedMph === null) return null;
     if (currentStep.targetSpeedMph !== undefined && currentStep.speedToleranceMph !== undefined) {
@@ -1000,6 +358,17 @@ export function CalibrationLabView({
     return 'in';
   })();
 
+  const currentDetails = currentStep
+    ? getStepDisplayDetails(currentStep, {
+        canMoveServo,
+        remainingSec,
+        effectiveTargetPowerW,
+      })
+    : null;
+  const nextDetails = nextStepObj
+    ? getStepDisplayDetails(nextStepObj, { canMoveServo })
+    : null;
+
   const totalSteps = activeProtocol.steps.length;
   const progressPct =
     session.status === 'completed'
@@ -1007,21 +376,6 @@ export function CalibrationLabView({
       : totalSteps > 0
         ? Math.round(((session.stepIndex + (isSessionActive ? 0.5 : 0)) / totalSteps) * 100)
         : 0;
-
-  const servoDelta =
-    currentStep &&
-    currentStep.targetPowerW === undefined &&
-    currentStep.targetGradePct === undefined &&
-    currentStep.targetBasicPct === undefined &&
-    currentStep.targetServo !== undefined &&
-    extraInfo
-      ? Math.abs(extraInfo.servoPosition - currentStep.targetServo)
-      : null;
-
-  const wattsDelta =
-    powerMeterTelemetry?.instantPowerW !== undefined && telemetry.instantPowerW !== undefined
-      ? powerMeterTelemetry.instantPowerW - telemetry.instantPowerW
-      : null;
 
   const heroPhaseClass =
     session.status === 'completed'
@@ -1034,12 +388,331 @@ export function CalibrationLabView({
             ? `phase-${currentStep.phase}`
             : '';
 
-  const heroTargetLabel = formatCalibrationHeroTargetLabel({
-    step: currentStep,
-    canMoveServo,
-    effectiveTargetPowerW,
-    isErgRamp,
-  });
+  const workoutBannerCard = (
+    <section className="md-card md-cal-session-card">
+      <div className="md-card-header">
+        <div className="md-card-title-group">
+          <h2>{activeProtocol.name}</h2>
+          <span className="md-chip">
+            Step {totalSteps > 0 ? Math.min(session.stepIndex + 1, totalSteps) : 0} / {totalSteps}
+          </span>
+          <span className="md-chip">Elapsed {formatElapsed(session.elapsedSec)}</span>
+          <span className="md-chip">{session.samples.length.toLocaleString()} rows</span>
+        </div>
+        <span
+          className={`md-chip ${
+            session.status === 'running'
+              ? 'ok'
+              : session.status === 'paused'
+                ? 'warn'
+                : session.status === 'aborted'
+                  ? 'danger'
+                  : ''
+          }`}
+        >
+          {session.status.toUpperCase()}
+        </span>
+      </div>
+
+      <div
+        className="md-progress-track"
+        role="progressbar"
+        aria-valuenow={progressPct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div className="md-progress-fill" style={{ width: `${progressPct}%` }} />
+      </div>
+
+      <div className={`md-cal-hero ${heroPhaseClass}`}>
+        {session.status === 'completed' ? (
+          <>
+            <div className="md-cal-hero-phase">
+              PROTOCOL COMPLETE · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
+            </div>
+            <div className="md-cal-hero-description">DONE! READY TO EXPORT CSV</div>
+            <div className="md-cal-hero-sub">
+              {session.completedSteps} completed · {session.skippedSteps} skipped ·{' '}
+              {session.samples.length.toLocaleString()} synchronized samples recorded
+            </div>
+          </>
+        ) : session.status === 'aborted' ? (
+          <>
+            <div className="md-cal-hero-phase">
+              SESSION ABORTED · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
+            </div>
+            <div className="md-cal-hero-description">PARTIAL DATA PRESERVED</div>
+            <div className="md-cal-hero-sub">
+              {session.samples.length.toLocaleString()} samples captured — you can still download
+              the CSV or start again.
+            </div>
+          </>
+        ) : currentStep && currentDetails ? (
+          <>
+            <div className="md-cal-hero-phase">
+              {session.status === 'paused' ? 'PAUSED · ' : ''}
+              {PHASE_LABELS[currentStep.phase]} · {currentStep.title}
+            </div>
+
+            <div className="md-cal-step-metrics">
+              {currentDetails.durationLabel !== null && (
+                <div className="md-cal-step-stat">
+                  <span className="md-cal-step-stat-label">Duration</span>
+                  <span className="md-cal-step-stat-value md-cal-mono">
+                    {currentDetails.durationLabel}
+                  </span>
+                </div>
+              )}
+
+              <div
+                className={`md-cal-step-stat ${
+                  powerBandStatus === 'in'
+                    ? 'band-ok'
+                    : powerBandStatus === 'low' || powerBandStatus === 'high'
+                      ? 'band-warn'
+                      : ''
+                }`}
+              >
+                <span className="md-cal-step-stat-label">Target · {currentDetails.targetKind}</span>
+                <span className="md-cal-step-stat-value md-cal-mono">
+                  {currentDetails.targetValue}
+                </span>
+                {powerBandStatus !== null && (
+                  <span className="md-cal-step-stat-hint">
+                    {powerBandStatus === 'in'
+                      ? 'On target'
+                      : powerBandStatus === 'low'
+                        ? 'Push harder ↑'
+                        : 'Ease off ↓'}
+                  </span>
+                )}
+              </div>
+
+              {currentDetails.speedTarget !== null && (
+                <div
+                  className={`md-cal-step-stat ${
+                    speedBandStatus === 'in'
+                      ? 'band-ok'
+                      : speedBandStatus === 'low' || speedBandStatus === 'high'
+                        ? 'band-warn'
+                        : ''
+                  }`}
+                >
+                  <span className="md-cal-step-stat-label">Speed Target</span>
+                  <span className="md-cal-step-stat-value md-cal-mono">
+                    {currentDetails.speedTarget}
+                  </span>
+                  {speedBandStatus !== null && (
+                    <span className="md-cal-step-stat-hint">
+                      {speedBandStatus === 'in'
+                        ? 'On target'
+                        : speedBandStatus === 'low'
+                          ? 'Speed up ↑'
+                          : 'Ease off ↓'}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {currentDetails.cadenceTarget !== null && (
+                <div className="md-cal-step-stat">
+                  <span className="md-cal-step-stat-label">Cadence Target</span>
+                  <span className="md-cal-step-stat-value md-cal-mono">
+                    {currentDetails.cadenceTarget}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="md-cal-hero-description">{currentDetails.description}</div>
+
+            {activeCueText && (
+              <div className="md-cal-hero-cue" role="status" aria-live="polite">
+                {activeCueText}
+              </div>
+            )}
+
+            {/* Always-Visible "Up Next" Preview Strip (same structured fields, no description) */}
+            <div className={`md-cal-upnext ${isCountdownSoon ? 'countdown-soon' : ''}`}>
+              {nextStepObj && nextDetails ? (
+                <>
+                  <div className="md-cal-upnext-leading">
+                    <span className="md-cal-upnext-label">
+                      {isCountdownSoon && remainingSec !== null
+                        ? `UP NEXT IN ${formatClock(remainingSec)}`
+                        : 'UP NEXT'}
+                    </span>
+                    <span className={`md-cal-upnext-pill phase-${nextStepObj.phase}`}>
+                      {PHASE_LABELS[nextStepObj.phase]}
+                    </span>
+                  </div>
+
+                  <div className="md-cal-upnext-metrics">
+                    {nextDetails.durationLabel !== null && (
+                      <div className="md-cal-upnext-stat">
+                        <span className="md-cal-upnext-stat-label">Duration</span>
+                        <span className="md-cal-upnext-stat-value md-cal-mono">
+                          {nextDetails.durationLabel}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="md-cal-upnext-stat">
+                      <span className="md-cal-upnext-stat-label">{nextDetails.targetKind}</span>
+                      <span className="md-cal-upnext-stat-value md-cal-mono">
+                        {nextDetails.targetValue}
+                      </span>
+                    </div>
+
+                    {nextDetails.speedTarget !== null && (
+                      <div className="md-cal-upnext-stat">
+                        <span className="md-cal-upnext-stat-label">Speed</span>
+                        <span className="md-cal-upnext-stat-value md-cal-mono">
+                          {nextDetails.speedTarget}
+                        </span>
+                      </div>
+                    )}
+
+                    {nextDetails.cadenceTarget !== null && (
+                      <div className="md-cal-upnext-stat">
+                        <span className="md-cal-upnext-stat-label">Cadence</span>
+                        <span className="md-cal-upnext-stat-value md-cal-mono">
+                          {nextDetails.cadenceTarget}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="md-cal-upnext-leading">
+                    <span className="md-cal-upnext-label">
+                      {isCountdownSoon && remainingSec !== null
+                        ? `FINISH IN ${formatClock(remainingSec)}`
+                        : 'UP NEXT · FINISH'}
+                    </span>
+                    <span className="md-cal-upnext-pill phase-done">FINISH</span>
+                  </div>
+                  <div className="md-cal-upnext-metrics">
+                    <div className="md-cal-upnext-stat">
+                      <span className="md-cal-upnext-stat-label">Target</span>
+                      <span className="md-cal-upnext-stat-value md-cal-mono">
+                        Parked ({canMoveServo ? '2000' : '0 W'})
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {startBlockedByTransport && !isSessionActive && (
+        <div className="md-banner warn" role="status">
+          <span className="md-banner-icon">
+            <WarningIcon size={18} />
+          </span>
+          <span>
+            <strong>ANT+ USB or IRT Admin BLE required:</strong> This protocol uses direct servo
+            positioning and cannot run over plain BLE FTMS. Select an ERG, Simulation, or Basic
+            Resistance workout above, or connect via ANT+ USB / IRT Admin BLE.
+          </span>
+        </div>
+      )}
+
+      {/* Session Control Buttons */}
+      <div className="md-cal-controls">
+        {!isSessionActive ? (
+          <button
+            type="button"
+            className="md-btn md-btn-filled lg md-cal-start-btn"
+            onClick={() => void handleStart()}
+            disabled={
+              busy ||
+              preparingSession ||
+              startBlockedByTransport ||
+              bleReadiness.startBlockedByBleControl ||
+              !selectedProtocol ||
+              selectedProtocol.steps.length === 0
+            }
+          >
+            <PlayIcon size={20} />
+            <span className="md-cal-start-btn-label">
+              {preparingSession
+                ? 'Preparing Roller…'
+                : !selectedProtocol
+                  ? loadingShipped
+                    ? 'Loading Workouts…'
+                    : 'No Workout Selected'
+                  : session.status === 'completed' || session.status === 'aborted'
+                    ? `Restart ${selectedProtocol.shortName}`
+                    : `Start ${selectedProtocol.shortName}`}
+            </span>
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="md-btn md-btn-filled lg md-cal-primary-action"
+              onClick={handlePauseResume}
+            >
+              {session.status === 'running' ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
+              {session.status === 'running' ? 'Pause' : 'Resume'}
+            </button>
+            <button
+              type="button"
+              className="md-btn md-btn-tonal lg md-cal-secondary-action"
+              onClick={handleNext}
+            >
+              <SkipNextIcon size={20} />
+              Next Step
+            </button>
+            <button type="button" className="md-btn md-btn-outlined lg" onClick={handleSkip}>
+              Skip Step
+            </button>
+            <button type="button" className="md-btn md-btn-outlined lg" onClick={handleRepeat}>
+              <ReplayIcon size={18} />
+              Repeat Step
+            </button>
+            <button type="button" className="md-btn md-btn-danger lg" onClick={handleAbort}>
+              <StopIcon size={18} />
+              Abort
+            </button>
+          </>
+        )}
+
+        {session.samples.length > 0 && canShareCsv && (
+          <button
+            type="button"
+            className="md-btn md-btn-filled lg"
+            onClick={() => void handleShareCsv()}
+          >
+            <ShareIcon size={18} />
+            Share CSV ({session.samples.length.toLocaleString()})
+          </button>
+        )}
+
+        {session.samples.length > 0 && (
+          <button type="button" className="md-btn md-btn-tonal lg" onClick={handleDownloadCsv}>
+            <DownloadIcon size={18} />
+            Download CSV ({session.samples.length.toLocaleString()})
+          </button>
+        )}
+
+        {!isSessionActive && recording && onStopRecording && (
+          <button
+            type="button"
+            className="md-btn md-btn-outlined lg"
+            onClick={() => void onStopRecording()}
+          >
+            <DownloadIcon size={18} />
+            Stop &amp; Save {isBle ? 'BLE' : 'ANT+'} Log (.jsonl)
+          </button>
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div className="md-stack">
@@ -1088,7 +761,9 @@ export function CalibrationLabView({
               </span>
             )}
             {screenAwake && <span className="md-chip ok">Screen Awake</span>}
-            {recording && <span className="md-chip ok">{isBle ? 'BLE Log Active' : 'ANT+ Log Active'}</span>}
+            {recording && (
+              <span className="md-chip ok">{isBle ? 'BLE Log Active' : 'ANT+ Log Active'}</span>
+            )}
           </div>
 
           <div className="md-row">
@@ -1182,7 +857,7 @@ export function CalibrationLabView({
                 ? 'This will be disabled automatically (RAM-only 0xFFFF) when you click Start.'
                 : 'Enable "Standalone Roller" above or disable it now to measure standalone accuracy.'}
             </span>
-            {onWritePowerAdjust && !isSessionActive && (
+            {hasWritePowerAdjust && !isSessionActive && (
               <button
                 type="button"
                 className="md-btn md-btn-outlined sm"
@@ -1289,7 +964,11 @@ export function CalibrationLabView({
           </div>
 
           <div className="md-workout-toolbar">
-            <label className="md-ftp-field" htmlFor="workout-ftp-input" title="FTP in watts used to scale %FTP .zwo and .mrc workouts live">
+            <label
+              className="md-ftp-field"
+              htmlFor="workout-ftp-input"
+              title="FTP in watts used to scale %FTP .zwo and .mrc workouts live"
+            >
               <span>FTP</span>
               <input
                 id="workout-ftp-input"
@@ -1467,501 +1146,8 @@ export function CalibrationLabView({
         )}
       </section>
 
-      {/* Active Bike-Readable Instruction Hero & Controls */}
-      <section
-        ref={sessionCardRef}
-        className={`md-card md-cal-session-card${isFullscreen ? ' is-fullscreen' : ''}`}
-      >
-        <div className="md-card-header">
-          <div className="md-card-title-group">
-            <h2>{activeProtocol.name}</h2>
-            <span className="md-chip">
-              Step {totalSteps > 0 ? Math.min(session.stepIndex + 1, totalSteps) : 0} / {totalSteps}
-            </span>
-            <span className="md-chip">Elapsed {formatElapsed(session.elapsedSec)}</span>
-            <span className="md-chip">{session.samples.length.toLocaleString()} rows</span>
-          </div>
-          <span
-            className={`md-chip ${
-              session.status === 'running'
-                ? 'ok'
-                : session.status === 'paused'
-                  ? 'warn'
-                  : session.status === 'aborted'
-                    ? 'danger'
-                    : ''
-            }`}
-          >
-            {session.status.toUpperCase()}
-          </span>
-        </div>
-
-        <div
-          className="md-progress-track"
-          role="progressbar"
-          aria-valuenow={progressPct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div className="md-progress-fill" style={{ width: `${progressPct}%` }} />
-        </div>
-
-        {/* Big Bike-Readable Instruction Banner + Live Telemetry Cockpit */}
-        <div className="md-cal-live-cockpit">
-          <div className="md-cal-cockpit-primary">
-            <div className={`md-cal-hero ${heroPhaseClass}`}>
-          {session.status === 'completed' ? (
-            <>
-              <div className="md-cal-hero-phase">
-                PROTOCOL COMPLETE · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
-              </div>
-              <div className="md-cal-hero-instruction">DONE! READY TO EXPORT CSV</div>
-              <div className="md-cal-hero-sub">
-                {session.completedSteps} completed · {session.skippedSteps} skipped ·{' '}
-                {session.samples.length.toLocaleString()} synchronized samples recorded
-              </div>
-            </>
-          ) : session.status === 'aborted' ? (
-            <>
-              <div className="md-cal-hero-phase">
-                SESSION ABORTED · MAGNET PARKED ({canMoveServo ? '2000' : '0 W'})
-              </div>
-              <div className="md-cal-hero-instruction">PARTIAL DATA PRESERVED</div>
-              <div className="md-cal-hero-sub">
-                {session.samples.length.toLocaleString()} samples captured — you can still download
-                the CSV or start again.
-              </div>
-            </>
-          ) : currentStep ? (
-            <>
-              <div className="md-cal-hero-phase">
-                {session.status === 'paused' ? 'PAUSED · ' : ''}
-                {currentStep.title} · {heroTargetLabel}
-              </div>
-              <div className="md-cal-hero-instruction">{currentStep.instruction}</div>
-
-              {activeCueText && (
-                <div className="md-cal-hero-cue" role="status" aria-live="polite">
-                  {activeCueText}
-                </div>
-              )}
-
-              <div className="md-cal-hero-target-row">
-                {remainingSec !== null && (
-                  <div className="md-cal-hero-timer">{formatClock(remainingSec)}</div>
-                )}
-
-                {currentStep.targetPowerW !== undefined && effectiveTargetPowerW !== null && (
-                  <div
-                    className={`md-cal-hero-badge ${
-                      powerBandStatus === 'in'
-                        ? 'band-ok'
-                        : powerBandStatus === 'low' || powerBandStatus === 'high'
-                          ? 'band-warn'
-                          : ''
-                    }`}
-                  >
-                    ERG {effectiveTargetPowerW} W
-                    {isErgRamp && currentStep.targetPowerEndW !== undefined
-                      ? ` (${Math.round(currentStep.targetPowerW)}→${Math.round(currentStep.targetPowerEndW)} W)`
-                      : ''}{' '}
-                    · Now{' '}
-                    {telemetry.instantPowerW !== undefined ? `${telemetry.instantPowerW} W` : '—'}
-                    {powerBandStatus === 'in'
-                      ? ' · ON TARGET'
-                      : powerBandStatus === 'low'
-                        ? ' · PUSH HARDER ↑'
-                        : powerBandStatus === 'high'
-                          ? ' · EASE OFF ↓'
-                          : ''}
-                  </div>
-                )}
-
-                {currentStep.targetGradePct !== undefined && (
-                  <div className="md-cal-hero-badge">
-                    SIM GRADE {formatGradePct(currentStep.targetGradePct)}
-                  </div>
-                )}
-
-                {currentStep.targetBasicPct !== undefined && (
-                  <div className="md-cal-hero-badge">
-                    BASIC RES {formatBasicPct(currentStep.targetBasicPct)}
-                  </div>
-                )}
-
-                {currentStep.targetCadenceRpm !== undefined && (
-                  <div className="md-cal-hero-badge">
-                    Target {Math.round(currentStep.targetCadenceRpm)} rpm · Now{' '}
-                    {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
-                  </div>
-                )}
-
-                {currentStep.phase === 'spinup' && currentStep.targetMinSpeedMph !== undefined && (
-                  <div className="md-cal-hero-badge">
-                    Target ≥ {currentStep.targetMinSpeedMph} mph · Now{' '}
-                    {liveSpeedMph !== null ? `${liveSpeedMph.toFixed(1)} mph` : '—'}
-                  </div>
-                )}
-
-                {currentStep.phase === 'coastdown' &&
-                  currentStep.targetMaxSpeedMph !== undefined && (
-                    <div className="md-cal-hero-badge">
-                      Coast to ≤ {currentStep.targetMaxSpeedMph} mph · Now{' '}
-                      {liveSpeedMph !== null ? `${liveSpeedMph.toFixed(1)} mph` : '—'}
-                    </div>
-                  )}
-
-                {currentStep.targetSpeedMph !== undefined &&
-                  currentStep.speedToleranceMph !== undefined && (
-                    <div
-                      className={`md-cal-hero-badge ${
-                        speedBandStatus === 'in'
-                          ? 'band-ok'
-                          : speedBandStatus === 'low' || speedBandStatus === 'high'
-                            ? 'band-warn'
-                            : ''
-                      }`}
-                    >
-                      Target {currentStep.targetSpeedMph} ± {currentStep.speedToleranceMph} mph
-                      {speedBandStatus === 'in'
-                        ? ' · ON TARGET'
-                        : speedBandStatus === 'low'
-                          ? ' · SPEED UP ↑'
-                          : speedBandStatus === 'high'
-                            ? ' · EASE OFF ↓'
-                            : ''}
-                    </div>
-                  )}
-              </div>
-
-              {/* Always-Visible "Up Next" Preview Strip */}
-              <div className={`md-cal-upnext ${isCountdownSoon ? 'countdown-soon' : ''}`}>
-                {nextStepObj ? (
-                  <>
-                    <div className="md-cal-upnext-leading">
-                      <span className="md-cal-upnext-label">
-                        {isCountdownSoon && remainingSec !== null
-                          ? `UP NEXT IN ${formatClock(remainingSec)}`
-                          : 'UP NEXT'}
-                      </span>
-                      <span className={`md-cal-upnext-pill phase-${nextStepObj.phase}`}>
-                        {PHASE_LABELS[nextStepObj.phase]}
-                      </span>
-                    </div>
-                    <div className="md-cal-upnext-body">
-                      <span className="md-cal-upnext-title">{nextStepObj.title}</span>
-                      <span className="md-cal-upnext-action">{nextStepObj.instruction}</span>
-                    </div>
-                    <div className="md-cal-upnext-meta">{formatStepSummary(nextStepObj)}</div>
-                  </>
-                ) : (
-                  <>
-                    <div className="md-cal-upnext-leading">
-                      <span className="md-cal-upnext-label">
-                        {isCountdownSoon && remainingSec !== null
-                          ? `FINISH IN ${formatClock(remainingSec)}`
-                          : 'UP NEXT · FINISH'}
-                      </span>
-                      <span className="md-cal-upnext-pill phase-done">FINISH</span>
-                    </div>
-                    <div className="md-cal-upnext-body">
-                      <span className="md-cal-upnext-title">Protocol Complete</span>
-                      <span className="md-cal-upnext-action">
-                        Magnet Parked ({canMoveServo ? '2000' : '0 W'})
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
-            </>
-          ) : null}
-        </div>
-
-            {startBlockedByTransport && !isSessionActive && (
-              <div className="md-banner warn" role="status">
-                <span className="md-banner-icon">
-                  <WarningIcon size={18} />
-                </span>
-                <span>
-                  <strong>ANT+ USB or IRT Admin BLE required:</strong> This protocol uses direct servo
-                  positioning and cannot run over plain BLE FTMS. Select an ERG, Simulation, or Basic
-                  Resistance workout above, or connect via ANT+ USB / IRT Admin BLE.
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Session Control Buttons */}
-          <div className="md-cal-controls">
-          {!isSessionActive ? (
-            <button
-              type="button"
-              className="md-btn md-btn-filled lg md-cal-start-btn"
-              onClick={() => void handleStart()}
-              disabled={
-                busy ||
-                preparingSession ||
-                startBlockedByTransport ||
-                bleReadiness.startBlockedByBleControl ||
-                !selectedProtocol ||
-                selectedProtocol.steps.length === 0
-              }
-            >
-              <PlayIcon size={20} />
-              <span className="md-cal-start-btn-label">
-                {preparingSession
-                  ? 'Preparing Roller…'
-                  : !selectedProtocol
-                    ? loadingShipped
-                      ? 'Loading Workouts…'
-                      : 'No Workout Selected'
-                    : session.status === 'completed' || session.status === 'aborted'
-                      ? `Restart ${selectedProtocol.shortName}`
-                      : `Start ${selectedProtocol.shortName}`}
-              </span>
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="md-btn md-btn-filled lg md-cal-primary-action"
-                onClick={handlePauseResume}
-              >
-                {session.status === 'running' ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
-                {session.status === 'running' ? 'Pause' : 'Resume'}
-              </button>
-              <button
-                type="button"
-                className="md-btn md-btn-tonal lg md-cal-secondary-action"
-                onClick={handleNext}
-              >
-                <SkipNextIcon size={20} />
-                Next Step
-              </button>
-              <button type="button" className="md-btn md-btn-outlined lg" onClick={handleSkip}>
-                Skip Step
-              </button>
-              <button type="button" className="md-btn md-btn-outlined lg" onClick={handleRepeat}>
-                <ReplayIcon size={18} />
-                Repeat Step
-              </button>
-              <button type="button" className="md-btn md-btn-danger lg" onClick={handleAbort}>
-                <StopIcon size={18} />
-                Abort
-              </button>
-            </>
-          )}
-
-          {session.samples.length > 0 && canShareCsv && (
-            <button
-              type="button"
-              className="md-btn md-btn-filled lg"
-              onClick={() => void handleShareCsv()}
-            >
-              <ShareIcon size={18} />
-              Share CSV ({session.samples.length.toLocaleString()})
-            </button>
-          )}
-
-          {session.samples.length > 0 && (
-            <button type="button" className="md-btn md-btn-tonal lg" onClick={handleDownloadCsv}>
-              <DownloadIcon size={18} />
-              Download CSV ({session.samples.length.toLocaleString()})
-            </button>
-          )}
-
-            {!isSessionActive && recording && onStopRecording && (
-              <button
-                type="button"
-                className="md-btn md-btn-outlined lg"
-                onClick={() => void onStopRecording()}
-              >
-                <DownloadIcon size={18} />
-                Stop &amp; Save {isBle ? 'BLE' : 'ANT+'} Log (.jsonl)
-              </button>
-            )}
-
-            <div className="md-cal-fs-group">
-              {orientationLockAvailable && (
-                <button
-                  type="button"
-                  className={`md-btn ${orientationLock !== 'unlocked' ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-orient-btn`}
-                  onClick={() => void handleCycleOrientationLock()}
-                  aria-pressed={orientationLock !== 'unlocked'}
-                  aria-label={`Orientation lock: ${getOrientationLockLabel(orientationLock)}`}
-                  title={
-                    orientationNotice ??
-                    `Orientation: ${getOrientationLockLabel(orientationLock)} (tap to cycle Unlocked → Landscape → Portrait)`
-                  }
-                >
-                  {orientationLock === 'landscape' ? (
-                    <ScreenLockLandscapeIcon size={18} />
-                  ) : orientationLock === 'portrait' ? (
-                    <ScreenLockPortraitIcon size={18} />
-                  ) : (
-                    <ScreenRotationIcon size={18} />
-                  )}
-                  <span className="md-cal-orient-label">
-                    {getOrientationLockLabel(orientationLock)}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                className={`md-btn ${isFullscreen ? 'md-btn-tonal' : 'md-btn-outlined'} lg md-cal-fullscreen-btn`}
-                onClick={() => void handleToggleFullscreen()}
-                aria-pressed={isFullscreen}
-                aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                title={
-                  isFullscreen
-                    ? 'Exit fullscreen calibration cockpit (Esc)'
-                    : 'Expand calibration cockpit to fullscreen'
-                }
-              >
-                {isFullscreen ? <FullscreenExitIcon size={18} /> : <FullscreenIcon size={18} />}
-                <span className="md-cal-fullscreen-label">
-                  {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Bike-Readable Live Telemetry */}
-          <div className="md-cal-telemetry-grid">
-          <div className="md-metric md-cal-tile-speed">
-            <div className="md-metric-label">Live Speed</div>
-            <div className="md-metric-value md-cal-metric-xl tone-success">
-              {liveSpeedMph !== null ? liveSpeedMph.toFixed(1) : '—'}
-              <span className="md-unit"> mph</span>
-            </div>
-            <div className="md-metric-sub">
-              {telemetry.speedMps !== undefined ? `${telemetry.speedMps.toFixed(2)} m/s` : '—'}
-              {currentStep?.targetSpeedMph !== undefined
-                ? ` · Target ${currentStep.targetSpeedMph} mph`
-                : currentStep?.targetMinSpeedMph !== undefined
-                  ? ` · Goal ≥${currentStep.targetMinSpeedMph} mph`
-                  : currentStep?.targetMaxSpeedMph !== undefined
-                    ? ` · Goal ≤${currentStep.targetMaxSpeedMph} mph`
-                    : ''}
-            </div>
-          </div>
-
-          <div className="md-metric md-cal-tile-trainer-watts">
-            <div className="md-metric-label">Trainer Watts</div>
-            <div className="md-metric-value md-cal-metric-xl tone-primary">
-              {telemetry.instantPowerW !== undefined ? telemetry.instantPowerW : '—'}
-              <span className="md-unit"> W</span>
-            </div>
-            <div className="md-metric-sub">
-              {wattsDelta !== null
-                ? `PM Δ ${wattsDelta >= 0 ? '+' : ''}${wattsDelta} W`
-                : isBle
-                  ? 'BLE FTMS power'
-                  : 'Roller reported power'}
-            </div>
-          </div>
-
-          {hasExtraInfo ? (
-            <>
-              <div className="md-metric md-cal-tile-pm-watts">
-                <div className="md-metric-label">Reference PM Watts</div>
-                <div className="md-metric-value md-cal-metric-xl tone-tertiary">
-                  {powerMeterTelemetry?.instantPowerW !== undefined
-                    ? powerMeterTelemetry.instantPowerW
-                    : '—'}
-                  <span className="md-unit"> W</span>
-                </div>
-                <div className="md-metric-sub">
-                  Cadence:{' '}
-                  {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
-                </div>
-              </div>
-
-              <div className="md-metric md-cal-tile-servo">
-                <div className="md-metric-label">Servo (Actual / Target)</div>
-                <div className="md-metric-value md-cal-metric-xl tone-warning">
-                  {extraInfo ? extraInfo.servoPosition : '—'}
-                  <span className="md-unit">
-                    {' '}
-                    /{' '}
-                    {currentStep
-                      ? currentStep.targetPowerW !== undefined
-                        ? 'ERG'
-                        : currentStep.targetGradePct !== undefined
-                          ? 'SIM'
-                          : currentStep.targetBasicPct !== undefined
-                            ? 'BASIC'
-                            : (currentStep.targetServo ?? SERVO_LIMITS.PARKED_OFF)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="md-metric-sub">
-                  {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
-                    ? isErgRamp && currentStep.targetPowerEndW !== undefined
-                      ? `ERG ${effectiveTargetPowerW} W (${Math.round(currentStep.targetPowerW)}→${Math.round(currentStep.targetPowerEndW)} W)`
-                      : `ERG target ${effectiveTargetPowerW} W`
-                    : currentStep?.targetGradePct !== undefined
-                      ? `SIM grade ${formatGradePct(currentStep.targetGradePct)}`
-                      : currentStep?.targetBasicPct !== undefined
-                        ? `Basic resistance ${formatBasicPct(currentStep.targetBasicPct)}`
-                        : servoDelta === null
-                          ? 'Waiting for extra info'
-                          : servoDelta <= 15
-                            ? 'Servo on target'
-                            : `Moving (Δ ${servoDelta})`}
-                </div>
-              </div>
-
-              <div className="md-metric md-cal-tile-temp">
-                <div className="md-metric-label">PCB Temp &amp; Ticks</div>
-                <div className="md-metric-value md-cal-metric-xl">
-                  {extraInfo ? `${extraInfo.temperature}` : '—'}
-                  <span className="md-unit"> °C</span>
-                </div>
-                <div className="md-metric-sub">
-                  Flywheel: {extraInfo ? extraInfo.flywheelRevs : '—'}
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              {pmConnected && (
-                <div className="md-metric md-cal-tile-pm-watts">
-                  <div className="md-metric-label">Reference PM Watts</div>
-                  <div className="md-metric-value md-cal-metric-xl tone-tertiary">
-                    {powerMeterTelemetry?.instantPowerW !== undefined
-                      ? powerMeterTelemetry.instantPowerW
-                      : '—'}
-                    <span className="md-unit"> W</span>
-                  </div>
-                  <div className="md-metric-sub">
-                    Cadence:{' '}
-                    {liveCadenceRpm !== null ? `${Math.round(liveCadenceRpm)} rpm` : '—'}
-                  </div>
-                </div>
-              )}
-              <div className="md-metric md-cal-tile-servo">
-                <div className="md-metric-label">Resistance / Mode</div>
-                <div className="md-metric-value md-cal-metric-xl tone-warning">
-                  {telemetry.resistancePct !== undefined
-                    ? `${Math.round(telemetry.resistancePct)}%`
-                    : '—'}
-                </div>
-                <div className="md-metric-sub">
-                  {currentStep?.targetPowerW !== undefined && effectiveTargetPowerW !== null
-                    ? `BLE FTMS · ERG ${effectiveTargetPowerW} W`
-                    : currentStep?.targetGradePct !== undefined
-                      ? `BLE FTMS · SIM ${formatGradePct(currentStep.targetGradePct)}`
-                      : currentStep?.targetBasicPct !== undefined
-                        ? `BLE FTMS · Basic ${formatBasicPct(currentStep.targetBasicPct)}`
-                        : 'BLE FTMS'}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-        </div>
-      </section>
+      {/* Big Step Banner + Reused Live Ride Telemetry, Chart & Quick Resistance Controls */}
+      <RideView {...rideViewProps} headerBanner={workoutBannerCard} />
 
       {/* Step Schedule */}
       <section className="md-card">

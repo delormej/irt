@@ -5,11 +5,12 @@ export function shouldHoldWakeLock(params: {
   activeTab: string;
   dfuFlashing: boolean;
   spinDownStage: SpinDownUiStage;
+  calibrationRunning?: boolean;
 }): boolean {
   if (params.activeTab === 'ride' || params.activeTab === 'calibration') {
     return true;
   }
-  if (params.dfuFlashing) {
+  if (params.dfuFlashing || params.calibrationRunning) {
     return true;
   }
   return (
