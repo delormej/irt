@@ -2491,6 +2491,15 @@ export function App() {
                             <button
                               type="button"
                               className="md-btn md-btn-text sm"
+                              onClick={() => void ant.pairRollerPowerMeter(0xffff, false)}
+                              disabled={ant.busy}
+                              title="Temporarily unpair the external power meter in RAM only (restores on reboot)"
+                            >
+                              Unpair (RAM)
+                            </button>
+                            <button
+                              type="button"
+                              className="md-btn md-btn-text sm"
                               onClick={() => void ant.pairRollerPowerMeter(0xffff, true)}
                               disabled={ant.busy}
                               title="Disable external power meter pairing on the roller (saved)"
@@ -2517,14 +2526,26 @@ export function App() {
                               {isRollerPmSpecific ? `Pair #${appPmId}` : 'Pair to Roller'}
                             </button>
                             {(isRollerPmSpecific || isRollerPmAuto) && (
-                              <button
-                                type="button"
-                                className="md-btn md-btn-text sm"
-                                onClick={() => void ant.pairRollerPowerMeter(0xffff, true)}
-                                disabled={ant.busy}
-                              >
-                                Unpair
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="md-btn md-btn-text sm"
+                                  onClick={() => void ant.pairRollerPowerMeter(0xffff, false)}
+                                  disabled={ant.busy}
+                                  title="Temporarily unpair the external power meter in RAM only (restores on reboot)"
+                                >
+                                  Unpair (RAM)
+                                </button>
+                                <button
+                                  type="button"
+                                  className="md-btn md-btn-text sm"
+                                  onClick={() => void ant.pairRollerPowerMeter(0xffff, true)}
+                                  disabled={ant.busy}
+                                  title="Disable external power meter pairing on the roller (saved)"
+                                >
+                                  Unpair
+                                </button>
+                              </>
                             )}
                             {!isRollerPmSpecific && !isRollerPmAuto && (
                               <span className="md-setup-bridge-note">1 click · saved</span>
@@ -2548,8 +2569,18 @@ export function App() {
                             <button
                               type="button"
                               className="md-btn md-btn-text sm"
+                              onClick={() => void ant.pairRollerPowerMeter(0xffff, false)}
+                              disabled={ant.busy}
+                              title="Temporarily unpair the external power meter in RAM only (restores on reboot)"
+                            >
+                              Unpair (RAM)
+                            </button>
+                            <button
+                              type="button"
+                              className="md-btn md-btn-text sm"
                               onClick={() => void ant.pairRollerPowerMeter(0xffff, true)}
                               disabled={ant.busy}
+                              title="Disable external power meter pairing on the roller (saved)"
                             >
                               Unpair
                             </button>
