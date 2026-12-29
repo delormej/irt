@@ -99,6 +99,9 @@ import {
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
+import { CloudSyncCard } from './components/CloudSyncCard';
+import { useCloudStream } from './cloud/useCloudStream';
+import type { FirmwareRecommendedSettings } from './cloud/cloudTypes';
 import { LedReferenceModal } from './components/LedReferenceCard';
 import {
   RIDER_SIZE_PRESETS,
@@ -298,6 +301,29 @@ export function App() {
   const caps = trainer.capabilities;
   const isBleMode = trainer.transportMode === 'ble';
   const isBleConnected = ble.connectionState === 'connected';
+  const cloud = useCloudStream({
+    transportMode: trainer.transportMode,
+    isConnected: trainer.isConnected,
+    recording: trainer.recording,
+    magnetType: trainer.fecMagCal?.magnetType === 'small' ? 'small' : 'large',
+    subscribeRawLogLine: trainer.subscribeRawLogLine,
+    getSessionMetadata: trainer.getSessionMetadata,
+  });
+  const handleApplyCloudSettings = async (settings: FirmwareRecommendedSettings) => {
+    if (!caps.canReadWriteSettings) return;
+    const patch: { drag?: number; rr?: number; persist: boolean } = { persist: true };
+    if (typeof settings.drag === 'number' && Number.isFinite(settings.drag)) {
+      patch.drag = settings.drag;
+      setDragVal(String(settings.drag));
+    }
+    if (typeof settings.rr === 'number' && Number.isFinite(settings.rr)) {
+      patch.rr = settings.rr;
+      setRrVal(String(settings.rr));
+    }
+    if (patch.drag !== undefined || patch.rr !== undefined) {
+      await trainer.writeFecSettings(patch);
+    }
+  };
   const resolvedCadence = resolveRideCadence({
     telemetry: trainer.telemetry,
     powerMeterTelemetry: trainer.powerMeterTelemetry,
@@ -1617,6 +1643,47 @@ export function App() {
               </button>
             )}
 
+            <button
+              type="button"
+              className={`md-conn-pill ${
+                cloud.status === 'streaming'
+                  ? 'ok'
+                  : cloud.status === 'reconnecting' || cloud.status === 'connecting'
+                    ? 'warn'
+                    : cloud.status === 'error'
+                      ? 'danger'
+                      : cloud.isConfigured
+                        ? 'tertiary'
+                        : ''
+              }`}
+              title={`Cloud Sync: ${cloud.status}`}
+              onClick={() => setActiveTab('bench')}
+            >
+              <span
+                className={`md-status-dot ${
+                  cloud.status === 'streaming'
+                    ? 'ok'
+                    : cloud.status === 'reconnecting' || cloud.status === 'connecting'
+                      ? 'warn'
+                      : cloud.status === 'error'
+                        ? 'danger'
+                        : cloud.isConfigured
+                          ? 'tertiary'
+                          : ''
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {cloud.status === 'streaming'
+                  ? 'Cloud Live'
+                  : cloud.status === 'reconnecting'
+                    ? 'Cloud Retry'
+                    : cloud.isConfigured
+                      ? 'Cloud'
+                      : 'Cloud Off'}
+              </span>
+            </button>
+
             {(canRecord || trainer.recording) &&
               (!trainer.recording ? (
                 <button
@@ -2789,6 +2856,12 @@ export function App() {
                   onStopRecording={trainer.stopRecording}
                   onRecordMarker={trainer.recordMarker}
                   onRequestBleControl={() => void ble.requestControl().catch(() => {})}
+                  cloudConfigured={cloud.isConfigured}
+                  cloudBusy={cloud.calBusy}
+                  cloudCalResult={cloud.calResult}
+                  cloudCalError={cloud.calError}
+                  onAnalyzeCloud={() => cloud.analyzeRide()}
+                  onApplyCloudSettings={handleApplyCloudSettings}
                 />
               ) : (
                 <section className="md-cal-advanced" aria-label="Advanced calibration tools">
@@ -2927,6 +3000,12 @@ export function App() {
                           onStopRecording={trainer.stopRecording}
                           onRecordMarker={trainer.recordMarker}
                           onRequestBleControl={() => void ble.requestControl().catch(() => {})}
+                          cloudConfigured={cloud.isConfigured}
+                          cloudBusy={cloud.calBusy}
+                          cloudCalResult={cloud.calResult}
+                          cloudCalError={cloud.calError}
+                          onAnalyzeCloud={() => cloud.analyzeRide()}
+                          onApplyCloudSettings={handleApplyCloudSettings}
                         />
                       )}
                     </div>
@@ -3025,6 +3104,13 @@ export function App() {
               gearEstimate={gear.gearEstimate}
               gearCanExportCsv={gear.csvSampleCount > 0}
               onExportGearCsv={gear.exportGearCsv}
+              cloudStreaming={cloud.isStreaming}
+              cloudAnalysis={cloud.latestSnapshot}
+              recording={trainer.recording}
+              onSendMarker={(label, details) => {
+                trainer.recordMarker(label, details);
+                cloud.sendMarker(label, details);
+              }}
             />
           ) : activeTab === 'explorer' ? (
             <ServoModelExplorerView
@@ -5443,6 +5529,37 @@ export function App() {
                   </div>
                 )}
               </section>
+
+              <CloudSyncCard
+                config={cloud.config}
+                isConfigured={cloud.isConfigured}
+                status={cloud.status}
+                streamState={cloud.streamState}
+                isStreaming={cloud.isStreaming}
+                verifyBusy={cloud.verifyBusy}
+                verifyNotice={cloud.verifyNotice}
+                cloudError={cloud.cloudError}
+                recentRides={cloud.recentRides}
+                loadingRides={cloud.loadingRides}
+                calBusy={cloud.calBusy}
+                calResult={cloud.calResult}
+                calError={cloud.calError}
+                latestSnapshot={cloud.latestSnapshot}
+                onSaveAndVerify={cloud.saveAndVerify}
+                onClearCredentials={cloud.clearCredentials}
+                onAutoStreamChange={cloud.setAutoStreamEnabled}
+                onMetadataChange={cloud.setRideMetadata}
+                onStartStream={cloud.startStream}
+                onStopStream={() => cloud.stopStream(true)}
+                onSendMarker={(label, details) => {
+                  trainer.recordMarker(label, details);
+                  cloud.sendMarker(label, details);
+                }}
+                onRefreshRides={cloud.refreshRides}
+                onDownloadRide={cloud.downloadRide}
+                onAnalyzeRide={(rideId) => cloud.analyzeRide(rideId)}
+                onClearError={cloud.clearCloudError}
+              />
             </div>
           )}
 

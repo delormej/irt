@@ -5242,3 +5242,143 @@ fieldset.md-field-group:disabled {
   }
 }
 
+
+/* ==========================================================================
+   Cloud Sync & Phase 20 Live Feedback Cards
+   ========================================================================== */
+
+.md-cloud-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.md-cloud-stream-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.85rem;
+}
+
+.md-cloud-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.md-cloud-rls-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container);
+  font-size: 0.85rem;
+}
+
+.md-cloud-rls-label {
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+}
+
+.md-cloud-feedback-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.md-cloud-feedback-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  font-size: 0.84rem;
+}
+
+.md-cloud-feedback-item.sev-ok {
+  background: color-mix(in srgb, var(--md-ext-color-success-container) 55%, transparent);
+  color: var(--md-ext-color-on-success-container);
+}
+
+.md-cloud-feedback-item.sev-warn {
+  background: color-mix(in srgb, var(--md-ext-color-warning-container) 60%, transparent);
+  color: var(--md-ext-color-on-warning-container);
+}
+
+.md-cloud-feedback-item.sev-alert {
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 65%, transparent);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.md-cloud-feedback-icon {
+  display: inline-flex;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.md-cloud-feedback-cat {
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  opacity: 0.8;
+  padding-top: 2px;
+}
+
+.md-cloud-rides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.md-cloud-ride-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.md-cloud-ride-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.md-cloud-cal-result,
+.md-cloud-cal-lab-bar {
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 0.85rem;
+}
+
+.md-cloud-cal-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.md-cloud-meta-wrap {
+  padding-top: 4px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}

@@ -23,6 +23,8 @@ import {
   RideSample,
   RideStats,
 } from '../hooks/useAntDevice';
+import { LiveAnalysisSnapshot, QUICK_MARKER_PRESETS } from '../cloud/cloudTypes';
+import { LivePhase20Card } from './LivePhase20Card';
 
 export const SURFACE_PRESETS = [
   { label: 'Road', crr: '0.0040', title: 'Road (Crr 0.0040)' },
@@ -367,6 +369,10 @@ interface RideViewProps {
   gearEstimate?: GearEstimate | null;
   gearCanExportCsv?: boolean;
   onExportGearCsv?: () => void;
+  cloudStreaming?: boolean;
+  cloudAnalysis?: LiveAnalysisSnapshot | null;
+  recording?: boolean;
+  onSendMarker?: (label: string, details?: Record<string, unknown>) => void;
 }
 
 export function RideView({
@@ -428,6 +434,10 @@ export function RideView({
   gearEstimate = null,
   gearCanExportCsv = false,
   onExportGearCsv,
+  cloudStreaming = false,
+  cloudAnalysis = null,
+  recording = false,
+  onSendMarker,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showSpeed, setShowSpeed] = useState(true);
@@ -1484,6 +1494,30 @@ export function RideView({
           )}
         </div>
       </section>
+
+      {(cloudStreaming || recording) && onSendMarker && (
+        <section className="md-card md-cloud-marker-bar" aria-label="Quick ride markers">
+          <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span className="md-field-label" style={{ margin: 0 }}>
+              Quick Markers {cloudStreaming ? '· Cloud Live' : '· Recording'}
+            </span>
+            <div className="md-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {QUICK_MARKER_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="md-btn md-btn-tonal sm"
+                  onClick={() => onSendMarker(preset.markerLabel)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {cloudAnalysis && <LivePhase20Card snapshot={cloudAnalysis} />}
 
       {cadence.source !== null && gearConfig && gearEstimate && (
         <GearInsightsCard

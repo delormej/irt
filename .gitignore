@@ -28,6 +28,12 @@ __pycache__/
 .pytest_cache/
 cli/dist/
 *.egg-info/
+backend/vendor/
+backend/dist/
+backend/.local_storage/
+.env
+.env.*
+!.env.example
 
 # =========================
 # Local-only large binary assets (kept on disk, excluded from Git)

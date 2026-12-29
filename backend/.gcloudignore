@@ -1,0 +1,17 @@
+# Keep vendor/ and source files; exclude local artifacts, secrets, and tests.
+.git/
+.gitignore
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.local_storage/
+tests/
+!vendor/
+!vendor/**

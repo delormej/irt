@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CloudApiError,
+  CloudClient,
+  buildWebSocketUrl,
+  normalizeApiUrl,
+} from './cloudClient';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('cloudClient helpers', () => {
+  it('normalizes API URLs and builds WS(S) URLs without tokens in query strings', () => {
+    expect(normalizeApiUrl('  https://api.example.com/// ')).toBe('https://api.example.com');
+    expect(buildWebSocketUrl('https://api.example.com/', '/api/v1/rides/r1/stream')).toBe(
+      'wss://api.example.com/api/v1/rides/r1/stream',
+    );
+    expect(buildWebSocketUrl('http://localhost:8080', 'api/v1/rides/r1/stream')).toBe(
+      'ws://localhost:8080/api/v1/rides/r1/stream',
+    );
+  });
+});
+
+describe('CloudClient (Shared Bearer API Token)', () => {
+  it('verifies connection and sends Bearer token on REST requests', async () => {
+    const seen: Array<{ url: string; method: string; auth: string | null; contentType: string | null }> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      seen.push({
+        url,
+        method: init?.method ?? 'GET',
+        auth: headers.get('Authorization'),
+        contentType: headers.get('Content-Type'),
+      });
+
+      if (url.endsWith('/api/v1/auth/verify')) {
+        return jsonResponse({ ok: true, service: 'irt-emotion-api', version: '0.1.0' });
+      }
+      if (url.endsWith('/api/v1/rides')) {
+        return jsonResponse({
+          ride_id: 'ride_1',
+          ws_path: '/api/v1/rides/ride_1/stream',
+          manifest: {
+            ride_id: 'ride_1',
+            client_name: 'Garage PWA',
+            status: 'streaming',
+            transport: 'ant',
+            magnet_type: 'large',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+            date_prefix: '2026/01/01',
+            storage_prefix: 'rides/2026/01/01/ride_1',
+            chunk_count: 0,
+            line_count: 0,
+            raw_bytes: 0,
+            compressed_bytes: 0,
+            summary_available: false,
+          },
+        });
+      }
+      if (url.includes('/api/v1/rides?limit=')) {
+        return jsonResponse({ rides: [] });
+      }
+      if (url.endsWith('/api/v1/rides/ride_1/raw')) {
+        return new Response('{"type":"session"}\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/x-ndjson',
+            'Content-Disposition': 'attachment; filename="ride_1.jsonl"',
+          },
+        });
+      }
+      if (url.endsWith('/api/v1/calibration/analyze')) {
+        return jsonResponse({
+          cal_id: 'cal_1',
+          created_at: '2026-01-01T00:00:00Z',
+          source_name: 'ride_1',
+          mode: 'coastdown',
+          magnet_type: 'large',
+          storage_prefix: 'cal/1',
+          recommended_settings: { drag: 0.25, rr: 0.004 },
+          coastdown: {},
+          warnings: [],
+        });
+      }
+
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const client = new CloudClient({
+      apiUrl: 'https://cloud.test///',
+      apiToken: '  my-secret-token  ',
+      fetchFn: mockFetch,
+    });
+
+    expect(client.baseUrl).toBe('https://cloud.test');
+    expect(await client.getAccessToken()).toBe('my-secret-token');
+
+    const verified = await client.verifyConnection();
+    expect(verified).toEqual({ ok: true, service: 'irt-emotion-api', version: '0.1.0' });
+
+    const ride = await client.createRide({
+      transport: 'ant',
+      magnet_type: 'large',
+      client_name: 'Garage PWA',
+    });
+    expect(ride.ride_id).toBe('ride_1');
+
+    await client.listRides(10);
+
+    const raw = await client.downloadRideJsonl('ride_1');
+    expect(raw.filename).toBe('ride_1.jsonl');
+    expect(raw.content).toBe('{"type":"session"}\n');
+
+    // Both ride JSON and CSV multipart hit canonical POST /api/v1/calibration/analyze
+    const calFromRide = await client.analyzeRideCalibration('ride_1', { mode: 'coastdown' });
+    expect(calFromRide.cal_id).toBe('cal_1');
+
+    const calFromCsv = await client.uploadCalibrationCsv('sweep.csv', 't,v\n0,10\n', {
+      mode: 'full',
+      magnetType: 'small',
+    });
+    expect(calFromCsv.cal_id).toBe('cal_1');
+
+    for (const call of seen) {
+      expect(call.auth).toBe('Bearer my-secret-token');
+    }
+    expect(seen[0].url).toBe('https://cloud.test/api/v1/auth/verify');
+    expect(seen[4].url).toBe('https://cloud.test/api/v1/calibration/analyze');
+    expect(seen[4].contentType).toBe('application/json');
+    expect(seen[5].url).toBe('https://cloud.test/api/v1/calibration/analyze');
+    expect(seen[5].contentType).toBeNull(); // FormData boundary set by fetch
+  });
+
+  it('throws CloudApiError on HTTP 401 and rejects when token is empty', async () => {
+    const client = new CloudClient({
+      apiUrl: 'https://cloud.test',
+      apiToken: 'bad-token',
+      fetchFn: async () => jsonResponse({ detail: 'Invalid token' }, 401),
+    });
+
+    await expect(client.verifyConnection()).rejects.toBeInstanceOf(CloudApiError);
+
+    client.setConfig('https://cloud.test', '');
+    await expect(client.getAccessToken()).rejects.toThrow(/not configured/i);
+    await expect(client.verifyConnection()).rejects.toThrow(/not configured/i);
+  });
+});

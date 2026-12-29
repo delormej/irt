@@ -4,7 +4,11 @@ import {
   AntSessionRecorder,
   PacketRecordContext,
   RecordingMode,
+  SessionMarkerRecord,
   SessionMetadata,
+  buildPacketLogRecord,
+  buildSessionMetaRecord,
+  buildSessionStartRecord,
   isFileSystemSaveSupported,
   triggerJsonlDownload,
 } from '../ant/antRecorder';
@@ -700,6 +704,8 @@ export function useAntDevice() {
   const scanningRef = useRef(false);
   const logPausedRef = useRef(false);
   const recorderRef = useRef<AntSessionRecorder>(new AntSessionRecorder());
+  const rawLogListenersRef = useRef<Set<(line: string) => void>>(new Set());
+  const rawStreamStartedMsRef = useRef<number>(Date.now());
 
   const [webUsbSupported] = useState(() => isWebUsbSupported());
   const [fileSystemSaveSupported] = useState(() => isFileSystemSaveSupported());
@@ -800,6 +806,7 @@ export function useAntDevice() {
 
   const getSessionMetadata = useCallback(
     (): SessionMetadata => ({
+      transport: 'ant',
       trainer: activeDeviceRef.current,
       powerMeter: powerMeterDeviceRef.current,
       productInfo: productInfoRef.current,
@@ -813,6 +820,58 @@ export function useAntDevice() {
     }),
     [],
   );
+
+  const emitRawLogLine = useCallback((line: string) => {
+    for (const listener of rawLogListenersRef.current) {
+      try {
+        listener(line);
+      } catch {
+        // Never allow a stream subscriber to interrupt ANT+ processing
+      }
+    }
+  }, []);
+
+  const emitMetaIfActive = useCallback(() => {
+    const rec = recorderRef.current;
+    if (rec.isRecording) {
+      rec.recordMeta(getSessionMetadata());
+    } else if (rawLogListenersRef.current.size > 0) {
+      emitRawLogLine(
+        JSON.stringify(
+          buildSessionMetaRecord(getSessionMetadata(), Date.now(), rawStreamStartedMsRef.current),
+        ),
+      );
+    }
+  }, [emitRawLogLine, getSessionMetadata]);
+
+  const subscribeRawLogLine = useCallback(
+    (listener: (line: string) => void) => {
+      if (rawLogListenersRef.current.size === 0) {
+        rawStreamStartedMsRef.current = recorderRef.current.isRecording
+          ? recorderRef.current.startTimestampMs
+          : Date.now();
+      }
+      rawLogListenersRef.current.add(listener);
+      // Emit an initial session snapshot so live consumers always have metadata context
+      try {
+        listener(
+          JSON.stringify(
+            buildSessionStartRecord(getSessionMetadata(), rawStreamStartedMsRef.current),
+          ),
+        );
+      } catch {
+        // Ignore subscriber errors
+      }
+      return () => {
+        rawLogListenersRef.current.delete(listener);
+      };
+    },
+    [getSessionMetadata],
+  );
+
+  useEffect(() => {
+    return recorderRef.current.subscribeLines(emitRawLogLine);
+  }, [emitRawLogLine]);
 
   useEffect(() => {
     logPausedRef.current = logPaused;
@@ -1235,14 +1294,14 @@ export function useAntDevice() {
         const decoded = decodeProductInfo(data);
         productInfoRef.current = decoded;
         setProductInfo(decoded);
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
       if (page === AntPage.MANUFACTURER_INFO) {
         const decoded = decodeManufacturerInfo(data);
         manufacturerInfoRef.current = decoded;
         setManufacturerInfo(decoded);
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
       if (page === AntPage.BATTERY_STATUS) {
@@ -1266,21 +1325,21 @@ export function useAntDevice() {
           spinDownRefreshTargetPageRef.current = null;
           setSpinDownRefreshingSettings(false);
         }
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
       if (page === AntPage.USER_CONFIGURATION) {
         const decoded = decodeFecUserConfig(data);
         fecUserConfigRef.current = decoded;
         setFecUserConfig(decoded);
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
       if (page === AntPage.IRT_POWER_ADJUST) {
         const decoded = decodeFecPowerAdjust(data);
         fecPowerAdjustRef.current = decoded;
         setFecPowerAdjust(decoded);
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
       if (page === AntPage.IRT_DIAGNOSTICS) {
@@ -1299,7 +1358,7 @@ export function useAntDevice() {
         bootDiagnosticsRef.current = decoded;
         setBootDiagnostics(decoded);
         if (metaChanged) {
-          recorderRef.current.recordMeta(getSessionMetadata());
+          emitMetaIfActive();
         }
         return;
       }
@@ -1319,7 +1378,7 @@ export function useAntDevice() {
           spinDownRefreshTargetPageRef.current = null;
           setSpinDownRefreshingSettings(false);
         }
-        recorderRef.current.recordMeta(getSessionMetadata());
+        emitMetaIfActive();
         return;
       }
 
@@ -1369,7 +1428,7 @@ export function useAntDevice() {
         recordRidePoint(Date.now());
       }
     },
-    [clearSpinDownRefreshTimers, getSessionMetadata, recordRidePoint],
+    [clearSpinDownRefreshTimers, emitMetaIfActive, recordRidePoint],
   );
 
   const buildPacketContext = useCallback((channel: number): PacketRecordContext => {
@@ -1514,6 +1573,12 @@ export function useAntDevice() {
       stick.onPacketLog = (entry) => {
         if (recorderRef.current.isRecording) {
           recorderRef.current.recordPacket(entry, buildPacketContext(entry.channel));
+        } else if (rawLogListenersRef.current.size > 0) {
+          emitRawLogLine(
+            JSON.stringify(
+              buildPacketLogRecord(entry, rawStreamStartedMsRef.current, buildPacketContext(entry.channel)),
+            ),
+          );
         }
         if (logPausedRef.current) return;
         setPacketLogs((prev) => {
@@ -2620,9 +2685,25 @@ export function useAntDevice() {
 
   const clearLogs = useCallback(() => setPacketLogs([]), []);
 
-  const recordMarker = useCallback((label: string, details?: Record<string, unknown>) => {
-    recorderRef.current.recordMarker(label, details);
-  }, []);
+  const recordMarker = useCallback(
+    (label: string, details?: Record<string, unknown>) => {
+      if (recorderRef.current.isRecording) {
+        recorderRef.current.recordMarker(label, details);
+      } else if (rawLogListenersRef.current.size > 0) {
+        const nowMs = Date.now();
+        const rec: SessionMarkerRecord = {
+          v: 1,
+          type: 'marker',
+          tsMs: nowMs,
+          elapsedMs: Math.max(0, nowMs - rawStreamStartedMsRef.current),
+          label,
+          ...(details && Object.keys(details).length > 0 ? { details } : {}),
+        };
+        emitRawLogLine(JSON.stringify(rec));
+      }
+    },
+    [emitRawLogLine],
+  );
 
   const spinDownStage: SpinDownUiStage = deriveSpinDownUiStage({
     requested: spinDownRequested,
@@ -2692,6 +2773,8 @@ export function useAntDevice() {
     startRecording,
     stopRecording,
     recordMarker,
+    subscribeRawLogLine,
+    getSessionMetadata,
     moveServo,
     blinkLed,
     enterDfu,

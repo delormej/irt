@@ -64,6 +64,7 @@ export interface SessionMetadata {
   fecPowerAdjust: FecPowerAdjustSettings | null;
   fecMagCal?: FecMagCal | null;
   bootDiagnostics?: BootDiagnostics | null;
+  rideMetadata?: Record<string, unknown>;
 }
 
 export interface SessionStartRecord {
@@ -83,6 +84,7 @@ export interface SessionStartRecord {
   fecPowerAdjust?: FecPowerAdjustSettings;
   fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
+  rideMetadata?: Record<string, unknown>;
 }
 
 export interface SessionMetaRecord {
@@ -102,6 +104,7 @@ export interface SessionMetaRecord {
   fecPowerAdjust?: FecPowerAdjustSettings;
   fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
+  rideMetadata?: Record<string, unknown>;
 }
 
 export interface BleEventRecord {
@@ -340,6 +343,9 @@ function packOptionalMeta(meta: SessionMetadata) {
     ...(meta.fecPowerAdjust ? { fecPowerAdjust: meta.fecPowerAdjust } : {}),
     ...(meta.fecMagCal ? { fecMagCal: meta.fecMagCal } : {}),
     ...(meta.bootDiagnostics ? { bootDiagnostics: meta.bootDiagnostics } : {}),
+    ...(meta.rideMetadata && Object.keys(meta.rideMetadata).length > 0
+      ? { rideMetadata: meta.rideMetadata }
+      : {}),
   };
 }
 
@@ -451,6 +457,14 @@ export class AntSessionRecorder {
   private writeQueue: Promise<void> = Promise.resolve();
   private lastWriteError: string | null = null;
   private lastBootDiag: BootDiagnostics | null = null;
+  private lineListeners: Set<(line: string) => void> = new Set();
+
+  subscribeLines(listener: (line: string) => void): () => void {
+    this.lineListeners.add(listener);
+    return () => {
+      this.lineListeners.delete(listener);
+    };
+  }
 
   get isRecording(): boolean {
     return this.active;
@@ -632,6 +646,13 @@ export class AntSessionRecorder {
   }
 
   private enqueueLine(jsonLine: string): void {
+    for (const listener of this.lineListeners) {
+      try {
+        listener(jsonLine);
+      } catch {
+        // Never allow a stream subscriber to interrupt local recording
+      }
+    }
     if (this.mode === 'stream' && this.writable) {
       const stream = this.writable;
       const chunk = jsonLine + '\n';

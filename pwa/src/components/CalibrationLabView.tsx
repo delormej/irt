@@ -7,6 +7,10 @@ import {
   TrainerTelemetry,
 } from '../ant/irtProtocol';
 import { ActiveDevice, DeviceConnectionState } from '../hooks/useAntDevice';
+import type {
+  CalibrationAnalyzeResponse,
+  FirmwareRecommendedSettings,
+} from '../cloud/cloudTypes';
 import {
   CalibrationProtocol,
   CalibrationProtocolId,
@@ -275,6 +279,12 @@ export interface CalibrationLabViewProps {
   onStopRecording?: () => Promise<void>;
   onRecordMarker?: (label: string, details?: Record<string, unknown>) => void;
   onRequestBleControl?: () => void;
+  cloudConfigured?: boolean;
+  cloudBusy?: boolean;
+  cloudCalResult?: CalibrationAnalyzeResponse | null;
+  cloudCalError?: string | null;
+  onAnalyzeCloud?: () => Promise<unknown>;
+  onApplyCloudSettings?: (settings: FirmwareRecommendedSettings) => Promise<void>;
 }
 
 export function CalibrationLabView({
@@ -304,6 +314,12 @@ export function CalibrationLabView({
   onStopRecording,
   onRecordMarker,
   onRequestBleControl,
+  cloudConfigured = false,
+  cloudBusy = false,
+  cloudCalResult = null,
+  cloudCalError = null,
+  onAnalyzeCloud,
+  onApplyCloudSettings,
 }: CalibrationLabViewProps) {
   // Shipped & custom workout catalog state
   const [shippedProtocols, setShippedProtocols] = useState<CalibrationProtocol[]>([]);
@@ -1270,6 +1286,64 @@ export function CalibrationLabView({
               <WarningIcon size={18} />
             </span>
             <span>{servoError}</span>
+          </div>
+        )}
+
+        {cloudConfigured && onAnalyzeCloud && (
+          <div className="md-cloud-cal-lab-bar">
+            <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <div className="md-muted">
+                <strong>Cloud Phase 12 Calibration</strong> — run coastdown/eddy fit on the backend
+              </div>
+              <button
+                type="button"
+                className="md-btn md-btn-tonal sm"
+                disabled={cloudBusy}
+                onClick={() => void onAnalyzeCloud()}
+              >
+                <ScienceIcon size={16} />
+                {cloudBusy ? 'Analyzing…' : 'Analyze on Cloud (Phase 12)'}
+              </button>
+            </div>
+            {cloudCalError && (
+              <div className="md-banner error" role="alert" style={{ marginTop: 8 }}>
+                <span className="md-banner-icon">
+                  <WarningIcon size={16} />
+                </span>
+                <span>{cloudCalError}</span>
+              </div>
+            )}
+            {cloudCalResult && (
+              <div className="md-cloud-cal-result" style={{ marginTop: 8 }}>
+                <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span className="mono md-cloud-cal-values">
+                    drag={cloudCalResult.recommended_settings.drag ?? '—'} · rr=
+                    {cloudCalResult.recommended_settings.rr ?? '—'} · gap_offset=
+                    {cloudCalResult.recommended_settings.gap_offset ?? '—'} · k_gap=
+                    {cloudCalResult.recommended_settings.k_gap ?? '—'}
+                  </span>
+                  {canReadWriteSettings &&
+                    onApplyCloudSettings &&
+                    (cloudCalResult.recommended_settings.drag != null ||
+                      cloudCalResult.recommended_settings.rr != null) && (
+                      <button
+                        type="button"
+                        className="md-btn md-btn-filled sm"
+                        disabled={!trainerConnected || busy}
+                        onClick={() =>
+                          void onApplyCloudSettings(cloudCalResult.recommended_settings)
+                        }
+                      >
+                        <CheckIcon size={15} />
+                        Apply Drag/RR
+                      </button>
+                    )}
+                </div>
+                {cloudCalResult.warnings.length > 0 && (
+                  <div className="md-muted">Warnings: {cloudCalResult.warnings.join(' · ')}</div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

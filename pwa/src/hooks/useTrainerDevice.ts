@@ -1052,6 +1052,8 @@ export function useTrainerDevice() {
     startRecording: isBle ? ble.startRecording : ant.startRecording,
     stopRecording: isBle ? ble.stopRecording : ant.stopRecording,
     recordMarker: isBle ? ble.recordMarker : ant.recordMarker,
+    subscribeRawLogLine: isBle ? ble.subscribeRawLogLine : ant.subscribeRawLogLine,
+    getSessionMetadata: isBle ? ble.getSessionMetadata : ant.getSessionMetadata,
 
     setBasicResistance,
     setTargetPower,

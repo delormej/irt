@@ -3,7 +3,11 @@ import {
   AntSessionRecorder,
   DeviceRef,
   RecordingMode,
+  SessionMarkerRecord,
   SessionMetadata,
+  buildBleEventRecord,
+  buildSessionMetaRecord,
+  buildSessionStartRecord,
   isFileSystemSaveSupported,
   triggerJsonlDownload,
 } from '../ant/antRecorder';
@@ -553,6 +557,8 @@ export function classifyBleDisconnectOutcome(
 export function useBleFtmsDevice() {
   const clientRef = useRef<WebBluetoothFtmsClient | null>(null);
   const recorderRef = useRef<AntSessionRecorder>(new AntSessionRecorder());
+  const rawLogListenersRef = useRef<Set<(line: string) => void>>(new Set());
+  const rawStreamStartedMsRef = useRef<number>(Date.now());
   const rideStatsAccRef = useRef<RideStatsAccumulator>(new RideStatsAccumulator());
   const logPausedRef = useRef(false);
   const inFlightCommandsRef = useRef(0);
@@ -723,6 +729,57 @@ export function useBleFtmsDevice() {
       bootDiagnostics: bootDiagnosticsRef.current,
     };
   }, []);
+
+  const emitRawLogLine = useCallback((line: string) => {
+    for (const listener of rawLogListenersRef.current) {
+      try {
+        listener(line);
+      } catch {
+        // Never allow a stream subscriber to interrupt BLE processing
+      }
+    }
+  }, []);
+
+  const emitMetaIfActive = useCallback(() => {
+    const rec = recorderRef.current;
+    if (rec.isRecording) {
+      rec.recordMeta(getSessionMetadata());
+    } else if (rawLogListenersRef.current.size > 0) {
+      emitRawLogLine(
+        JSON.stringify(
+          buildSessionMetaRecord(getSessionMetadata(), Date.now(), rawStreamStartedMsRef.current),
+        ),
+      );
+    }
+  }, [emitRawLogLine, getSessionMetadata]);
+
+  const subscribeRawLogLine = useCallback(
+    (listener: (line: string) => void) => {
+      if (rawLogListenersRef.current.size === 0) {
+        rawStreamStartedMsRef.current = recorderRef.current.isRecording
+          ? recorderRef.current.startTimestampMs
+          : Date.now();
+      }
+      rawLogListenersRef.current.add(listener);
+      try {
+        listener(
+          JSON.stringify(
+            buildSessionStartRecord(getSessionMetadata(), rawStreamStartedMsRef.current),
+          ),
+        );
+      } catch {
+        // Ignore subscriber errors
+      }
+      return () => {
+        rawLogListenersRef.current.delete(listener);
+      };
+    },
+    [getSessionMetadata],
+  );
+
+  useEffect(() => {
+    return recorderRef.current.subscribeLines(emitRawLogLine);
+  }, [emitRawLogLine]);
 
   const resetSpinDownState = useCallback(() => {
     clearSpinDownRefreshTimers();
@@ -1074,7 +1131,7 @@ export function useBleFtmsDevice() {
             spinDownRefreshTargetPageRef.current = null;
             setSpinDownRefreshingSettings(false);
           }
-          recorderRef.current.recordMeta(getSessionMetadata());
+          emitMetaIfActive();
           return;
         }
         if (page === AntPage.USER_CONFIGURATION) {
@@ -1085,14 +1142,14 @@ export function useBleFtmsDevice() {
             wheelCircumferenceMmRef.current = decoded.wheelSizeMm;
             setWheelCircumferenceMm(decoded.wheelSizeMm);
           }
-          recorderRef.current.recordMeta(getSessionMetadata());
+          emitMetaIfActive();
           return;
         }
         if (page === AntPage.IRT_POWER_ADJUST) {
           const decoded = decodeFecPowerAdjust(data);
           fecPowerAdjustRef.current = decoded;
           setFecPowerAdjust(decoded);
-          recorderRef.current.recordMeta(getSessionMetadata());
+          emitMetaIfActive();
           return;
         }
         if (page === AntPage.IRT_MAG_CAL) {
@@ -1110,7 +1167,7 @@ export function useBleFtmsDevice() {
             spinDownRefreshTargetPageRef.current = null;
             setSpinDownRefreshingSettings(false);
           }
-          recorderRef.current.recordMeta(getSessionMetadata());
+          emitMetaIfActive();
           return;
         }
         if (page === AntPage.IRT_DIAGNOSTICS) {
@@ -1140,14 +1197,14 @@ export function useBleFtmsDevice() {
           bootDiagnosticsRef.current = decoded;
           setBootDiagnostics(decoded);
           if (metaChanged) {
-            recorderRef.current.recordMeta(getSessionMetadata());
+            emitMetaIfActive();
           }
         }
       } catch {
         // Ignore malformed Admin payload frames safely
       }
     },
-    [clearSpinDownRefreshTimers, getSessionMetadata],
+    [clearSpinDownRefreshTimers, emitMetaIfActive],
   );
 
   const handleControlChange = useCallback((nextControl: boolean) => {
@@ -1155,26 +1212,33 @@ export function useBleFtmsDevice() {
     setHasControl(nextControl);
   }, []);
 
-  const handleGattLog = useCallback((entry: BleGattLogEntry) => {
-    if (recorderRef.current.isRecording) {
-      recorderRef.current.recordBleEvent(
-        {
-          dir: entry.direction,
-          serviceUuid: entry.serviceUuid,
-          charUuid: entry.charUuid,
-          hex: formatHexBytes(entry.data),
-          decoded: entry.decoded,
-          note: entry.note,
-        },
-        entry.timestampMs,
-      );
-    }
-    if (logPausedRef.current) return;
-    setGattLogs((prev) => {
-      const next = [entry, ...prev];
-      return next.length > MAX_GATT_LOG_ENTRIES ? next.slice(0, MAX_GATT_LOG_ENTRIES) : next;
-    });
-  }, []);
+  const handleGattLog = useCallback(
+    (entry: BleGattLogEntry) => {
+      const bleEvent = {
+        dir: entry.direction,
+        serviceUuid: entry.serviceUuid,
+        charUuid: entry.charUuid,
+        hex: formatHexBytes(entry.data),
+        decoded: entry.decoded,
+        note: entry.note,
+      };
+      if (recorderRef.current.isRecording) {
+        recorderRef.current.recordBleEvent(bleEvent, entry.timestampMs);
+      } else if (rawLogListenersRef.current.size > 0) {
+        emitRawLogLine(
+          JSON.stringify(
+            buildBleEventRecord(bleEvent, entry.timestampMs, rawStreamStartedMsRef.current),
+          ),
+        );
+      }
+      if (logPausedRef.current) return;
+      setGattLogs((prev) => {
+        const next = [entry, ...prev];
+        return next.length > MAX_GATT_LOG_ENTRIES ? next.slice(0, MAX_GATT_LOG_ENTRIES) : next;
+      });
+    },
+    [emitRawLogLine],
+  );
 
   const handleUnexpectedDisconnect = useCallback(
     (reason?: string) => {
@@ -1233,24 +1297,48 @@ export function useBleFtmsDevice() {
     [getSessionMetadata],
   );
 
-  const recordMarker = useCallback((label: string, details?: Record<string, unknown>) => {
-    recorderRef.current.recordMarker(label, details);
-  }, []);
+  const recordMarker = useCallback(
+    (label: string, details?: Record<string, unknown>) => {
+      if (recorderRef.current.isRecording) {
+        recorderRef.current.recordMarker(label, details);
+      } else if (rawLogListenersRef.current.size > 0) {
+        const nowMs = Date.now();
+        const rec: SessionMarkerRecord = {
+          v: 1,
+          type: 'marker',
+          tsMs: nowMs,
+          elapsedMs: Math.max(0, nowMs - rawStreamStartedMsRef.current),
+          label,
+          ...(details && Object.keys(details).length > 0 ? { details } : {}),
+        };
+        emitRawLogLine(JSON.stringify(rec));
+      }
+    },
+    [emitRawLogLine],
+  );
 
-  const recordExternalBleEvent = useCallback((entry: BleGattLogEntry) => {
-    if (!recorderRef.current.isRecording) return;
-    recorderRef.current.recordBleEvent(
-      {
+  const recordExternalBleEvent = useCallback(
+    (entry: BleGattLogEntry) => {
+      const bleEvent = {
         dir: entry.direction,
         serviceUuid: entry.serviceUuid,
         charUuid: entry.charUuid,
         hex: formatHexBytes(entry.data),
         decoded: entry.decoded,
         note: entry.note,
-      },
-      entry.timestampMs,
-    );
-  }, []);
+      };
+      if (recorderRef.current.isRecording) {
+        recorderRef.current.recordBleEvent(bleEvent, entry.timestampMs);
+      } else if (rawLogListenersRef.current.size > 0) {
+        emitRawLogLine(
+          JSON.stringify(
+            buildBleEventRecord(bleEvent, entry.timestampMs, rawStreamStartedMsRef.current),
+          ),
+        );
+      }
+    },
+    [emitRawLogLine],
+  );
 
   const setExternalPowerMeter = useCallback(
     (pm: DeviceRef | null) => {
@@ -1258,11 +1346,11 @@ export function useBleFtmsDevice() {
       const changed =
         prev?.deviceId !== pm?.deviceId || prev?.deviceType !== pm?.deviceType;
       externalPowerMeterRef.current = pm;
-      if (changed && recorderRef.current.isRecording) {
-        recorderRef.current.recordMeta(getSessionMetadata());
+      if (changed) {
+        emitMetaIfActive();
       }
     },
-    [getSessionMetadata],
+    [emitMetaIfActive],
   );
 
   const connect = useCallback(async () => {
@@ -2238,6 +2326,8 @@ export function useBleFtmsDevice() {
     startRecording,
     stopRecording,
     recordMarker,
+    subscribeRawLogLine,
+    getSessionMetadata,
     recordExternalBleEvent,
     setExternalPowerMeter,
     statusMessage,
