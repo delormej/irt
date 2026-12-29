@@ -42,7 +42,7 @@ trap cleanup EXIT
 rm -rf "${VENDOR_DIR}"
 mkdir -p "${VENDOR_DIR}/cli_src/irt_cli"
 
-pip install \
+python3 -m pip install \
   --target "${VENDOR_DIR}" \
   --platform manylinux_2_28_x86_64 \
   --platform manylinux2014_x86_64 \
@@ -56,7 +56,7 @@ cp "${REPO_ROOT}/cli/src/irt_cli/__init__.py" "${VENDOR_DIR}/cli_src/irt_cli/__i
 cp -R "${REPO_ROOT}/cli/src/irt_cli/model" "${VENDOR_DIR}/cli_src/irt_cli/model"
 
 # Use semicolon delimiter so comma-separated IRT_ALLOWED_ORIGINS is preserved verbatim.
-gcloud alpha run deploy "${SERVICE_NAME}" \
+CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${SERVICE_NAME}" \
   --quiet \
   --project="${PROJECT_ID}" \
   --billing-project="${BILLING_PROJECT}" \
