@@ -2933,13 +2933,6 @@ export function App() {
                   )}
                 </section>
               )}
-
-              <GearSetupCard
-                config={gear.gearConfig}
-                measuredWheelMm={gear.gearEstimate?.measuredWheelCircumferenceMm ?? null}
-                calibrationSamples={gear.gearEstimate?.stats.calibrationSampleCount ?? 0}
-                onChange={gear.setGearConfig}
-              />
             </div>
           ) : activeTab === 'ride' ? (
             <RideView
@@ -5038,7 +5031,16 @@ export function App() {
                 onClose={() => setShowSettingsRef(false)}
               />
 
-              {/* 4. Power Controls (Battery Charger & Deep Sleep) */}
+              {/* 4. Gearing Setup (local browser config for Gear Ratio & Shift Stats) */}
+              <GearSetupCard
+                className="md-span-2"
+                config={gear.gearConfig}
+                measuredWheelMm={gear.gearEstimate?.measuredWheelCircumferenceMm ?? null}
+                calibrationSamples={gear.gearEstimate?.stats.calibrationSampleCount ?? 0}
+                onChange={gear.setGearConfig}
+              />
+
+              {/* 5. Power Controls (Battery Charger & Deep Sleep) */}
               {caps.canPowerControl ? (
                 <section className="md-card md-span-2" aria-label="Power Controls">
                   <div className="md-card-header">
@@ -5195,7 +5197,7 @@ export function App() {
                 </div>
               )}
 
-              {/* 5. Advanced Debug (collapsed by default) */}
+              {/* 6. Advanced Debug (collapsed by default) */}
               {caps.canPowerControl ? (
                 <section className="md-card md-span-2">
                   <details>
@@ -5255,7 +5257,7 @@ export function App() {
                 </section>
               )}
 
-              {/* 6. Raw Packet / BLE GATT Log (collapsed by default) */}
+              {/* 7. Raw Packet / BLE GATT Log (collapsed by default) */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
                   <button

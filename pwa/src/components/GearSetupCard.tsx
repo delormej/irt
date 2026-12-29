@@ -12,6 +12,7 @@ interface GearSetupCardProps {
   measuredWheelMm: number | null;
   calibrationSamples: number;
   onChange: (next: GearConfig) => void;
+  className?: string;
 }
 
 function sameTeeth(a: readonly number[], b: readonly number[]): boolean {
@@ -26,6 +27,7 @@ export function GearSetupCard({
   measuredWheelMm,
   calibrationSamples,
   onChange,
+  className,
 }: GearSetupCardProps) {
   const [ringsText, setRingsText] = useState(config.chainrings.join('/'));
   const [cassetteText, setCassetteText] = useState(config.cassette.join(', '));
@@ -69,7 +71,7 @@ export function GearSetupCard({
   };
 
   return (
-    <section className="md-card">
+    <section className={className ? `md-card ${className}` : 'md-card'}>
       <div className="md-card-header">
         <div className="md-card-title-group">
           <span className="md-card-icon">
