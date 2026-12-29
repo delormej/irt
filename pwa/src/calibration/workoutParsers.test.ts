@@ -162,10 +162,10 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
   it('matches exact step counts and durations for erg_pm_paired_check.json', async () => {
     const ergRaw = await readRepoFile('public/workouts/erg_pm_paired_check.json');
     const erg = parseWorkoutJson(ergRaw, { sourceFormat: 'shipped' });
-    expect(erg.steps).toHaveLength(4);
-    expect(erg.estimatedMinutes).toBe(6);
-    expect(erg.steps.map((s) => s.targetPowerW)).toEqual([150, 220, 275, 140]);
-    expect(erg.steps.every((s) => s.durationSec === 90)).toBe(true);
+    expect(erg.steps).toHaveLength(26);
+    expect(erg.estimatedMinutes).toBe(55);
+    expect(erg.steps.slice(1, 5).map((s) => s.targetPowerW)).toEqual([150, 220, 275, 140]);
+    expect(erg.steps.slice(1, 5).every((s) => s.durationSec === 90)).toBe(true);
     expect(erg.defaults).toEqual({ standaloneRollerPm: false, autoRecordAntLog: true });
   });
 

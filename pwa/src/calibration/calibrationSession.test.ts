@@ -94,7 +94,7 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     for (const proto of loadAllShippedProtocols()) {
       if (proto.id === 'erg_pm_paired_check') {
         expect(proto.steps[0].phase).toBe('erg');
-        expect(proto.steps[0].targetPowerW).toBe(150);
+        expect(proto.steps[0].durationSec).toBe(600);
         continue;
       }
       expect(proto.steps[0].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);
