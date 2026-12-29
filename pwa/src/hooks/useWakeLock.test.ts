@@ -216,6 +216,25 @@ describe('shouldHoldWakeLock', () => {
     ).toBe(true);
   });
 
+  it('holds wake lock while a calibration workout is running off the calibration tab', () => {
+    expect(
+      shouldHoldWakeLock({
+        activeTab: 'bench',
+        dfuFlashing: false,
+        spinDownStage: 'idle',
+        calibrationRunning: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHoldWakeLock({
+        activeTab: 'bench',
+        dfuFlashing: false,
+        spinDownStage: 'idle',
+        calibrationRunning: false,
+      }),
+    ).toBe(false);
+  });
+
   it('holds wake lock during active spin-down calibration stages even off the calibration tab', () => {
     for (const stage of ['starting', 'warmup', 'accel', 'coast'] as const) {
       expect(

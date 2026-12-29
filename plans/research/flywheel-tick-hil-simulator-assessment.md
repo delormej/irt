@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-21  
 **Host OS Checked:** Omarchy Linux (`7.3.6-17-omarchy`, `x86_64`)  
-**Status:** Research complete — **open question: identify exact Raspberry Pi model (~12 yrs old)**  
+**Status:** Research complete — **Pi model confirmed: Raspberry Pi 1 Model B** → promoted to [Phase 21 — Pi 1B HIL Ride-Replay Rig](../phases/phase-21-pi1b-hil-ride-replay.md)  
 **Recommendation:** Use the **Raspberry Pi** as a dual-pin HIL rig (simultaneous `PIN_FLYWHEEL` tick generation + `PIN_SERVO_SIGNAL` PWM pulse-width capture), keep the **PCSU200** as a scope if electrical waveform inspection is needed, and keep the **PL2303 USB-serial cable** only as a quick tick-only fallback after metering its voltage and pinout.
 
 ---
@@ -24,7 +24,7 @@ Evaluate already-owned bench hardware to:
 | :--- | :--- | :--- | :--- | :--- |
 | **Velleman PCSU200** | No (Windows-only SDK/DLL) | Limited (USB jitter on freq updates; fixed looping AWG buffer) | Best used as a 2-ch **scope** (manual/VM) | Closed USB protocol; needs Windows VM + USB passthrough; bipolar `±5 V` output with no specified DC offset |
 | **Prolific PL2303 Cable** (`067b:2303`, `/dev/ttyUSB0`) | Yes (`pl2303` kernel driver + Python stdlib `TIOCSBRK`/`TIOCCBRK`) | Possible (`~0.5–1 ms` USB jitter); steady speeds cleaner via low-baud bytes | **No** for accurate µs measurement (only `~3–4` coarse steps at `4000 baud` *with* external inverter) | Generic descriptor hides TTL `3.3 V` vs `5 V` vs RS-232 `±V` & non-standard `orange` wire; `uucp` permission needed |
-| **Raspberry Pi** *(model TBD, ~12 yrs old)* | Yes (native Linux + SSH / `pigpiod` TCP) | **Yes** — DMA µs timing on Pi Zero/1/2/3/4 (`pigpio`) | **Yes** — `±5 µs` (`±1–2 µs` tuned) edge capture on `PIN_SERVO_SIGNAL` | Need to confirm exact model, header pinout, OS, and boot health |
+| **Raspberry Pi 1 Model B** *(confirmed)* | Yes (native Linux + SSH / `pigpiod` TCP) | **Yes** — DMA µs timing (`pigpio`) | **Yes** — `±5 µs` (`±1–2 µs` tuned) edge capture on `PIN_SERVO_SIGNAL` | 26-pin header (use rev-independent `GPIO 17`/`18`); confirm rev 1 (256 MB) vs rev 2 (512 MB) & 32-bit `armhf` OS |
 | **Raspberry Pi Pico / RP2040** *(not currently owned, ~$5 fallback)* | Yes (`/dev/ttyACM*` serial) | **Yes** — deterministic sub-µs PIO | **Yes** — deterministic sub-µs PIO | New purchase (~$5), though easiest single-USB-cable option if the old Pi is dead/missing parts |
 
 ---
@@ -143,7 +143,7 @@ Observed directly on this host:
 
 - **Why it wins:** Native **`3.3 V` GPIO**, **two independent pins** (tick output + PWM capture simultaneously), native Linux control over SSH/TCP, no Windows VM, no USB serial frame jitter, and no inverter hack.
 - **Software stack by Pi generation:**
-  - **Pi Zero / 1 / 2 / 3 / 4 *(most likely if ~12 yrs old — see Open Questions)*:** **`pigpio`** (`pigpiod` + Python `pigpio` client, supports remote TCP control straight from this workstation). Uses **hardware DMA pacing** (`5 µs` default, configurable down to `1–2 µs`), unaffected by Linux scheduler jitter:
+  - **Pi Zero / 1 / 2 / 3 / 4 *(includes confirmed Pi 1 Model B)*:** **`pigpio`** (`pigpiod` + Python `pigpio` client, supports remote TCP control straight from this workstation). Uses **hardware DMA pacing** (`5 µs` default, configurable down to `1–2 µs`), unaffected by Linux scheduler jitter:
     - `PIN_FLYWHEEL`: `wave_add_generic` / `wave_chain` for exact µs-timed variable-period pulse trains (and double-buffered endless replay).
     - `PIN_SERVO_SIGNAL`: DMA-timestamped rising/falling edge callbacks capturing every pulse width in each `500 ms` burst to `±5 µs` (`±1–2 µs` tuned).
   - **Pi 5 *(RP1 chip; `pigpio` unsupported)*:** `libgpiod` v2 (`gpiod`) interrupt timestamps (`ns` resolution, `~5–20 µs` practical accuracy) for `PIN_SERVO_SIGNAL`, plus `time.clock_nanosleep` (or RP1 PIO) for `17–174 Hz` ticks (`~50–100 µs` jitter — still far cleaner than the firmware's `488 µs` `2048 Hz` clock).
@@ -157,17 +157,13 @@ Observed directly on this host:
 
 ## Open Questions
 
-1. **Which Raspberry Pi model is it?** *(Outstanding — ~12 years old, so roughly ~2014 era: likely **Pi 1 Model B+**, **Pi 1 Model A+**, earlier **Pi 1 Model B (26-pin header)**, or an early **Pi 2 Model B (2015)**.)*
-   - All Pi 1 / Pi 2 boards use BCM2835/BCM2836 and **support `pigpio`**, though note:
-     - **Pi 1 (ARMv6)** requires **32-bit Raspberry Pi OS (`armhf`)** — 64-bit (`arm64`) images will not boot on it.
-     - Early **Pi 1 Model B (rev 1/2)** has a **26-pin** header instead of 40-pin (still plenty of GPIOs; pin numbers must match the revision).
-   - Once found and powered on, run:
+1. **Pi 1 Model B revision/RAM:** Confirmed model is **Raspberry Pi 1 Model B** (26-pin P1 header, BCM2835 ARMv6, requires 32-bit `armhf` Raspberry Pi OS Lite). Still confirm rev 1 (`256 MB`) vs rev 2 (`512 MB`) and boot/OS card health — see [Phase 21](../phases/phase-21-pi1b-hil-ride-replay.md):
      ```bash
      cat /proc/device-tree/model; echo
      cat /proc/cpuinfo | grep -E 'Hardware|Revision|Model'
      ```
      (Or check the white silkscreen printed on the PCB.)
-2. **Board power/logic rail check:** Confirm exact `VDD` on the e-Motion board and whether the chosen `PIN_SERVO_SIGNAL` test point is `3.0–3.3 V` logic or level-shifted (`5 V`+) before wiring to the Pi.
+2. **Board power/logic rail check (resolved from `IRT BIKE REV B.pdf`):** `VCC_33V = 3.3 V` (`U1 TPS76933DBV`), `SWPWR = 5.8 V` (`U3 TPS62130RG`, switched by `Q3 FDN302P`). `WHEEL` (`J4-4` / `TP9` → `U5 P0.00`) is pulled up to **`3.3 V`** via `R20 = 10 kΩ`; `SERVO` (`J5-1` Orange / `TP10` → `U5 P0.01`) is direct **`3.3 V`** nRF51 logic (no level shifter). **Never connect `J5-2` Red / `TP12` or `J4-3` Orange (`SWPWR` = `5.8 V`) to the Pi.** ANT+ stick confirmed via `lsusb`: **`0fcf:1009` (ANTUSB-m)**.
 3. **Optional — if checking the PL2303 cable in the meantime:**
    - Multimeter voltage check on `Black` vs `Green`, `Orange`, `White`.
    - `sudo usermod -aG uucp "$USER"` (and re-login / `newgrp uucp`).

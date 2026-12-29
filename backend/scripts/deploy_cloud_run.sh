@@ -67,11 +67,16 @@ cp -R "${REPO_ROOT}/cli/src/irt_cli/model" "${VENDOR_DIR}/cli_src/irt_cli/model"
 )
 cp -R "${REPO_ROOT}/pwa/dist" "${PWA_STAGE_DIR}"
 
+BILLING_ARGS=()
+if [[ -n "${BILLING_PROJECT}" ]]; then
+  BILLING_ARGS=(--billing-project="${BILLING_PROJECT}")
+fi
+
 # Use semicolon delimiter so comma-separated IRT_ALLOWED_ORIGINS is preserved verbatim.
 CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${SERVICE_NAME}" \
   --quiet \
   --project="${PROJECT_ID}" \
-  --billing-project="${BILLING_PROJECT}" \
+  "${BILLING_ARGS[@]}" \
   --region="${REGION}" \
   --source="${BACKEND_DIR}" \
   --no-build \
@@ -91,7 +96,7 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${SERVICE_NAME}"
 SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" \
   --quiet \
   --project="${PROJECT_ID}" \
-  --billing-project="${BILLING_PROJECT}" \
+  "${BILLING_ARGS[@]}" \
   --region="${REGION}" \
   --format='value(status.url)')"
 

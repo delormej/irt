@@ -161,14 +161,21 @@ Origin `(0, 0)` = bottom-left corner of the PCB **when looking at the back side 
   - `1300`: **`-32.0°`** → `[112.4, 21.5]`
   - `1400`: **`-38.2°`** → `[110.2, 18.4]`
   - **`2000` (`MAGNET_POSITION_OFF`, parked):** **`-103.8°`** → `[73.9, 5.9]` (disc bounds `X = [54.2, 93.6]`, `Y = [-13.8, 25.6]`, **`~18.4 mm`** clear of `Frame_Mid`!).
-- Note: Firmware Rev B cuts servo/sensor power via `SWPWR` (`J5`).
+- **Rev B schematic wiring (`IRT BIKE REV B.pdf`, May 2014):**
+  - `J5-1` **Orange (`SERVO`, `TP10`):** Direct **`3.3 V`** CMOS output from `U5` (`N548M8CB`, `P0.01`) — no level shifter.
+  - `J5-2` **Red (`POWER`, `TP12`):** **`SWPWR` = `5.8 V`** switched (from `U3` `TPS62130RG` via `Q3` `FDN302P`). Firmware Rev B cuts servo/sensor power via `EN_SERVO_PWR` → `SWPWR`.
+  - `J5-3` **Brown (`GND`):** Ground.
 
 ### Optical Speed Sensor — TT Electronics / OPTEK `OPB741WZ` ([`plate-both-sides.jpg`](plate-both-sides.jpg))
 
 - **Type:** Focused reflective object sensor (935 nm IR LED + NPN phototransistor, blue polysulfone dust windows).
 - **Optimal sensing distance (Datasheet):** `0.150 in` (`3.81 mm`) from reflective white stripes on the flywheel rim (`OPB741-47181.pdf`).
 - **Housing cross-section (Datasheet, Style B):** `17.78 × 5.08 × 15.24 mm` (plus wire exit & side mounting bracket/screws in the unit shown).
-- **Wiring:** 26 AWG flying leads — Orange (LED anode), Green (LED cathode), Blue (emitter), White (collector/signal).
+- **Wiring (`J4`, `DF3A-4P`, 26 AWG flying leads — verified in `IRT BIKE REV B.pdf`):**
+  - `J4-1` **Blue (`EMITTER`):** `GND`.
+  - `J4-2` **Green (`LED CATHODE`):** `GND`.
+  - `J4-3` **Orange (`LED ANODE`):** `LEDPWR` = **`SWPWR` (`5.8 V`)** through **`R21 = 280 Ω`**.
+  - `J4-4` **White (`COLLECTOR`, `TP9`):** `WHEEL` signal → **`U5` `P0.00`**, pulled up to **`VCC_33V` (`3.3 V`, `U1` `TPS76933DBV`)** via **`R20 = 10 kΩ`** (active-LOW on reflective stripe).
 
 ### Flywheel / Eddy-Current Drum ([`big-case-mounted.jpg`](big-case-mounted.jpg))
 

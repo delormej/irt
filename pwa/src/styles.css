@@ -703,6 +703,37 @@ a:hover {
   background: var(--md-sys-color-surface);
 }
 
+.md-ride-cockpit:fullscreen .md-cal-session-card,
+.md-ride-cockpit.is-fullscreen .md-cal-session-card {
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  gap: 8px;
+  border-radius: var(--md-sys-shape-corner-large);
+  box-shadow: none;
+}
+
+.md-ride-cockpit:fullscreen .md-cal-hero,
+.md-ride-cockpit.is-fullscreen .md-cal-hero {
+  padding: 14px 16px;
+  gap: 8px;
+}
+
+.md-ride-cockpit:fullscreen .md-cal-step-stat,
+.md-ride-cockpit.is-fullscreen .md-cal-step-stat {
+  padding: 8px 14px;
+  min-width: 118px;
+}
+
+.md-ride-cockpit:fullscreen .md-cal-step-stat-value,
+.md-ride-cockpit.is-fullscreen .md-cal-step-stat-value {
+  font-size: clamp(1.5rem, 3.6vw, 2.4rem);
+}
+
+.md-ride-cockpit:fullscreen .md-cal-hero-description,
+.md-ride-cockpit.is-fullscreen .md-cal-hero-description {
+  font-size: clamp(1rem, 2.2vw, 1.45rem);
+}
+
 .md-ride-cockpit:fullscreen .md-ride-hero-section,
 .md-ride-cockpit.is-fullscreen .md-ride-hero-section {
   flex: 0 0 auto;
@@ -2845,6 +2876,104 @@ fieldset.md-field-group:disabled {
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;
+}
+
+.md-cal-mono {
+  font-family: var(--md-ref-typeface-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-cal-step-metrics {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: center;
+  gap: 12px 18px;
+  margin-top: 2px;
+}
+
+.md-cal-step-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 22px;
+  min-width: 150px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 64%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+
+.md-cal-step-stat.band-ok {
+  background: var(--md-ext-color-success);
+  color: var(--md-ext-color-on-success);
+}
+
+.md-cal-step-stat.band-warn {
+  background: var(--md-ext-color-warning);
+  color: var(--md-ext-color-on-warning);
+}
+
+.md-cal-step-stat-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.82;
+}
+
+.md-cal-step-stat-value {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.md-cal-step-stat-hint {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.md-cal-hero-description {
+  font-size: clamp(1.25rem, 3vw, 2rem);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  max-width: 56ch;
+}
+
+.md-cal-upnext-metrics {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 26px;
+  min-width: 0;
+}
+
+.md-cal-upnext-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.md-cal-upnext-stat-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  opacity: 0.72;
+}
+
+.md-cal-upnext-stat-value {
+  font-size: clamp(1.1rem, 2.3vw, 1.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 
 .md-cal-hero-sub {
@@ -5056,6 +5185,41 @@ fieldset.md-field-group:disabled {
   .md-cal-session-card .md-cal-hero-phase {
     font-size: 0.68rem;
     line-height: 1.15;
+  }
+
+  .md-cal-session-card .md-cal-step-metrics {
+    gap: 6px 8px;
+  }
+
+  .md-cal-session-card .md-cal-step-stat {
+    padding: 5px 10px;
+    min-width: 90px;
+    gap: 2px;
+  }
+
+  .md-cal-session-card .md-cal-step-stat-label {
+    font-size: 0.62rem;
+  }
+
+  .md-cal-session-card .md-cal-step-stat-value {
+    font-size: clamp(1.2rem, 2.8vw, 1.7rem);
+  }
+
+  .md-cal-session-card .md-cal-hero-description {
+    font-size: clamp(0.9rem, 2vw, 1.15rem);
+    line-height: 1.15;
+  }
+
+  .md-cal-session-card .md-cal-upnext-metrics {
+    gap: 4px 14px;
+  }
+
+  .md-cal-session-card .md-cal-upnext-stat-label {
+    font-size: 0.58rem;
+  }
+
+  .md-cal-session-card .md-cal-upnext-stat-value {
+    font-size: 0.85rem;
   }
 
   .md-cal-session-card .md-cal-hero-instruction {

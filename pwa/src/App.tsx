@@ -106,11 +106,17 @@ import { LedReferenceModal } from './components/LedReferenceCard';
 import {
   RIDER_SIZE_PRESETS,
   RideView,
+  RideViewProps,
   SURFACE_PRESETS,
   formatRiderWindCoeff,
   resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
+import {
+  getCurrentStep as getCalibrationCurrentStep,
+  getStepRemainingSec as getCalibrationStepRemainingSec,
+} from './calibration/calibrationSession';
+import { useCalibrationSession } from './hooks/useCalibrationSession';
 import { GearSetupCard } from './components/GearSetupCard';
 import { useGearEstimator } from './hooks/useGearEstimator';
 import { normalizeGearConfig } from './model/gearConfigStorage';
@@ -562,11 +568,53 @@ export function App() {
   const [selectedAssetName, setSelectedAssetName] = useState('');
   const webBleSupported = trainer.webBleSupported || isWebBluetoothSupported();
 
+  const calibration = useCalibrationSession({
+    transportMode: trainer.transportMode,
+    canMoveServo: caps.canMoveServo,
+    canReadWriteSettings: caps.canReadWriteSettings,
+    bleFtmsSupported: !isBleMode || ble.ftmsSupported,
+    bleHasControl: !isBleMode || ble.hasControl,
+    activeDevice: trainer.activeDevice,
+    connectionState: trainer.deviceConnectionState,
+    powerMeterTelemetry: trainer.powerMeterTelemetry,
+    recording: trainer.recording,
+    extraInfo: trainer.extraInfo,
+    telemetry: trainer.telemetry,
+    fecPowerAdjust: caps.canReadWriteSettings ? trainer.fecPowerAdjust : null,
+    onMoveServo: async (pos) => {
+      if (caps.canMoveServo) {
+        setTrainerMode('resistance');
+        setServoInput(pos);
+        await trainer.moveServo(pos);
+      }
+    },
+    onSetTargetPower: async (watts) => {
+      setTrainerMode(watts === 0 && isBleMode && !caps.canMoveServo ? 'standard' : 'erg');
+      setPowerInput(String(watts));
+      await trainer.setTargetPower(watts);
+    },
+    onSetTrackResistance: async (gradePct) => {
+      setTrainerMode('simulation');
+      setGradeInput(String(gradePct));
+      await trainer.setTrackResistance(gradePct);
+    },
+    onSetBasicResistance: async (basicPct) => {
+      setTrainerMode('resistance');
+      setResInput(String(basicPct));
+      await trainer.setBasicResistance(basicPct);
+    },
+    onWritePowerAdjust: caps.canReadWriteSettings ? trainer.writeFecPowerAdjust : undefined,
+    onStartRecording: () => trainer.startRecording(false),
+    onStopRecording: trainer.stopRecording,
+    onRecordMarker: trainer.recordMarker,
+  });
+
   const wakeLock = useWakeLock(
     shouldHoldWakeLock({
       activeTab,
       dfuFlashing,
       spinDownStage: trainer.spinDownStage,
+      calibrationRunning: calibration.session.status === 'running',
     }),
   );
 
@@ -1328,6 +1376,109 @@ export function App() {
     </div>
   );
 
+  const rideViewProps: Omit<RideViewProps, 'headerBanner'> = {
+    transportMode: trainer.transportMode,
+    activeDevice: trainer.activeDevice,
+    connectionState: trainer.deviceConnectionState,
+    powerMeterDevice: trainer.powerMeterDevice,
+    powerMeterConnectionState: trainer.powerMeterConnectionState,
+    powerMeterTelemetry: trainer.powerMeterTelemetry,
+    powerMeterLabel: isBleMode ? (blePm.deviceName ?? undefined) : undefined,
+    busy: trainer.busy,
+    screenAwake: wakeLock.active,
+    extraInfo: trainer.extraInfo,
+    telemetry: trainer.telemetry,
+    rideSamples: trainer.rideSamples,
+    rideStats: trainer.rideStats,
+    trainerMode: liveRollerMode,
+    ergTargetW: trainer.ergTargetW,
+    hasExtraInfo: caps.hasExtraInfo,
+    canMoveServo: caps.canMoveServo,
+    draftingSupported: caps.canControlDrafting,
+    canControlErg: caps.canControlErg,
+    canControlSim: caps.canControlSim,
+    canControlBasicResistance: caps.canControlBasicResistance,
+    canControlPauseResume: caps.canControlPauseResume,
+    trainerPaused: trainer.trainerPaused,
+    supportsNativePause: caps.supportsNativePause,
+    bleFtmsSupported: !isBleMode || ble.ftmsSupported,
+    bleHasControl: !isBleMode || ble.hasControl,
+    ergWatts: Number(powerInput) || 0,
+    gradePct: Number(gradeInput) || 0,
+    basicPct: Number(resInput) || 0,
+    speedUnit,
+    crrInput,
+    windCoeffInput,
+    windSpeedInput,
+    draftingInput,
+    aeroBike,
+    windSupported,
+    calibrationActive: isSpinDownActive,
+    onErgWattsChange: (w) => setPowerInput(String(w)),
+    onGradePctChange: (g) => setGradeInput(String(g)),
+    onBasicPctChange: (p) => setResInput(String(p)),
+    onCrrInputChange: setCrrInput,
+    onWindCoeffInputChange: setWindCoeffInput,
+    onWindSpeedInputChange: setWindSpeedInput,
+    onDraftingInputChange: setDraftingInput,
+    onAeroBikeChange: setAeroBike,
+    onResetRide: () => {
+      trainer.resetRide();
+      gear.resetGearStats();
+    },
+    onSetTargetPower: async (w) => {
+      setTrainerMode(w === 0 && isBleMode ? 'standard' : 'erg');
+      setPowerInput(String(w));
+      await trainer.setTargetPower(w).catch(() => {});
+    },
+    onSetTrackResistance: async (g, crr) => {
+      setTrainerMode('simulation');
+      setGradeInput(String(g));
+      if (crr !== undefined) setCrrInput(crr.toFixed(4));
+      await trainer.setTrackResistance(g, crr).catch(() => {});
+    },
+    onSetSimulation: async (opts) => {
+      setTrainerMode('simulation');
+      setGradeInput(String(opts.gradePct));
+      await trainer.setSimulation(opts).catch(() => {});
+    },
+    onSetBasicResistance: async (p) => {
+      setTrainerMode('resistance');
+      setResInput(String(p));
+      await trainer.setBasicResistance(p).catch(() => {});
+    },
+    onMoveServo: async (pos) => {
+      setTrainerMode('resistance');
+      setServoInput(pos);
+      await trainer.moveServo(pos).catch(() => {});
+    },
+    onPauseTrainer: () => void trainer.pauseTrainer().catch(() => {}),
+    onResumeTrainer: () => void trainer.startOrResume().catch(() => {}),
+    onRequestBleControl: () => void ble.requestControl().catch(() => {}),
+    gearConfig: gear.gearConfig,
+    gearEstimate: gear.gearEstimate,
+    gearCanExportCsv: gear.csvSampleCount > 0,
+    onExportGearCsv: gear.exportGearCsv,
+    cloudStreaming: cloud.isStreaming,
+    cloudAnalysis: cloud.latestSnapshot,
+    recording: trainer.recording,
+    onSendMarker: (label, details) => {
+      trainer.recordMarker(label, details);
+      cloud.sendMarker(label, details);
+    },
+  };
+
+  const isCalibrationLabAlwaysShown = isBleMode && !caps.canMoveServo && !caps.canSkipWarmup;
+  const isCalibrationLabVisible =
+    activeTab === 'calibration' &&
+    (isCalibrationLabAlwaysShown || (showAdvancedCalibration && calibrationLabOpen));
+  const bgCalStep = getCalibrationCurrentStep(calibration.session);
+  const bgCalRemainingSec = getCalibrationStepRemainingSec(calibration.session);
+  const bgCalRemainingLabel =
+    bgCalRemainingSec !== null
+      ? `${String(Math.floor(Math.max(0, Math.ceil(bgCalRemainingSec)) / 60)).padStart(2, '0')}:${String(Math.max(0, Math.ceil(bgCalRemainingSec)) % 60).padStart(2, '0')}`
+      : null;
+
   const bleModeTargetSummary = (() => {
     if (!trainer.isConnected) return '—';
     const modeLabel = trainer.trainerMode ? BLE_TRAINER_MODE_LABELS[trainer.trainerMode] : 'Ready';
@@ -1728,6 +1879,54 @@ export function App() {
         </header>
 
         <main className="md-content">
+          {calibration.isSessionActive && !isCalibrationLabVisible && (
+            <div className="md-banner info" role="status" aria-live="polite">
+              <span className="md-banner-icon">
+                <ScienceIcon size={18} />
+              </span>
+              <span>
+                <strong>
+                  {calibration.session.status === 'paused' ? 'Workout paused' : 'Workout running'}:
+                </strong>{' '}
+                {calibration.session.protocol.shortName}
+                {bgCalStep ? ` · ${bgCalStep.title}` : ''}
+                {bgCalRemainingLabel ? ` · ${bgCalRemainingLabel}` : ''}
+              </span>
+              <div className="md-banner-actions">
+                <button
+                  type="button"
+                  className="md-btn md-btn-tonal sm"
+                  onClick={calibration.handlePauseResume}
+                >
+                  {calibration.session.status === 'running' ? (
+                    <>
+                      <PauseIcon size={15} />
+                      Pause
+                    </>
+                  ) : (
+                    <>
+                      <PlayIcon size={15} />
+                      Resume
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="md-btn md-btn-filled sm"
+                  onClick={() => {
+                    setActiveTab('calibration');
+                    if (!isCalibrationLabAlwaysShown) {
+                      setShowAdvancedCalibration(true);
+                      setCalibrationLabOpen(true);
+                    }
+                  }}
+                >
+                  Open Lab
+                </button>
+              </div>
+            </div>
+          )}
+
           {(isBleMode || ant.stickConnected) && trainer.error && (
             <div className="md-banner error" role="alert">
               <span className="md-banner-icon">
@@ -2811,14 +3010,14 @@ export function App() {
                 onWriteGapOffset={(offset) => trainer.writeFecGapOffset(offset)}
               />
 
-              {isBleMode && !caps.canMoveServo && !caps.canSkipWarmup ? (
+              {isCalibrationLabAlwaysShown ? (
                 <CalibrationLabView
+                  calibration={calibration}
+                  rideViewProps={rideViewProps}
                   transportMode={trainer.transportMode}
                   canMoveServo={caps.canMoveServo}
                   hasExtraInfo={caps.hasExtraInfo}
                   canReadWriteSettings={caps.canReadWriteSettings}
-                  bleFtmsSupported={!isBleMode || ble.ftmsSupported}
-                  bleHasControl={!isBleMode || ble.hasControl}
                   activeDevice={trainer.activeDevice}
                   connectionState={trainer.deviceConnectionState}
                   powerMeterDevice={trainer.powerMeterDevice}
@@ -2829,32 +3028,7 @@ export function App() {
                   recording={trainer.recording}
                   extraInfo={trainer.extraInfo}
                   telemetry={trainer.telemetry}
-                  fecPowerAdjust={null}
-                  onMoveServo={async (pos) => {
-                    if (caps.canMoveServo) {
-                      setTrainerMode('resistance');
-                      setServoInput(pos);
-                      await trainer.moveServo(pos);
-                    }
-                  }}
-                  onSetTargetPower={async (watts) => {
-                    setTrainerMode(watts === 0 ? 'standard' : 'erg');
-                    setPowerInput(String(watts));
-                    await trainer.setTargetPower(watts);
-                  }}
-                  onSetTrackResistance={async (gradePct) => {
-                    setTrainerMode('simulation');
-                    setGradeInput(String(gradePct));
-                    await trainer.setTrackResistance(gradePct);
-                  }}
-                  onSetBasicResistance={async (basicPct) => {
-                    setTrainerMode('resistance');
-                    setResInput(String(basicPct));
-                    await trainer.setBasicResistance(basicPct);
-                  }}
-                  onStartRecording={() => trainer.startRecording(false)}
                   onStopRecording={trainer.stopRecording}
-                  onRecordMarker={trainer.recordMarker}
                   onRequestBleControl={() => void ble.requestControl().catch(() => {})}
                   cloudConfigured={cloud.isConfigured}
                   cloudBusy={cloud.calBusy}
@@ -2956,12 +3130,12 @@ export function App() {
 
                       {calibrationLabOpen && (
                         <CalibrationLabView
+                          calibration={calibration}
+                          rideViewProps={rideViewProps}
                           transportMode={trainer.transportMode}
                           canMoveServo={caps.canMoveServo}
                           hasExtraInfo={caps.hasExtraInfo}
                           canReadWriteSettings={caps.canReadWriteSettings}
-                          bleFtmsSupported={!isBleMode || ble.ftmsSupported}
-                          bleHasControl={!isBleMode || ble.hasControl}
                           activeDevice={trainer.activeDevice}
                           connectionState={trainer.deviceConnectionState}
                           powerMeterDevice={trainer.powerMeterDevice}
@@ -2972,33 +3146,8 @@ export function App() {
                           recording={trainer.recording}
                           extraInfo={trainer.extraInfo}
                           telemetry={trainer.telemetry}
-                          fecPowerAdjust={trainer.fecPowerAdjust}
-                          onMoveServo={async (pos) => {
-                            setTrainerMode('resistance');
-                            setServoInput(pos);
-                            await trainer.moveServo(pos);
-                          }}
-                          onSetTargetPower={async (watts) => {
-                            setTrainerMode('erg');
-                            setPowerInput(String(watts));
-                            await trainer.setTargetPower(watts);
-                          }}
-                          onSetTrackResistance={async (gradePct) => {
-                            setTrainerMode('simulation');
-                            setGradeInput(String(gradePct));
-                            await trainer.setTrackResistance(gradePct);
-                          }}
-                          onSetBasicResistance={async (basicPct) => {
-                            setTrainerMode('resistance');
-                            setResInput(String(basicPct));
-                            await trainer.setBasicResistance(basicPct);
-                          }}
-                          onWritePowerAdjust={
-                            caps.canReadWriteSettings ? trainer.writeFecPowerAdjust : undefined
-                          }
-                          onStartRecording={() => trainer.startRecording(false)}
+                          hasWritePowerAdjust={caps.canReadWriteSettings}
                           onStopRecording={trainer.stopRecording}
-                          onRecordMarker={trainer.recordMarker}
                           onRequestBleControl={() => void ble.requestControl().catch(() => {})}
                           cloudConfigured={cloud.isConfigured}
                           cloudBusy={cloud.calBusy}
@@ -3012,106 +3161,9 @@ export function App() {
                   )}
                 </section>
               )}
-
-              <GearSetupCard
-                config={gear.gearConfig}
-                measuredWheelMm={gear.gearEstimate?.measuredWheelCircumferenceMm ?? null}
-                calibrationSamples={gear.gearEstimate?.stats.calibrationSampleCount ?? 0}
-                onChange={gear.setGearConfig}
-              />
             </div>
           ) : activeTab === 'ride' ? (
-            <RideView
-              transportMode={trainer.transportMode}
-              activeDevice={trainer.activeDevice}
-              connectionState={trainer.deviceConnectionState}
-              powerMeterDevice={trainer.powerMeterDevice}
-              powerMeterConnectionState={trainer.powerMeterConnectionState}
-              powerMeterTelemetry={trainer.powerMeterTelemetry}
-              powerMeterLabel={isBleMode ? (blePm.deviceName ?? undefined) : undefined}
-              busy={trainer.busy}
-              screenAwake={wakeLock.active}
-              extraInfo={trainer.extraInfo}
-              telemetry={trainer.telemetry}
-              rideSamples={trainer.rideSamples}
-              rideStats={trainer.rideStats}
-              trainerMode={liveRollerMode}
-              ergTargetW={trainer.ergTargetW}
-              hasExtraInfo={caps.hasExtraInfo}
-              canMoveServo={caps.canMoveServo}
-              draftingSupported={caps.canControlDrafting}
-              canControlErg={caps.canControlErg}
-              canControlSim={caps.canControlSim}
-              canControlBasicResistance={caps.canControlBasicResistance}
-              canControlPauseResume={caps.canControlPauseResume}
-              trainerPaused={trainer.trainerPaused}
-              supportsNativePause={caps.supportsNativePause}
-              bleFtmsSupported={!isBleMode || ble.ftmsSupported}
-              bleHasControl={!isBleMode || ble.hasControl}
-              ergWatts={Number(powerInput) || 0}
-              gradePct={Number(gradeInput) || 0}
-              basicPct={Number(resInput) || 0}
-              speedUnit={speedUnit}
-              crrInput={crrInput}
-              windCoeffInput={windCoeffInput}
-              windSpeedInput={windSpeedInput}
-              draftingInput={draftingInput}
-              aeroBike={aeroBike}
-              windSupported={windSupported}
-              calibrationActive={isSpinDownActive}
-              onErgWattsChange={(w) => setPowerInput(String(w))}
-              onGradePctChange={(g) => setGradeInput(String(g))}
-              onBasicPctChange={(p) => setResInput(String(p))}
-              onCrrInputChange={setCrrInput}
-              onWindCoeffInputChange={setWindCoeffInput}
-              onWindSpeedInputChange={setWindSpeedInput}
-              onDraftingInputChange={setDraftingInput}
-              onAeroBikeChange={setAeroBike}
-              onResetRide={() => {
-                trainer.resetRide();
-                gear.resetGearStats();
-              }}
-              onSetTargetPower={async (w) => {
-                setTrainerMode(w === 0 && isBleMode ? 'standard' : 'erg');
-                setPowerInput(String(w));
-                await trainer.setTargetPower(w).catch(() => {});
-              }}
-              onSetTrackResistance={async (g, crr) => {
-                setTrainerMode('simulation');
-                setGradeInput(String(g));
-                if (crr !== undefined) setCrrInput(crr.toFixed(4));
-                await trainer.setTrackResistance(g, crr).catch(() => {});
-              }}
-              onSetSimulation={async (opts) => {
-                setTrainerMode('simulation');
-                setGradeInput(String(opts.gradePct));
-                await trainer.setSimulation(opts).catch(() => {});
-              }}
-              onSetBasicResistance={async (p) => {
-                setTrainerMode('resistance');
-                setResInput(String(p));
-                await trainer.setBasicResistance(p).catch(() => {});
-              }}
-              onMoveServo={async (pos) => {
-                setTrainerMode('resistance');
-                setServoInput(pos);
-                await trainer.moveServo(pos).catch(() => {});
-              }}
-              onPauseTrainer={() => void trainer.pauseTrainer().catch(() => {})}
-              onResumeTrainer={() => void trainer.startOrResume().catch(() => {})}
-              onRequestBleControl={() => void ble.requestControl().catch(() => {})}
-              gearConfig={gear.gearConfig}
-              gearEstimate={gear.gearEstimate}
-              gearCanExportCsv={gear.csvSampleCount > 0}
-              onExportGearCsv={gear.exportGearCsv}
-              cloudStreaming={cloud.isStreaming}
-              cloudAnalysis={cloud.latestSnapshot}
-              recording={trainer.recording}
-              onSendMarker={(label, details) => {
-                trainer.recordMarker(label, details);
-                cloud.sendMarker(label, details);
-              }}
-            />
+            <RideView {...rideViewProps} />
           ) : activeTab === 'explorer' ? (
             <ServoModelExplorerView
               activeDevice={trainer.activeDevice}
@@ -5113,6 +5165,26 @@ export function App() {
                         >
                           Write 0xF3
                         </button>
+                        <button
+                          type="button"
+                          className="md-btn md-btn-outlined sm"
+                          disabled={!fecPaCanWrite}
+                          title="Temporarily unpair the external power meter in RAM only (writes 0xFFFF with persist=false; restores on reboot)"
+                          onClick={() => {
+                            const minSpeedDeciMps = parseSpeedToDeciMps(pmMinSpeed, speedUnit);
+                            if (minSpeedDeciMps === undefined) return;
+                            void trainer.writeFecPowerAdjust({
+                              powerMeterId: 0xffff,
+                              adjustSeconds: Number(pmAdjustSec),
+                              averageSeconds: Number(pmAverageSec),
+                              servoSmoothingSteps: Number(pmSmoothing),
+                              minAdjustSpeedMps: minSpeedDeciMps,
+                              persist: false,
+                            });
+                          }}
+                        >
+                          Unpair (RAM)
+                        </button>
                       </div>
                     </fieldset>
                   </div>
@@ -5124,7 +5196,16 @@ export function App() {
                 onClose={() => setShowSettingsRef(false)}
               />
 
-              {/* 4. Power Controls (Battery Charger & Deep Sleep) */}
+              {/* 4. Gearing Setup (local browser config for Gear Ratio & Shift Stats) */}
+              <GearSetupCard
+                className="md-span-2"
+                config={gear.gearConfig}
+                measuredWheelMm={gear.gearEstimate?.measuredWheelCircumferenceMm ?? null}
+                calibrationSamples={gear.gearEstimate?.stats.calibrationSampleCount ?? 0}
+                onChange={gear.setGearConfig}
+              />
+
+              {/* 5. Power Controls (Battery Charger & Deep Sleep) */}
               {caps.canPowerControl ? (
                 <section className="md-card md-span-2" aria-label="Power Controls">
                   <div className="md-card-header">
@@ -5281,7 +5362,7 @@ export function App() {
                 </div>
               )}
 
-              {/* 5. Advanced Debug (collapsed by default) */}
+              {/* 6. Advanced Debug (collapsed by default) */}
               {caps.canPowerControl ? (
                 <section className="md-card md-span-2">
                   <details>
@@ -5341,7 +5422,7 @@ export function App() {
                 </section>
               )}
 
-              {/* 6. Raw Packet / BLE GATT Log (collapsed by default) */}
+              {/* 7. Raw Packet / BLE GATT Log (collapsed by default) */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
                   <button

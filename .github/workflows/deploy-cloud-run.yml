@@ -1,0 +1,126 @@
+name: Deploy IRT Cloud Run (API + PWA)
+
+on:
+  push:
+    branches: [feat/phase12-20-hosted-backend, master]
+    paths:
+      - 'backend/**'
+      - 'pwa/**'
+      - 'cli/src/irt_cli/model/**'
+      - '.github/workflows/deploy-cloud-run.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: cloud-run-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+
+      - name: Run backend tests
+        working-directory: backend
+        run: uv run pytest -v
+
+      - name: Run CLI tests
+        working-directory: cli
+        run: uv run pytest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Run PWA tests
+        working-directory: pwa
+        run: |
+          npm ci
+          npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+    steps:
+      - name: Check Workload Identity Federation configuration
+        id: wif
+        run: |
+          if [[ -n "${GCP_WIF_PROVIDER}" && -n "${GCP_DEPLOY_SA}" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Cloud Run deploy skipped"
+              echo ""
+              echo "Configure GitHub repository variables \`GCP_WIF_PROVIDER\` and \`GCP_DEPLOY_SA\` to enable keyless automated deployments via Workload Identity Federation."
+              echo "See [docs/cloud-backend-decisions.md](docs/cloud-backend-decisions.md#adr-008-automated-cloud-run-cicd-via-github-actions--wif) for exact setup commands."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.wif.outputs.configured == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: google-github-actions/auth@v2
+        if: steps.wif.outputs.configured == 'true'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.wif.outputs.configured == 'true'
+        with:
+          install_components: 'alpha'
+
+      - uses: actions/setup-python@v5
+        if: steps.wif.outputs.configured == 'true'
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        if: steps.wif.outputs.configured == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Install PWA dependencies
+        if: steps.wif.outputs.configured == 'true'
+        working-directory: pwa
+        run: npm ci
+
+      - name: Deploy irt-emotion-api to Cloud Run (us-west4)
+        if: steps.wif.outputs.configured == 'true'
+        env:
+          CLOUDSDK_CORE_INTERACTIVE_UX_STYLE: 'OFF'
+          PROJECT_ID: irt-emotion-cloud
+          BILLING_PROJECT: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./backend/scripts/deploy_cloud_run.sh
+
+      - name: Smoke-check live URL
+        if: steps.wif.outputs.configured == 'true'
+        run: |
+          curl -fsS --retry 3 --retry-delay 3 https://irt-emotion.cloud.run/ >/dev/null
+          {
+            echo "### Cloud Run deployed"
+            echo ""
+            echo "- URL: https://irt-emotion.cloud.run"
+            echo "- Service: \`irt-emotion-api\` (\`us-west4\`, project \`irt-emotion-cloud\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

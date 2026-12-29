@@ -192,6 +192,29 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
 
 ---
 
+## ADR-008: Automated Cloud Run CI/CD via GitHub Actions + WIF
+
+**Status:** Accepted  
+**Context:** Pushing updates to `backend/`, `pwa/`, or `cli/src/irt_cli/model/`, or publishing a new firmware release, should automatically test and redeploy `irt-emotion-api` (`https://irt-emotion.cloud.run`) without storing long-lived GCP service-account JSON keys in GitHub secrets.
+
+**Decision:**
+- Add [`.github/workflows/deploy-cloud-run.yml`](file:///home/antigravity/delormej/irt/.github/workflows/deploy-cloud-run.yml) triggering on:
+  - `push` to `feat/phase12-20-hosted-backend` or `master` touching `backend/**`, `pwa/**`, `cli/src/irt_cli/model/**`, or the workflow file itself.
+  - `release: published` (so newly published DFU firmware `.zip` releases are mirrored into Cloud Run automatically).
+  - `workflow_dispatch` (manual runs).
+- Job `test` runs backend `pytest`, CLI `pytest`, and PWA `npm test` on every trigger.
+- Job `deploy` uses keyless **Workload Identity Federation (WIF)** via `google-github-actions/auth@v2` with repository variables `GCP_WIF_PROVIDER` and `GCP_DEPLOY_SA` (zero static JSON keys), invoking `backend/scripts/deploy_cloud_run.sh` with `BILLING_PROJECT=""` so service-account auth does not send `--billing-project`.
+- If `GCP_WIF_PROVIDER` / `GCP_DEPLOY_SA` are not yet set, `deploy` skips cleanly with a summary notice so CI tests remain green before one-time WIF setup.
+
+**Rationale:**
+- Zero static credentials to rotate or leak; OIDC trust condition restricts impersonation strictly to `assertion.repository == 'delormej/irt'`.
+- Reuses `backend/scripts/deploy_cloud_run.sh` verbatim for parity between local and CI deployments.
+
+**Trade-offs:**
+- Requires one-time IAM/WIF setup (`iam.googleapis.com`, `iamcredentials.googleapis.com`, dedicated `github-deployer` SA with `roles/run.developer` and `roles/iam.serviceAccountUser` on the runtime SA, WIF pool/provider, and two GitHub repo variables).
+
+---
+
 ## Bearer Auth & Live Streaming Sequence
 
 ```mermaid
