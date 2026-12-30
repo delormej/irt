@@ -3,7 +3,7 @@ export const UNTIMED_STEP_ESTIMATE_SEC = 18;
 export const DEFAULT_THERMAL_SERVO = 1150;
 export const DEFAULT_THERMAL_SPEED_MPH = 15;
 export const DEFAULT_THERMAL_DURATION_MIN = 15;
-export const DEFAULT_TIRE_WARMUP_MIN = 5;
+export const DEFAULT_TIRE_WARMUP_MIN = 10;
 
 export type CalibrationProtocolId = string;
 

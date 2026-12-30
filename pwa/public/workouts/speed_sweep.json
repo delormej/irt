@@ -3,7 +3,7 @@
   "id": "speed_sweep",
   "name": "Speed Sweep (Eddy Curve & LUT)",
   "shortName": "Speed Sweep",
-  "description": "5 min Mag-OFF tire warm-up, then 15 s steady holds across realistic speed ranges: 1300 (10–30 mph), 1100 (10–25 mph), and 900 (10–15 mph).",
+  "description": "10 min Mag-OFF tire warm-up, then 15 s steady holds across realistic speed ranges: 1300 (10–30 mph), 1100 (10–25 mph), and 900 (10–15 mph).",
   "purpose": "Measures peak eddy speed v_pk, high-speed rollover exponent α, and 1D magnet engagement LUT A(x).",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "id": "servo_1300_mph_10",

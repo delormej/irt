@@ -252,6 +252,21 @@ static uint32_t user_profile_init()
         profile_update_sched();
     }
 
+    // Heal stale flash v_pk0 (e.g. upgraded from v2.6.0-v2.9.1) so Page 0xF5 and stored profile
+    // match the compiled active magnet LUT while preserving magnet_type and gap_offset.
+    if (m_user_profile.ca_mag_factors.version == MAG_CAL_VERSION)
+    {
+        mag_type_e mt = (m_user_profile.ca_mag_factors.magnet_type == (uint8_t)MAG_TYPE_SMALL_17MM)
+                        ? MAG_TYPE_SMALL_17MM : MAG_TYPE_LARGE_30MM;
+        float expected_vpk = magnet_default_v_pk0(mt);
+        if (!isfinite(m_user_profile.ca_mag_factors.v_pk0) ||
+            fabsf(m_user_profile.ca_mag_factors.v_pk0 - expected_vpk) > 0.0005f)
+        {
+            m_user_profile.ca_mag_factors.v_pk0 = expected_vpk;
+            profile_update_sched();
+        }
+    }
+
     UP_LOG("[UP]:profile_init:\r\n");
     profile_dump_to_log();
             

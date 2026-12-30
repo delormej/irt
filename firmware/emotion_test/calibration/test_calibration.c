@@ -372,8 +372,8 @@ static void step_4hz_coast_ode_servo(double* p_v, double f_rr_true, double k_dra
 
 static void warm_up_via_ticks(void)
 {
-    // At 12 m/s -> ~52 ticks per 0.25 s; 700 steps = ~36,400 ticks (> 35000).
-    for (int i = 0; i < 700 && calibration_warmup_ticks_get() < CALIBRATION_WARMUP_TICKS; i++)
+    // At 12 m/s -> ~52 ticks per 0.25 s; 1500 steps = ~78,000 ticks (> 70000).
+    for (int i = 0; i < 1500 && calibration_warmup_ticks_get() < CALIBRATION_WARMUP_TICKS; i++)
     {
         step_4hz_const(12.0f, 512u);
     }
@@ -401,7 +401,7 @@ static void test_locked_constants_and_mag_lut(CuTest* tc)
     CuAssertDblEquals(tc, 17.391304, (double)CALIBRATION_FLYWHEEL_TICKS_PER_M, 1e-5);
     CuAssertDblEquals(tc, 356.3, (double)eddy_a_of_x(1100u), 0.05);
     CuAssertIntEquals(tc, 0x68, (int)IRT_CALIBRATION_COMMAND);
-    CuAssertIntEquals(tc, 35000, (int)CALIBRATION_WARMUP_TICKS);
+    CuAssertIntEquals(tc, 70000, (int)CALIBRATION_WARMUP_TICKS);
     CuAssertIntEquals(tc, 29, (int)CALIBRATION_WARMUP_DECAY_PER_TICK);
     CuAssertIntEquals(tc, 11180, (int)CALIBRATION_TARGET_SPEED_MMPS);
     CuAssertDblEquals(tc, 11.180, (double)CALIBRATION_TARGET_SPEED_MPS, 1e-5);
@@ -431,33 +431,36 @@ static void test_warmup_accumulate_and_cooldown_decay(CuTest* tc)
     calibration_warmup_tick(0u);
     CuAssertIntEquals(tc, 0, (int)calibration_warmup_ticks_get());
 
-    // Accumulate 10000 ticks (including 16-bit wraparound).
+    // Accumulate 10000 ticks.
     calibration_warmup_tick(10000u);
     CuAssertIntEquals(tc, 10000, (int)calibration_warmup_ticks_get());
 
-    // Saturate at CALIBRATION_WARMUP_TICKS (35000u).
-    calibration_warmup_tick(40000u);
-    CuAssertIntEquals(tc, 35000, (int)calibration_warmup_ticks_get());
+    // Accumulate across two calls (uint16 delta max is 65535) to saturate at CALIBRATION_WARMUP_TICKS (70000u).
+    calibration_warmup_tick(60000u); // delta = 50000 -> total 60000
+    CuAssertIntEquals(tc, 60000, (int)calibration_warmup_ticks_get());
 
-    // Extra ticks stay saturated at 35000u even across uint16_t wrap.
-    calibration_warmup_tick(5000u); // delta = (uint16_t)(5000 - 40000) = 30536
-    CuAssertIntEquals(tc, 35000, (int)calibration_warmup_ticks_get());
+    calibration_warmup_tick(15000u); // delta = (uint16_t)(15000 - 60000) = 20536 -> saturates at 70000
+    CuAssertIntEquals(tc, 70000, (int)calibration_warmup_ticks_get());
+
+    // Extra ticks stay saturated at 70000u even across uint16_t wrap.
+    calibration_warmup_tick(20000u); // delta = 5000
+    CuAssertIntEquals(tc, 70000, (int)calibration_warmup_ticks_get());
 
     // Stopped (delta == 0) decays by 29 per 4 Hz tick.
-    calibration_warmup_tick(5000u);
-    CuAssertIntEquals(tc, 35000 - 29, (int)calibration_warmup_ticks_get());
+    calibration_warmup_tick(20000u);
+    CuAssertIntEquals(tc, 70000 - 29, (int)calibration_warmup_ticks_get());
 
-    // After 1205 more stopped ticks (total 1206 ticks = 301.5 s): 35000 - 1206*29 = 26.
-    for (int i = 0; i < 1205; i++)
+    // After 2412 more stopped ticks (total 2413 ticks = 603.25 s): 70000 - 2413*29 = 23.
+    for (int i = 0; i < 2412; i++)
     {
-        calibration_warmup_tick(5000u);
+        calibration_warmup_tick(20000u);
     }
-    CuAssertIntEquals(tc, 26, (int)calibration_warmup_ticks_get());
+    CuAssertIntEquals(tc, 23, (int)calibration_warmup_ticks_get());
 
-    // Tick 1207 (301.75 s) saturates cleanly at 0 (no underflow).
-    calibration_warmup_tick(5000u);
+    // Tick 2414 (603.5 s) saturates cleanly at 0 (no underflow).
+    calibration_warmup_tick(20000u);
     CuAssertIntEquals(tc, 0, (int)calibration_warmup_ticks_get());
-    calibration_warmup_tick(5000u);
+    calibration_warmup_tick(20000u);
     CuAssertIntEquals(tc, 0, (int)calibration_warmup_ticks_get());
 }
 
@@ -473,7 +476,7 @@ static void test_warmup_strict_gate_vs_skip_override(CuTest* tc)
     CuAssertIntEquals(tc, CAL_STATE_WARMUP, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Even if rider spins past 11.18 m/s while cold, must stay in WARMUP until 35000 ticks.
+    // Even if rider spins past 11.18 m/s while cold, must stay in WARMUP until 70000 ticks.
     for (int i = 0; i < 20; i++)
     {
         step_4hz_const(12.5f, 512u);
@@ -487,7 +490,7 @@ static void test_warmup_strict_gate_vs_skip_override(CuTest* tc)
     calibration_encode_page2(&tx, page2);
     CuAssertIntEquals(tc, 0x10, (int)page2[2]);
 
-    // Continue pedaling until warmup_ticks >= 35000 -> transitions to ACCEL.
+    // Continue pedaling until warmup_ticks >= 70000 -> transitions to ACCEL.
     warm_up_via_ticks();
     step_4hz_const(8.0f, 512u);
     CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
@@ -912,11 +915,11 @@ static void test_stage_timeouts(CuTest* tc)
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, !tx.success);
 
-    // B. WARMUP total timeout: 600 s (2400 ticks @ 4 Hz) while crawling slowly so stopped_ticks resets
-    //    but warmup_ticks stays < 35000 (0.5 m/s => ~2.2 ticks/0.25s => ~5200 ticks in 600 s).
+    // B. WARMUP total timeout: 1200 s (4800 ticks @ 4 Hz) while crawling slowly so stopped_ticks resets
+    //    but warmup_ticks stays < 70000 (0.5 m/s => ~2.2 ticks/0.25s => ~10400 ticks in 1200 s).
     setup_fixture(1000u, 20.0f);
     calibration_request_start(CAL_MODE_MAG_OFF, false);
-    for (int i = 0; i < 2410 && calibration_state_get() == CAL_STATE_WARMUP; i++)
+    for (int i = 0; i < 4810 && calibration_state_get() == CAL_STATE_WARMUP; i++)
     {
         step_4hz_const(0.5f, 512u);
     }
@@ -1083,10 +1086,10 @@ static void test_golden_wire_vectors_rx_tx(CuTest* tc)
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5b_exp, out);
 
-    // Vector 5c: Page 0x02 COAST_READY (Mag-ON Small: 12070 mm/s = 0x26 0x2F, 1630 ms = 0x5E 0x06)
+    // Vector 5c: Page 0x02 COAST_READY (Mag-ON Small: 12070 mm/s = 0x26 0x2F, 1670 ms = 0x86 0x06)
     s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
     magnet_init(&s_profile.ca_mag_factors);
-    const uint8_t v5c_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x5E, 0x06 };
+    const uint8_t v5c_exp[8] = { 0x02, 0x80, 0xA0, 0x5A, 0x26, 0x2F, 0x86, 0x06 };
     calibration_encode_page2(&tx, out);
     assert_bytes_equal(tc, v5c_exp, out);
     setup_fixture(1000u, 20.0f);
@@ -1373,20 +1376,20 @@ static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
     magnet_init(&s_profile.ca_mag_factors);
 
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)magnet_type_get());
-    CuAssertDblEquals(tc, 252.0, (double)eddy_a_of_x(CALIBRATION_SERVO_MAG_ON), 0.05);
+    CuAssertDblEquals(tc, 252.6, (double)eddy_a_of_x(CALIBRATION_SERVO_MAG_ON), 0.05);
 
     calibration_request_start(CAL_MODE_MAG_ON, true);
     CuAssertIntEquals(tc, CAL_STATE_ACCEL, (int)calibration_state_get());
     CuAssertIntEquals(tc, MAGNET_POSITION_OFF, (int)s_held_servo_pos);
 
-    // Page 0x02 must emit target speed 12070 (0x26, 0x2F) and small-magnet TargetSpinDownTime = 1630 ms (0x5E, 0x06).
+    // Page 0x02 must emit target speed 12070 (0x26, 0x2F) and small-magnet TargetSpinDownTime = 1670 ms (0x86, 0x06).
     calibration_tx_state_t tx;
     uint8_t p2[8];
     calibration_tx_state_get(&tx);
     calibration_encode_page2(&tx, p2);
     CuAssertIntEquals(tc, 0x26, (int)p2[4]);
     CuAssertIntEquals(tc, 0x2F, (int)p2[5]);
-    CuAssertIntEquals(tc, 0x5E, (int)p2[6]);
+    CuAssertIntEquals(tc, 0x86, (int)p2[6]);
     CuAssertIntEquals(tc, 0x06, (int)p2[7]);
 
     for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
@@ -1751,6 +1754,49 @@ static void test_phase16_coast_ready_timeout_monotonic_after_engage(CuTest* tc)
     CuAssertTrue(tc, !tx.success);
 }
 
+// ---------------------------------------------------------------------------
+// 27. v2.9.2 regression: Mag-ON small-magnet ignores stale v_pk0 and heals it on pass
+// ---------------------------------------------------------------------------
+static void test_mag_on_kgap_small_magnet_heals_stale_vpk0(CuTest* tc)
+{
+    setup_fixture(1000u, 20.0f);
+    s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
+    s_profile.ca_mag_factors.v_pk0       = 8.458f; // stale flash v_pk0
+    s_profile.ca_rr                      = 15.018f;
+    magnet_init(&s_profile.ca_mag_factors);
+
+    calibration_request_start(CAL_MODE_MAG_ON, true);
+    for (int i = 0; i < 6 && calibration_state_get() == CAL_STATE_ACCEL; i++)
+    {
+        step_4hz_const(12.3f, 512u);
+    }
+    CuAssertIntEquals(tc, CAL_STATE_COAST_READY, (int)calibration_state_get());
+
+    double v = 12.3;
+    double dT = (double)power_drum_delta_t_get();
+    double servo_pos = (double)MAGNET_POSITION_OFF;
+    int ticks = 0;
+    while (calibration_state_get() != CAL_STATE_RESPONDING && ticks < 100)
+    {
+        step_4hz_coast_ode_servo(&v, 15.018, 0.015728, 1.00, &dT, &servo_pos);
+        ticks++;
+    }
+
+    CuAssertIntEquals(tc, CAL_STATE_RESPONDING, (int)calibration_state_get());
+    CuAssertIntEquals(tc, 1, (int)s_store_calls);
+    CuAssertIntEquals(tc, 1, (int)s_magnet_upd_calls);
+
+    calibration_tx_state_t tx;
+    calibration_tx_state_get(&tx);
+    CuAssertTrue(tc, tx.success);
+    CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
+    CuAssertDblEquals(tc, (double)MAG_SMALL_V_PK0_MPS, (double)s_profile.ca_mag_factors.v_pk0, 1e-5);
+    CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)s_profile.ca_mag_factors.magnet_type);
+
+    for (int i = 0; i < 3; i++) calibration_on_response_sent();
+    CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -1782,6 +1828,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_phase16_post_engage_repedal_immediate_abort_and_park);
     SUITE_ADD_TEST(suite, test_phase16_slow_soft_coast_fails_cleanly);
     SUITE_ADD_TEST(suite, test_phase16_coast_ready_timeout_monotonic_after_engage);
+    SUITE_ADD_TEST(suite, test_mag_on_kgap_small_magnet_heals_stale_vpk0);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

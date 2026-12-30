@@ -147,7 +147,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     const proto = parseWorkoutJson(raw, { sourceFormat: 'shipped' });
 
     expect(proto.steps).toHaveLength(26);
-    expect(proto.estimatedMinutes).toBe(42);
+    expect(proto.estimatedMinutes).toBe(47);
     expect(proto.steps[0].id).toBe('verify_warmup_easy');
     expect(proto.steps[0].durationSec).toBe(DEFAULT_TIRE_WARMUP_MIN * 60);
     expect(proto.steps.map((s) => s.id)).toContain('verify_erg_150w');
@@ -173,9 +173,9 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     // thermal_soak
     const thermal = parseWorkoutJson(await readRepoFile('public/workouts/thermal_soak.json'));
     expect(thermal.steps).toHaveLength(3);
-    expect(thermal.estimatedMinutes).toBe(23);
+    expect(thermal.estimatedMinutes).toBe(28);
     expect(thermal.steps[0].id).toBe('tire_warmup');
-    expect(thermal.steps[0].durationSec).toBe(300);
+    expect(thermal.steps[0].durationSec).toBe(600);
     expect(thermal.steps[1].id).toBe('thermal_hold');
     expect(thermal.steps[1].title).toBe('Heat-Soak · Servo 1150 @ 15 mph');
     expect(thermal.steps[1].instruction).toBe('HOLD 15 MPH STEADY');
@@ -188,7 +188,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     // coastdown
     const coast = parseWorkoutJson(await readRepoFile('public/workouts/coastdown.json'));
     expect(coast.steps).toHaveLength(11);
-    expect(coast.estimatedMinutes).toBe(8);
+    expect(coast.estimatedMinutes).toBe(13);
     expect(coast.steps.map((s) => s.id)).toEqual([
       'tire_warmup',
       'mag_off_spinup_1',
@@ -206,7 +206,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     // speed_sweep
     const sweep = parseWorkoutJson(await readRepoFile('public/workouts/speed_sweep.json'));
     expect(sweep.steps).toHaveLength(12);
-    expect(sweep.estimatedMinutes).toBe(8);
+    expect(sweep.estimatedMinutes).toBe(13);
     expect(sweep.steps[0].id).toBe('tire_warmup');
     expect(sweep.steps.filter((s) => s.id.startsWith('servo_1450_'))).toHaveLength(0);
     expect(sweep.steps[1].id).toBe('servo_1300_mph_10');
@@ -215,7 +215,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     // sprints
     const sprints = parseWorkoutJson(await readRepoFile('public/workouts/sprints.json'));
     expect(sprints.steps).toHaveLength(10);
-    expect(sprints.estimatedMinutes).toBe(7);
+    expect(sprints.estimatedMinutes).toBe(12);
     expect(sprints.steps.map((s) => s.id)).toEqual([
       'tire_warmup',
       'cycle_1_steady',

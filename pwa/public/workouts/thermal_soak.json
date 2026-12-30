@@ -3,7 +3,7 @@
   "id": "thermal_soak",
   "name": "Thermal Heat-Soak (Drum Drift)",
   "shortName": "Thermal Soak",
-  "description": "5 min Mag-OFF tire warm-up (keeps drum cold), then servo 1150 15 min steady hold at ~15 mph (~230–250 W), then 3 min cool-down at 2000.",
+  "description": "10 min Mag-OFF tire warm-up (keeps drum cold), then servo 1150 15 min steady hold at ~15 mph (~230–250 W), then 3 min cool-down at 2000.",
   "purpose": "Quantifies drum thermal power drift %, PCB temperature sensor lag, and fits thermal ODE parameters.",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "id": "thermal_hold",

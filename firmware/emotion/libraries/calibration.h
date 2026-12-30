@@ -11,7 +11,7 @@
 #include "speed.h"
 #include "magnet.h"
 
-#define CALIBRATION_WARMUP_TICKS                35000u
+#define CALIBRATION_WARMUP_TICKS                70000u
 #define CALIBRATION_WARMUP_DECAY_PER_TICK       29u
 #define CALIBRATION_TARGET_SPEED_MPS            11.180f
 #define CALIBRATION_TARGET_SPEED_MMPS           11180u

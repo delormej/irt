@@ -7,7 +7,7 @@
 #include "calibration.h"
 
 #define CAL_TS_MASK_20BIT           0xFFFFFu
-#define CAL_WARMUP_TOTAL_TICKS_MAX  2400u   // 600 s @ 4 Hz
+#define CAL_WARMUP_TOTAL_TICKS_MAX  4800u   // 1200 s @ 4 Hz
 #define CAL_WARMUP_STOP_TICKS_MAX   480u    // 120 s @ 4 Hz
 #define CAL_ACCEL_TICKS_MAX         480u    // 120 s @ 4 Hz
 #define CAL_COAST_READY_TICKS_MAX   120u    //  30 s @ 4 Hz
@@ -320,6 +320,7 @@ static void calibration_finalize_coast(irt_context_t* p_context, uint16_t spindo
         mag_calibration_factors_t old_mag = m_cal.p_profile->ca_mag_factors;
         m_cal.p_profile->ca_mag_factors.gap_offset = calibration_encode_gap_offset(kgap_hat);
         m_cal.p_profile->ca_mag_factors.version    = MAG_CAL_VERSION;
+        m_cal.p_profile->ca_mag_factors.v_pk0      = magnet_default_v_pk0(magnet_type_get());
 
         uint32_t err = NRF_SUCCESS;
         if (m_cal.p_ops != NULL && m_cal.p_ops->store_profile != NULL)

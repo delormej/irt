@@ -147,13 +147,13 @@ describe('magnetServoModel', () => {
   it('supports legacy small 17x10 mm magnet spec, saturation, round-trip, and presets', () => {
     expect(DEFAULT_MODEL_SETTINGS.magnetType).toBe('large');
     expect(MAG_SMALL_MAX_RESISTANCE).toBe(800);
-    expect(MAG_SMALL_V_PK0_MPS).toBe(9.377);
+    expect(MAG_SMALL_V_PK0_MPS).toBe(9.79);
     expect(MAG_LARGE_TARGET_TIME_MAG_ON_MS).toBe(1140);
-    expect(MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(1630);
+    expect(MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(1670);
     expect(LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS).toBe(1830);
     expect(LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS).toBe(2230);
     expect(MAG_LUT_SMALL_A10).toHaveLength(33);
-    expect(MAG_LUT_SMALL_A10[0]).toBe(4902);
+    expect(MAG_LUT_SMALL_A10[0]).toBe(5245);
     expect(MAG_LUT_SMALL_A10[32]).toBe(0);
     for (let i = 0; i < MAG_LUT_SMALL_A10.length - 1; i += 1) {
       expect(MAG_LUT_SMALL_A10[i]).toBeGreaterThan(MAG_LUT_SMALL_A10[i + 1]);
@@ -168,8 +168,8 @@ describe('magnetServoModel', () => {
     expect(largeSpec.targetTimeMagOnMs).toBe(1140);
     expect(smallSpec).toBe(MAGNET_SPECS.small);
     expect(smallSpec.maxResistancePos).toBe(800);
-    expect(smallSpec.vPk0Mps).toBe(9.377);
-    expect(smallSpec.targetTimeMagOnMs).toBe(1630);
+    expect(smallSpec.vPk0Mps).toBe(9.79);
+    expect(smallSpec.targetTimeMagOnMs).toBe(1670);
 
     // Preset matches DEFAULT_STANDARD_LEVELS count (7) spanning 2000 + 1300..800
     expect(SMALL_MAGNET_STANDARD_LEVELS).toHaveLength(DEFAULT_STANDARD_LEVELS.length);
@@ -178,17 +178,17 @@ describe('magnetServoModel', () => {
     ]);
 
     // eddyAOfX saturates flat below 800 and hits 0 at 1600+
-    expect(eddyAOfX(700, 'small')).toBeCloseTo(490.2, 3);
-    expect(eddyAOfX(800, 'small')).toBeCloseTo(490.2, 3);
-    expect(eddyAOfX(812.5, 'small')).toBeCloseTo((490.2 + 487.3) / 2, 2);
-    expect(eddyAOfX(1100, 'small')).toBeCloseTo(252.0, 3);
+    expect(eddyAOfX(700, 'small')).toBeCloseTo(524.5, 3);
+    expect(eddyAOfX(800, 'small')).toBeCloseTo(524.5, 3);
+    expect(eddyAOfX(812.5, 'small')).toBeCloseTo((524.5 + 513.9) / 2, 2);
+    expect(eddyAOfX(1100, 'small')).toBeCloseTo(252.6, 3);
     expect(eddyAOfX(1600, 'small')).toBe(0);
     expect(eddyAOfX(2000, 'small')).toBe(0);
 
-    // Speed factor & thermal v_pk use small vPk0 = 9.377 m/s
-    expect(thermalVPkMps(0, undefined, 'small')).toBeCloseTo(9.377, 6);
-    expect(eddySpeedFactor(9.377, 0, undefined, 'small')).toBeCloseTo(0.5, 6);
-    expect(eddySpeedFactor(9.377, 0, undefined, 'large')).toBeGreaterThan(0.5);
+    // Speed factor & thermal v_pk use small vPk0 = 9.790 m/s
+    expect(thermalVPkMps(0, undefined, 'small')).toBeCloseTo(9.79, 6);
+    expect(eddySpeedFactor(9.79, 0, undefined, 'small')).toBeCloseTo(0.5, 6);
+    expect(eddySpeedFactor(9.79, 0, undefined, 'large')).toBeGreaterThan(0.5);
 
     // Round-trip inverse solver across 800..1575
     const speedMps = 8.94;
@@ -224,7 +224,7 @@ describe('magnetServoModel', () => {
     // evaluateOperatingPoint threads small magnetType
     const smallOp = evaluateOperatingPoint({
       mode: 'servo',
-      speedMps: 9.377,
+      speedMps: 9.79,
       servoPos: 750,
       ergWatts: 200,
       gradePct: 0,
@@ -233,21 +233,21 @@ describe('magnetServoModel', () => {
     expect(smallOp.userServoPos).toBe(800);
     expect(smallOp.actualServoPos).toBe(800);
     expect(smallOp.basicPct).toBe(100);
-    expect(smallOp.amplitudeW).toBeCloseTo(490.2, 3);
-    expect(smallOp.vPkMps).toBeCloseTo(9.377, 5);
+    expect(smallOp.amplitudeW).toBeCloseTo(524.5, 3);
+    expect(smallOp.vPkMps).toBeCloseTo(9.79, 5);
     expect(smallOp.speedFactor).toBeCloseTo(0.5, 5);
-    expect(smallOp.magnetWatts).toBeCloseTo(245.1, 2);
+    expect(smallOp.magnetWatts).toBeCloseTo(262.25, 2);
 
     // simulateThermalWarmup threads small magnetType
     const smallWarmup = simulateThermalWarmup(
-      9.377,
+      9.79,
       800,
       { gapOffset: 0, magnetType: 'small' },
       10,
       10,
     );
-    expect(smallWarmup[0].vPkMps).toBeCloseTo(9.377, 5);
-    expect(smallWarmup[0].magWatts).toBeCloseTo(245.1, 2);
+    expect(smallWarmup[0].vPkMps).toBeCloseTo(9.79, 5);
+    expect(smallWarmup[0].magWatts).toBeCloseTo(262.25, 2);
     expect(smallWarmup[smallWarmup.length - 1].deltaTC).toBeGreaterThan(5);
   });
 });

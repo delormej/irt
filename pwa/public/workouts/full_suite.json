@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "id": "thermal_soak__thermal_hold",

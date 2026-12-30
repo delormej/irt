@@ -48,9 +48,9 @@ static const uint16_t MAG_LUT_A10[MAG_LARGE_LUT_LEN] = {
 
 // Scaled x10 (0.1 W resolution); positions 800, 825, ..., 1600. Strictly decreasing.
 static const uint16_t MAG_LUT_SMALL_A10[MAG_SMALL_LUT_LEN] = {
-	4902u, 4873u, 4818u, 4726u, 4611u, 4453u, 4258u, 4034u, 3775u, 3480u, 3161u,
-	2836u, 2520u, 2227u, 1954u, 1692u, 1436u, 1180u,  935u,  712u,  525u,  382u,
-	 279u,  207u,  155u,  117u,   88u,   65u,   48u,   34u,   21u,   10u,    0u
+	5245u, 5139u, 5038u, 4951u, 4849u, 4669u, 4438u, 4183u, 3895u, 3570u, 3215u,
+	2857u, 2526u, 2224u, 1936u, 1664u, 1412u, 1170u,  938u,  731u,  564u,  426u,
+	 302u,  203u,  140u,  105u,   77u,   57u,   41u,   31u,   20u,   10u,    0u
 };
 
 static const mag_spec_t MAG_SPEC_LARGE = {
@@ -189,14 +189,6 @@ float eddy_speed_factor(float speed_mps, float drum_delta_t)
 	const mag_spec_t* spec = active_spec();
 	float dt_c = (drum_delta_t > 0.0f) ? drum_delta_t : 0.0f;
 	float v_pk0 = spec->v_pk0;
-
-	if (mp_mag_calibration_factors != NULL &&
-		isfinite(mp_mag_calibration_factors->v_pk0) &&
-		mp_mag_calibration_factors->v_pk0 > 1.0f)
-	{
-		v_pk0 = mp_mag_calibration_factors->v_pk0;
-	}
-
 	float v_pk = v_pk0 * (1.0f + (MAG_ALPHA_AL * dt_c));
 	float v2 = speed_mps * speed_mps;
 

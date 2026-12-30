@@ -25,9 +25,9 @@ EXPECTED_LARGE_LUT_A10 = (
 )
 
 EXPECTED_SMALL_LUT_A10 = (
-    4902, 4873, 4818, 4726, 4611, 4453, 4258, 4034, 3775, 3480, 3161,
-    2836, 2520, 2227, 1954, 1692, 1436, 1180,  935,  712,  525,  382,
-     279,  207,  155,  117,   88,   65,   48,   34,   21,   10,    0,
+    5245, 5139, 5038, 4951, 4849, 4669, 4438, 4183, 3895, 3570, 3215,
+    2857, 2526, 2224, 1936, 1664, 1412, 1170,  938,  731,  564,  426,
+     302,  203,  140,  105,   77,   57,   41,   31,   20,   10,    0,
 )
 
 EXISTING_TOP_LEVEL_KEYS = {
@@ -53,8 +53,8 @@ def test_fitted_params_small_magnet_parity():
     assert sm["max_res_pos"] == 800
     assert sm["min_res_pos"] == 1600
     assert sm["step"] == 25
-    assert sm["v_pk0"] == pytest.approx(9.377)
-    assert sm["target_time_mag_on_ms"] == 1630
+    assert sm["v_pk0"] == pytest.approx(9.79)
+    assert sm["target_time_mag_on_ms"] == 1670
     assert sm["fit_method"] == "c2_smooth_monotone_stitched"
     assert sm["lut_positions"] == list(range(800, 1601, 25))
 
@@ -92,8 +92,8 @@ def test_magnet_specs_and_get_magnet_spec():
     assert small.max_res_pos == 800
     assert small.min_res_pos == 1600
     assert small.step == 25
-    assert small.v_pk0 == pytest.approx(9.377)
-    assert small.target_time_mag_on_ms == 1630
+    assert small.v_pk0 == pytest.approx(9.79)
+    assert small.target_time_mag_on_ms == 1670
     assert small.lut_a10 == EXPECTED_SMALL_LUT_A10
     assert len(small.lut_a10) == 33
     np.testing.assert_array_equal(small.lut_positions, np.arange(800, 1601, 25, dtype=float))
@@ -136,7 +136,7 @@ def test_eddy_current_model_small_lut_saturation_and_interpolation():
 
     # Flat saturation below 800
     sat_positions = np.array([700.0, 750.0, 799.0, 800.0])
-    np.testing.assert_allclose(m_small.a_of_x(sat_positions), 490.2)
+    np.testing.assert_allclose(m_small.a_of_x(sat_positions), 524.5)
 
     # Exact knot values across 800..1600
     np.testing.assert_allclose(m_small.a_of_x(small.lut_positions), small.lut_a)

@@ -6,6 +6,75 @@ Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
 
 --------------------------------------------------------------------------------
+Version 2.9.2  (2026-12-30)  [Small-Magnet Refit, Stale v_pk0 Flash Fix & 10-Min Warm-Up]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed stale flash `v_pk0` bug (`8.458 m/s` persisting on small-magnet units
+    upgraded from `v2.4.0`/`v2.5.x` through `v2.6.0`–`v2.9.1`, causing `+15.3%`
+    `s_fac` error at `6 m/s`, `k_gap = 0.804` instead of `0.927`/`0.984`, and
+    `-11.31 W` bias / `12.94 W` RMSE on unpaired Zwift SIM):
+      * `magnet.c` (`eddy_speed_factor()`): always uses compiled `spec->v_pk0`
+        instead of letting stale flash `ca_mag_factors.v_pk0` override the
+        active LUT.
+      * `user_profile.c` (`user_profile_init()`): heals mismatched flash
+        `v_pk0` on every boot when `ca_mag_factors.version == MAG_CAL_VERSION`
+        while preserving `magnet_type` and `gap_offset` (`fabsf`, single-
+        precision float only).
+      * `calibration.c` (`calibration_finalize_coast()`): writes active
+        `magnet_default_v_pk0(magnet_type_get())` alongside `gap_offset` on
+        Mag-ON spin-down pass.
+      * PWA (`SpinDownCalibrationCard.tsx`, `App.tsx`): exports
+        `hasStaleVPk0Mismatch()` and renders a warning alert / inline chip when
+        reported `0xF5` `vPk0Mps` differs from the active magnet default by
+        `> 0.05 m/s`.
+
+Changed
+  - Refitted small-magnet (`17x10 mm`) Eddy v2 constants consistently against
+    firmware `ca_drag = 0.015728` across 1,272 steady holds/windows from 6
+    sessions (Dec 22/23 sweeps, Dec 22 ride, and Dec 29 Zwift/ERG/speed-sweep
+    rides; `plans/research/phase-13d-small-mag-dec29-validation-and-refit.md`):
+      * `MAG_SMALL_V_PK0_MPS`: `9.377f` -> `9.790f` m/s (`21.90 mph`).
+      * `MAG_SMALL_TARGET_TIME_MAG_ON_MS`: `1630u` -> `1670u` ms (stays under
+        PWA `<= 1725 ms` Spin-Down v2 threshold).
+      * `MAG_LUT_SMALL_A10[33]` (`800..1600`, step `25`, strictly decreasing,
+        min span `10`, ends at `0u`): updated to `5245u..0u` (A(1100) = `252.6 W`).
+      * Mirrored bit-for-bit across `pwa/src/model/magnetServoModel.ts`,
+        `cli/src/irt_cli/model/fitted_params.json`, and analysis scripts.
+      * Mean RMSE across 6 sessions improves `4.82 -> 4.23 W` (`dec22_ride`
+        Mag-ON `6.76 -> 3.95 W`, `-42%`), centering hardware Mag-ON spin-downs
+        near `k_gap = 0.984–1.041`.
+  - Extended calibration tire warm-up from ~5 min to ~10 min across firmware
+    and PWA (Dec 29 Mag-OFF timeline showed tire `F_rr` continuing to drop
+    through ~25–30 min):
+      * `calibration.h`: `CALIBRATION_WARMUP_TICKS` `35000u` -> `70000u`
+        (`4,025 m`, `10.0 min` at `15.0 mph`; decay unchanged at `29u` / 4 Hz).
+      * `calibration.c`: `CAL_WARMUP_TOTAL_TICKS_MAX` `2400u` -> `4800u`
+        (`1200 s` @ 4 Hz).
+      * PWA: `CALIBRATION_WARMUP_TICKS = 70_000`, `DEFAULT_TIRE_WARMUP_MIN = 10`,
+        Calibration Lab `tire_warmup` `300 -> 600 s`, and updated UI copy.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_2`):
+      * `.bin`: `51,960 B` (`+200 B` vs `2.9.1`'s `51,760 B`; `69,896 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,463 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_2.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `888 B` (`+8 B` vs `2.9.1`'s
+        `880 B`; `__HeapLimit=0x20003408`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `200/200` firmware CuTest passing; clean debug build
+    passing, clean release restored in `_build/`. PWA: `28/28` test files
+    (`427/427` tests) passing and production build clean. CLI: `79/79` pytest
+    passing. Exact 33-pt small-magnet LUT parity verified across FW/PWA/CLI.
+  - Live hardware smoke test: PASS (BLE-only `--no-ant`, roller out of ANT+
+    stick range at `-92 dBm`) on small-magnet roller `14927`
+    (`E4:D7:D3:97:35:C4`) — flashed `IRT_V2_REV_A1_C_2_9_2.zip`, BLE DIS
+    `0x2A26 = 2.9.2`, FTMS 10A/10C, Admin 10D, buttonless DFU `0xF0:0x64`
+    (`dt=539 ms`) + clean re-flash. Verified on-boot `v_pk0` auto-heal via
+    Admin `0x46 -> 0xF5`: `F5 3C FF 02 3E 26 00 01` (`gap_offset=-196` and
+    `magnet_type=small` preserved, `v_pk0` healed `8.458 -> 9.790 m/s`,
+    `last_err=0x0000`).
+
+--------------------------------------------------------------------------------
 Version 2.9.1  (2026-12-28)  [Remote Pause/Resume Toggle & BLE State Cleanup]
 --------------------------------------------------------------------------------
 Changed
