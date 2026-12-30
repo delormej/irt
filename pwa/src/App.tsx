@@ -351,39 +351,50 @@ export function App() {
       trainer.powerMeterTelemetry?.instantPowerW ?? trainer.telemetry.instantPowerW ?? null,
     sampleKey: latestRideSampleTs,
     onShiftEvent: (est) => {
-      if (trainer.recording && est.shiftEvent) {
-        trainer.recordMarker('shift_event', {
-          development_m: est.developmentM !== null ? Number(est.developmentM.toFixed(3)) : null,
-          gear_ratio: est.gearRatio !== null ? Number(est.gearRatio.toFixed(3)) : null,
-          gear_front: est.gearFront,
-          gear_rear: est.gearRear,
-          shift_event: est.shiftEvent,
-        });
+      if (!est.shiftEvent) return;
+      if (!trainer.recording && !cloud.isStreaming) return;
+      const details = {
+        development_m: est.developmentM !== null ? Number(est.developmentM.toFixed(3)) : null,
+        gear_ratio: est.gearRatio !== null ? Number(est.gearRatio.toFixed(3)) : null,
+        gear_front: est.gearFront,
+        gear_rear: est.gearRear,
+        shift_event: est.shiftEvent,
+      };
+      if (trainer.recording) {
+        trainer.recordMarker('shift_event', details);
+      }
+      if (cloud.isStreaming) {
+        cloud.sendMarker('shift_event', details);
       }
     },
     onGearOverride: (override) => {
+      if (!trainer.recording && !cloud.isStreaming) return;
+      const details = {
+        reason: override.reason,
+        previous_front: override.previousFront,
+        previous_rear: override.previousRear,
+        previous_label: override.previousLabel,
+        previous_ratio: Number(override.previousRatio.toFixed(4)),
+        gear_front: override.newFront,
+        gear_rear: override.newRear,
+        gear_label: override.newLabel,
+        gear_ratio: Number(override.newRatio.toFixed(4)),
+        raw_ratio: override.rawRatio !== null ? Number(override.rawRatio.toFixed(4)) : null,
+        calibrated_ratio:
+          override.calibratedRatio !== null ? Number(override.calibratedRatio.toFixed(4)) : null,
+        development_m:
+          override.developmentM !== null ? Number(override.developmentM.toFixed(3)) : null,
+        speed_mps: override.speedMps !== null ? Number(override.speedMps.toFixed(3)) : null,
+        cadence_rpm: override.cadenceRpm,
+        power_w: override.powerW,
+        scale_factor: Number(override.scaleFactor.toFixed(5)),
+        measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
+      };
       if (trainer.recording) {
-        trainer.recordMarker('gear_ring_swap', {
-          reason: override.reason,
-          previous_front: override.previousFront,
-          previous_rear: override.previousRear,
-          previous_label: override.previousLabel,
-          previous_ratio: Number(override.previousRatio.toFixed(4)),
-          gear_front: override.newFront,
-          gear_rear: override.newRear,
-          gear_label: override.newLabel,
-          gear_ratio: Number(override.newRatio.toFixed(4)),
-          raw_ratio: override.rawRatio !== null ? Number(override.rawRatio.toFixed(4)) : null,
-          calibrated_ratio:
-            override.calibratedRatio !== null ? Number(override.calibratedRatio.toFixed(4)) : null,
-          development_m:
-            override.developmentM !== null ? Number(override.developmentM.toFixed(3)) : null,
-          speed_mps: override.speedMps !== null ? Number(override.speedMps.toFixed(3)) : null,
-          cadence_rpm: override.cadenceRpm,
-          power_w: override.powerW,
-          scale_factor: Number(override.scaleFactor.toFixed(5)),
-          measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
-        });
+        trainer.recordMarker('gear_ring_swap', details);
+      }
+      if (cloud.isStreaming) {
+        cloud.sendMarker('gear_ring_swap', details);
       }
     },
   });
