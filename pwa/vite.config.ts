@@ -10,6 +10,8 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 const baseVersion = pkg.version ?? '0.0.0';
 
 function getGitSha(): string {
+  const envSha = process.env.GIT_SHA?.trim();
+  if (envSha) return envSha;
   try {
     return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
       .toString()
@@ -20,6 +22,8 @@ function getGitSha(): string {
 }
 
 function getGitCommitCount(): string | null {
+  const envCount = process.env.GIT_COMMIT_COUNT?.trim();
+  if (envCount && /^\d+$/.test(envCount)) return envCount;
   try {
     const count = execSync('git rev-list --count HEAD -- .', { stdio: ['ignore', 'pipe', 'ignore'] })
       .toString()

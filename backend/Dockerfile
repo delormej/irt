@@ -9,6 +9,10 @@ COPY pwa/package.json pwa/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY pwa/ ./
 RUN node scripts/fetch-github-releases.mjs || true
+ARG GIT_SHA=
+ARG GIT_COMMIT_COUNT=
+ENV GIT_SHA=${GIT_SHA} \
+    GIT_COMMIT_COUNT=${GIT_COMMIT_COUNT}
 RUN npm run build
 
 # Stage 2: FastAPI backend + irt_cli.model physics + built PWA static assets

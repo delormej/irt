@@ -15,17 +15,40 @@ options:
   logging: CLOUD_LOGGING_ONLY
 
 steps:
+  - name: gcr.io/cloud-builders/git
+    id: version-info
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        if [[ -d .git ]]; then
+          if [[ "$$(git rev-parse --is-shallow-repository)" == "true" ]]; then
+            git fetch --unshallow --quiet origin || git fetch --unshallow --quiet https://github.com/delormej/irt.git HEAD || true
+          fi
+          GIT_SHA="$$(git rev-parse --short HEAD 2>/dev/null || echo "$SHORT_SHA")"
+          GIT_COMMIT_COUNT="$$(git rev-list --count HEAD -- pwa 2>/dev/null || true)"
+        else
+          GIT_SHA="$SHORT_SHA"
+          GIT_COMMIT_COUNT=""
+        fi
+        GIT_SHA="$${GIT_SHA:-dev}"
+        echo "Resolved PWA version metadata: count='$${GIT_COMMIT_COUNT:-none}' sha='$${GIT_SHA}'"
+        printf 'GIT_SHA=%q\nGIT_COMMIT_COUNT=%q\n' "$${GIT_SHA}" "$${GIT_COMMIT_COUNT}" > /workspace/.build-version.env
+
   - name: gcr.io/cloud-builders/docker
     id: build
+    entrypoint: bash
     args:
-      - build
-      - -f
-      - backend/Dockerfile
-      - -t
-      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
-      - -t
-      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
-      - .
+      - -ceu
+      - |
+        source /workspace/.build-version.env
+        docker build \
+          -f backend/Dockerfile \
+          --build-arg "GIT_SHA=$${GIT_SHA}" \
+          --build-arg "GIT_COMMIT_COUNT=$${GIT_COMMIT_COUNT}" \
+          -t "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID" \
+          -t "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest" \
+          .
 
   - name: gcr.io/cloud-builders/docker
     id: push

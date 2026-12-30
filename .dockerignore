@@ -26,3 +26,4 @@ cli/scripts/
 **/.ruff_cache/
 **/*.tsbuildinfo
 *.log
+.build-version.env
