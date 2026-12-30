@@ -59,6 +59,7 @@ EXPECTED_FTMS_FEATURES = bytes.fromhex("804000000ce00000")  # bit 15 spin-down s
 EXPECTED_SPINDOWN_RSP = bytes.fromhex("801301050f6d10")     # 3845..4205 (0.01 km/h)
 EXPECTED_ADV_SVC_DATA = b"\x01 \x00"                        # Indoor Bike available
 ADMIN_ALLOWLIST_PAGES = (0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5)
+ADMIN_ALLOWLIST_PAGES_2_10 = (0xF6, 0xF7)
 
 
 def ok(label: str, detail: str = "") -> None:
@@ -293,13 +294,17 @@ async def run_ble_suite(
                 except Exception:
                     pass
 
-        # Phase 10D 0x46 allowlist requests
-        for pg in ADMIN_ALLOWLIST_PAGES:
+        # Phase 10D 0x46 allowlist requests (plus 0xF6/0xF7 on FW >= 2.10.0)
+        supports_v210 = is_fw_at_least(fw_rev, "2.10.0")
+        allowlist = ADMIN_ALLOWLIST_PAGES + (ADMIN_ALLOWLIST_PAGES_2_10 if supports_v210 else ())
+        boot_before_f9: int | None = None
+        for pg in allowlist:
             m = await adm_send(bytes([0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, pg, 0x01]), expect_data_page=pg)
             page8 = m[2:]
             if pg == 0xF4:
                 boot_count, reason, err, line, uptime_s = decode_f4(page8)
                 assert err == 0, f"0xF4 reported last_err=0x{err:04X} line={line}"
+                boot_before_f9 = boot_count
                 ok("Admin 0x46 -> 0xF4", f"boot={boot_count} reason=0x{reason:02X} err=0x0000 up={uptime_s}s")
             elif pg == 0xF2 and supports_optional_cps:
                 cps_enabled = decode_ble_cps_from_settings(page8[7])
@@ -315,6 +320,46 @@ async def run_ble_suite(
                 )
             else:
                 ok(f"Admin 0x46 -> 0x{pg:02X}", page8.hex(" ").upper())
+
+        # Phase 19B / v2.10.0+ 0xF9 accelerometer FIFO stream lifecycle & idempotent double-start
+        if supports_v210:
+            f9_started = False
+            try:
+                f9_start_idx = len(adm_frames)
+                m = await adm_send(bytes([0xF0, 0x67, 0x25, 0x02, 0xFF, 0xFF, 0xFF, 0xFF]))
+                assert m[0] == 0x01, f"0xF9 enable expected ACK_OK (0x01), got 0x{m[0]:02X}"
+                f9_started = True
+                await asyncio.sleep(1.2)
+                f9_pkts = [msg for _, msg in adm_frames[f9_start_idx:] if len(msg) >= 5 and msg[0] == 0xF9]
+                assert f9_pkts, "No 0xF9 raw accelerometer packets received after enabling 0xF0:0x67:0x25:0x02"
+                assert all((p[2] & 0x80) == 0 for p in f9_pkts), f"0xF9 FIFO overrun reported: {f9_pkts}"
+                ok("Admin 0xF9 start + FIFO stream", f"{len(f9_pkts)} pkts, no overrun")
+
+                # Idempotent double-start (flags 0x02 -> 0x03) must preserve clean F_READ FIFO streaming
+                f9_mid_idx = len(adm_frames)
+                m = await adm_send(bytes([0xF0, 0x67, 0x25, 0x03, 0xFF, 0xFF, 0xFF, 0xFF]))
+                assert m[0] == 0x01, f"0xF8+0xF9 double-start expected ACK_OK, got 0x{m[0]:02X}"
+                await asyncio.sleep(0.9)
+                f9_pkts2 = [msg for _, msg in adm_frames[f9_mid_idx:] if len(msg) >= 5 and msg[0] == 0xF9]
+                assert f9_pkts2, "0xF9 stopped streaming after flags 0x02 -> 0x03 double-start"
+                assert all((p[2] & 0x80) == 0 for p in f9_pkts2), f"0xF9 overrun after double-start: {f9_pkts2}"
+                ok("Admin 0xF9 idempotent double-start (0x02->0x03)", f"{len(f9_pkts2)} pkts, no overrun")
+
+                m = await adm_send(bytes([0xF0, 0x67, 0x25, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]))
+                assert m[0] == 0x01, f"0xF9 stop expected ACK_OK, got 0x{m[0]:02X}"
+                f9_started = False
+                await asyncio.sleep(0.3)
+                stop_idx = len(adm_frames)
+                await asyncio.sleep(0.7)
+                leaked = [msg for _, msg in adm_frames[stop_idx:] if len(msg) >= 5 and msg[0] == 0xF9]
+                assert not leaked, f"0xF9 packets leaked after stop: {len(leaked)}"
+                ok("Admin 0xF9 clean stop", "0 leaked pkts")
+            finally:
+                if f9_started:
+                    try:
+                        await adm_send(bytes([0xF0, 0x67, 0x25, 0x00, 0xFF, 0xFF, 0xFF, 0xFF]))
+                    except Exception:
+                        pass
 
         # Negative / error cases & blink
         for label, cmd, expected_status in (
@@ -332,9 +377,52 @@ async def run_ble_suite(
 
         # Final 0xF4 health check
         m = await adm_send(bytes([0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0xF4, 0x01]), expect_data_page=0xF4)
-        _, _, err, line, uptime_s = decode_f4(m[2:])
+        bc_after, _, err, line, uptime_s = decode_f4(m[2:])
         assert err == 0, f"Final 0xF4 reported err=0x{err:04X} line={line}"
+        if boot_before_f9 is not None:
+            assert bc_after == boot_before_f9, f"Unexpected reboot during BLE suite: boot {boot_before_f9} -> {bc_after}"
         ok("Final Admin 0xF4 clean", f"last_err=0x0000 uptime={uptime_s}s")
+
+    # Verify BLE disconnect auto-stops 0xF9 without reboot/error (FW >= 2.10.0)
+    if supports_v210:
+        async with BleakClient(addr, timeout=15.0) as client:
+            f9_seen: list[bytes] = []
+            await client.start_notify(
+                ADMIN_EVT_UUID,
+                lambda _, d: f9_seen.append(bytes(d)) if len(d) >= 5 and d[0] == 0xF9 else None,
+            )
+            await asyncio.sleep(0.2)
+            await client.write_gatt_char(
+                ADMIN_CMD_UUID,
+                bytes([0xF0, 0x67, 0x25, 0x02, 0xFF, 0xFF, 0xFF, 0xFF]),
+                response=True,
+            )
+            await asyncio.sleep(1.0)
+            assert f9_seen, "0xF9 did not stream before disconnect auto-stop test"
+        # Disconnected without sending stop; wait briefly and verify auto-stopped on reconnect
+        await asyncio.sleep(1.0)
+        async with BleakClient(addr, timeout=15.0) as client:
+            f9_after_reconn: list[bytes] = []
+            f4_reconn: list[bytes] = []
+
+            def _on_reconn_evt(_: object, d: bytearray) -> None:
+                b = bytes(d)
+                if len(b) >= 5 and b[0] == 0xF9:
+                    f9_after_reconn.append(b)
+                elif len(b) == 10 and b[0] == 0x00 and b[2] == 0xF4:
+                    f4_reconn.append(b)
+
+            await client.start_notify(ADMIN_EVT_UUID, _on_reconn_evt)
+            await asyncio.sleep(1.2)
+            assert not f9_after_reconn, f"0xF9 still streaming after BLE disconnect: {len(f9_after_reconn)} pkts"
+            assert f4_reconn, "Missing auto 0xF4 after reconnect"
+            bc_reconn, _, err_reconn, line_reconn, _ = decode_f4(f4_reconn[-1][2:])
+            assert err_reconn == 0, f"Post-disconnect 0xF4 err=0x{err_reconn:04X} line={line_reconn}"
+            if boot_before_f9 is not None:
+                assert bc_reconn == boot_before_f9, (
+                    f"Unexpected reboot on 0xF9 disconnect: boot {boot_before_f9} -> {bc_reconn}"
+                )
+            ok("Admin 0xF9 auto-stop on BLE disconnect", f"0 leaked pkts, boot={bc_reconn}")
 
     # Optional buttonless DFU test (0xF0:0x64)
     if test_dfu_trigger:
@@ -385,6 +473,89 @@ async def run_ble_suite(
         ok("Re-flashed cleanly back to app mode")
 
 
+async def _ble_target_advertising(target_addr: str, scan_s: float = 4.0) -> bool:
+    devs = await BleakScanner.discover(timeout=scan_s, return_adv=True)
+    return any(addr.lower() == target_addr.lower() for addr in devs)
+
+
+def run_sleep_stay_off_suite(
+    device_id: int,
+    target_addr: str,
+    wait_timeout_s: float,
+    soak_s: float,
+) -> None:
+    """Passively wait for WDT SYSTEMOFF and assert zero ANT+/BLE wakeups across the soak window.
+
+    Catches both immediate t=0s PIN_SHAKE wake loops (v2.10.0 Bug 1) and delayed
+    t=81.6s MMA8652FC WAKE->SLEEP ASLP self-wakes (Bug 2) when soak_s >= 120s.
+    """
+    print(
+        f"\n=== WDT Sleep & Stay-Off Verification (device_id={device_id}, "
+        f"wait<={wait_timeout_s:.0f}s, soak={soak_s:.0f}s) ==="
+    )
+    lock = threading.Lock()
+    state = {"rx": 0, "last_rx": time.monotonic(), "wake_pages": []}
+
+    def _on_page(data: list[int]) -> None:
+        with lock:
+            state["rx"] += 1
+            state["last_rx"] = time.monotonic()
+            state["wake_pages"].append((time.monotonic(), list(data)))
+
+    t_start = time.monotonic()
+    with IrtFecClient(device_id=device_id, on_page=_on_page) as _client:
+        # Phase 1: Wait for WDT to put roller into SYSTEMOFF (>= 8s consecutive ANT+ silence)
+        sleep_detected_at: float | None = None
+        while time.monotonic() - t_start < wait_timeout_s:
+            time.sleep(1.0)
+            with lock:
+                rx = state["rx"]
+                gap = time.monotonic() - state["last_rx"]
+                if rx > 0 and gap >= 8.0:
+                    sleep_detected_at = state["last_rx"]
+                    state["wake_pages"].clear()
+                    break
+
+        assert sleep_detected_at is not None, (
+            f"Roller did NOT enter WDT SYSTEMOFF within {wait_timeout_s:.0f}s "
+            f"(rx={state['rx']} pages; check for WDT reload or instant wake loop)"
+        )
+        ok("WDT entered SYSTEMOFF (ANT+ silent >= 8 s)", f"after {sleep_detected_at - t_start:.1f} s")
+
+        # Phase 2: Soak for >= soak_s (> 81.6 s ASLP window) monitoring BOTH ANT+ and BLE
+        soak_start = time.monotonic()
+        last_ble_check = soak_start
+        while time.monotonic() - soak_start < soak_s:
+            time.sleep(1.0)
+            with lock:
+                woke = list(state["wake_pages"])
+            if woke:
+                dt = woke[0][0] - sleep_detected_at
+                sample = " ".join(f"{b:02X}" for b in woke[0][1])
+                raise AssertionError(
+                    f"Roller self-woke during SYSTEMOFF soak at +{dt:.1f} s (ANT+ RX: {sample})!"
+                )
+            now = time.monotonic()
+            if now - last_ble_check >= 25.0:
+                last_ble_check = now
+                if asyncio.run(_ble_target_advertising(target_addr, scan_s=4.0)):
+                    raise AssertionError(
+                        f"Roller BLE ({target_addr}) started advertising during SYSTEMOFF soak at "
+                        f"+{time.monotonic() - sleep_detected_at:.1f} s!"
+                    )
+
+        # Final BLE check at end of soak
+        if asyncio.run(_ble_target_advertising(target_addr, scan_s=4.0)):
+            raise AssertionError(
+                f"Roller BLE ({target_addr}) advertising at end of {soak_s:.0f} s SYSTEMOFF soak!"
+            )
+
+    ok(
+        "Stayed in SYSTEMOFF across full soak (no t=0s or t=81.6s self-wake)",
+        f"{soak_s:.0f} s ANT+ & BLE silent",
+    )
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="E2E release smoke test for Inside Ride e-Motion rollers.")
     p.add_argument("--device-id", type=int, default=0, help="ANT+ FE-C device ID (0 = first found)")
@@ -393,6 +564,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--reflash", type=Path, default=None, help="DFU .zip to flash back after --test-dfu-trigger (defaults to --flash)")
     p.add_argument("--expect-fw", default=None, help="Expected FW version string, e.g. X.Y.Z")
     p.add_argument("--test-dfu-trigger", action="store_true", help="Also test Admin BLE 0xF0:0x64 DFU reboot (requires --flash or --reflash)")
+    p.add_argument("--test-sleep-stay-off", action="store_true", help="Passively wait for WDT SYSTEMOFF and verify roller stays off (>= 120 s soak)")
+    p.add_argument("--sleep-wait-timeout", type=float, default=440.0, help="Max seconds to wait for WDT SYSTEMOFF (default 440)")
+    p.add_argument("--sleep-soak-seconds", type=float, default=120.0, help="Seconds to verify roller stays in SYSTEMOFF (> 81.6 s ASLP window; default 120)")
     p.add_argument("--skip-cache-clear", action="store_true", help="Skip BlueZ bluetoothctl remove <MAC>")
     p.add_argument("--no-ant", action="store_true", help="Skip ANT+ baseline and coexistence checks")
     p.add_argument("--timeout", type=float, default=8.0, help="BLE scan timeout in seconds")
@@ -495,6 +669,16 @@ def main() -> int:
             bc, reason, err, line, up = decode_f4(ant_pages[PAGE_IRT_DIAGNOSTICS])
             assert err == 0, f"Post-DFU 0xF4 last_err=0x{err:04X} line={line}"
             ok("Post-reflash ANT+ 0xF4 clean", f"boot={bc} reason=0x{reason:02X} err=0x0000 up={up}s")
+
+        if args.test_sleep_stay_off:
+            if args.no_ant:
+                raise RuntimeError("--test-sleep-stay-off requires ANT+ monitoring (omit --no-ant)")
+            run_sleep_stay_off_suite(
+                device_id=args.device_id,
+                target_addr=addr,
+                wait_timeout_s=args.sleep_wait_timeout,
+                soak_s=args.sleep_soak_seconds,
+            )
 
         print("\nALL SMOKE TESTS PASSED!")
         return 0

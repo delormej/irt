@@ -29,23 +29,49 @@ uint8_t accelerometer_src(void);
 
 uint32_t accelerometer_data_get(accelerometer_data_t* p_data);
 
-/**@brief Starts opt-in 50 Hz F_READ=1 circular FIFO capture mode (0xF9) using non-fatal TWI. */
+/**@brief Starts opt-in 50 Hz F_READ=1 circular FIFO capture mode (0xF9) using non-fatal TWI.
+ *        Idempotent when already enabled (preserves FIFO and sequence counter).
+ */
 bool accelerometer_stream_start(void);
 
-/**@brief Stops FIFO capture and restores normal wake/sleep accelerometer config (non-fatal TWI). */
-void accelerometer_stream_stop(void);
+/**@brief Stops FIFO capture and restores normal wake/sleep accelerometer config (non-fatal TWI).
+ * @return true if streaming was active and normal mode was restored (caller should reload WDT
+ *         so MMA8652FC has a full 300 s window to enter SLEEP before WDT reset).
+ */
+bool accelerometer_stream_stop(void);
+
+/**@brief Marks FIFO capture stopped and clears the .NoInit dirty marker without TWI traffic
+ *        (for power-down paths that immediately invoke accelerometer_reset()).
+ */
+void accelerometer_stream_mark_stopped(void);
 
 /**@brief Returns true when 50 Hz FIFO streaming mode is active. */
 bool accelerometer_stream_is_enabled(void);
+
+/**@brief Returns true when .NoInit RAM indicates 0xF9 streaming left MMA8652FC modified
+ *        (e.g. WDT reset fired while 0xF9 was active).
+ */
+bool accelerometer_stream_was_dirty(void);
 
 /**@brief Drains 12..16 fore-aft 8-bit samples from FIFO into a 0xF9 packet (stack I2C buf).
  * @return Encoded packet length (4..20), or 0 if not ready / TWI error.
  */
 uint8_t accelerometer_stream_poll(uint8_t out_pkt[20]);
 
-/**@brief SoftDevice-free write-only restore of MMA8652FC wake-on-motion before SYSTEMOFF
- *        (safe to invoke from check_reset_reason() on WDT reset before s310_init()).
+/**@brief SoftDevice-free bare-metal TWI1 restore of MMA8652FC to non-ASLP HPF Transient
+ *        wake-on-motion before SYSTEMOFF (safe from check_reset_reason() before s310_init()).
+ * @return true if wake-on-motion is active and PIN_SHAKE reads HIGH (safe to arm SENSE_Low);
+ *         false if fallback to STANDBY ran or PIN_SHAKE is still LOW (do not arm PIN_SHAKE wake).
  */
-void accelerometer_restore_wakeup_for_sleep(void);
+bool accelerometer_restore_wakeup_for_sleep(void);
+
+/**@brief SoftDevice-free bare-metal TWI1 reset + STANDBY with all interrupts disabled
+ *        (used by rapid-fault loop breaker before SYSTEMOFF so only PIN_PBSW wakes).
+ */
+void accelerometer_bare_standby_for_sleep(void);
+
+#ifdef UNIT_TEST
+void test_accel_set_dirty_magic_raw(uint32_t raw_magic);
+#endif
 
 #endif // ACCELEROMETER_H

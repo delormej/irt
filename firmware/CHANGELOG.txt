@@ -1,9 +1,96 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.10.0 down to 1.15.6 (newest first)
+Releases covered: 2.10.1 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.10.1  (2026-12-30)  [Fix v2.10.0 WDT SYSTEMOFF Self-Wake Loop & Sleep Regression Tests]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed critical `v2.10.0` sleep regression where idle rollers never stayed
+    in `SYSTEMOFF` (cycling every `~378.5 s` with `+2` `boot_count` jumps:
+    WDT `DOG` reset -> immediate `OFF` wake on `PIN_SHAKE`):
+      * Root cause: `check_reset_reason()` called
+        `accelerometer_restore_wakeup_for_sleep()` unconditionally on every WDT
+        reset, writing `CTRL_REG1 = 0x99` (`WAKE` mode with `INT_EN_ASLP` on
+        `INT1` / `PIN_SHAKE`) without clearing `SRC_ASLP` via `SYSMOD` (causing
+        an immediate `t = 0 s` wake) and resetting `ASLP_COUNT = 0xFF` (which
+        would also self-wake `81.6 s` later on `WAKE -> SLEEP`).
+      * Layer 1 (`.NoInit` dirty tracking, `accelerometer.c` / `main.c`): added
+        a `volatile` 32-bit `.NoInit` magic token (`0x41435354`, 4 B in `RAM2`,
+        0 B app RAM cost) set *before* the first TWI write in
+        `accelerometer_stream_start()` and cleared only after successful
+        restore/init/reset. Normal WDT resets where `0xF9` was not active and
+        `PIN_SHAKE` reads HIGH now perform zero TWI1 traffic (matching `v2.9.6`).
+      * Layer 2 (Hardened bare-metal TWI1 sleep restore, `accelerometer.c`):
+        when WDT fires while `0xF9` was dirty or `PIN_SHAKE` is LOW, performs
+        18-pulse TWI bus clear (pre-driving `SCL`/`SDA` HIGH), `SOFTWARE_RESET`
+        with NACK tolerance + nRF51 PAN 56 `NRF_TWI1` power-cycle recovery and
+        direct `NRF_PPI` CH6 Repeated-Start `RST` polling, configures non-ASLP
+        HPF `TRANSIENT` wake (`CTRL_REG4 = INT_EN_TRANS`, `CTRL_REG5 = INT_CFG_TRANS`,
+        `SLPE = 0`, `MODS = 11` Low Power, `HPF_BYP = 0` so flat/tilted/vertical
+        storage behave identically), settles HPF for `200 ms`, clears
+        `TRANSIENT_SRC`/`INT_SOURCE`, and falls back to `STANDBY` +
+        `CTRL_REG4 = 0x00` on any TWI error or stuck-LOW `PIN_SHAKE`.
+      * Hardware loop-breaker (`irt_peripheral.c` / `main.c`):
+        `peripheral_wakeup_set(bool enable_shake_wake)` waits `5 µs` after
+        `PIN_SHAKE` `INPUT_Connect` and refuses to arm `GPIO_PIN_CNF_SENSE_Low`
+        if `PIN_SHAKE` reads `0`.
+  - Closed late-probe WDT self-wake race (`main.c` / `accelerometer.c`):
+      * `accelerometer_stream_stop()` now returns `bool` (`true` when restoring
+        normal `WAKE` mode); both `on_raw_stream_stop()` and explicit
+        `0xF0:0x67:0x25:0x00` stop in `on_set_parameter()` call `WDT_RELOAD()`
+        so MMA8652FC always reaches `SLEEP` (`81.6 s`) before WDT (`300 s`).
+      * `accelerometer_restore_normal_mode()` now clears `INT_SOURCE`, `SYSMOD`,
+        and `FF_MT_SRC` after restoring `0x99`, and preserves the `.NoInit`
+        dirty marker if any TWI op fails.
+  - Fixed rapid-fault reboot loop (`boot_diag_rapid_fault_limit_reached()`) and
+    critical low-battery shutdown (`BATTERY_LED_CRITICAL_SHUTDOWN`) self-waking
+    after `~81.6 s`:
+      * Rapid-fault `SYSTEMOFF` now runs `accelerometer_bare_standby_for_sleep()`
+        + `peripheral_wakeup_set(false)` so only `PIN_PBSW` wakes/enters DFU.
+      * Critical low-battery shutdown now calls `on_power_down(true)` (clean
+        standby until `PIN_PBSW`/charger) and `on_power_down(true)` uses
+        `accelerometer_stream_mark_stopped()` to avoid 12 redundant TWI writes
+        before `accelerometer_reset()`.
+  - Made `accelerometer_stream_start()` idempotent when already enabled (fixes
+    `F_READ`-while-`FMODE!=0` datasheet violation when upgrading `0x02 -> 0x03`).
+
+Added
+  - Host-side CuTest suite `firmware/emotion_test/accelerometer/test_accelerometer.c`
+    (`test_accelerometer.exe`, 12 tests wired into `docker-build.sh test`) with
+    a stateful virtual MMA8652FC emulator verifying `.NoInit` dirty lifecycle,
+    datasheet `F_READ` sequencing, `SRC_ASLP` clearing, `SOFTWARE_RESET` NACK +
+    timeout recovery, non-ASLP HPF `TRANSIENT` wake invariants, and stuck-pin
+    fallback.
+  - Release smoke test (`smoke_test_roller.py`): always-on `0xF6`/`0xF7`
+    allowlist, `0xF9` start/idempotent double-start/stop, and BLE-disconnect
+    auto-stop checks for `FW >= 2.10.0`, plus opt-in `--test-sleep-stay-off`
+    passive ANT+ & BLE soak gate (`<= 440 s` WDT + `120 s` silence soak).
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_10_1`):
+      * `.bin`: `57,148 B` (`+1,080 B` vs `2.10.0`'s `56,068 B`; `64,708 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `57,651 B` (`+1,080 B` vs `2.10.0`'s `56,571 B`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `576 B` (`-8 B` vs `2.10.0`'s
+        `584 B`; `__HeapLimit=0x20003540`, `__StackLimit=0x20003780`; `.NoInit`
+        `RAM2` `24/128 B`).
+      * `__aeabi_d*` soft-float double symbols: `0`; `sqrtf` symbols: `0`.
+  - Automated tests: `239/239` firmware CuTest passing (`12/12` new
+    accelerometer tests); clean debug build passing, clean release restored in
+    `_build/`. CLI: `105/105` pytest passing.
+  - Live hardware smoke & sleep validation on `#5680` (`CE:77:86:CE:D0:FD`):
+      * Full ANT+ FE-C, BLE FTMS (10A/10C), IRT Admin (10D + `0xF6`/`0xF7`),
+        `0xF9` start/double-start/stop + BLE disconnect auto-stop, and
+        buttonless Admin DFU (`0xF0:0x64`, `ACK_OK` at `dt=419 ms`) PASSED
+        (`boot=3 reason=0x04 last_err=0x0000`).
+      * Post-`0xF9` WDT sleep & stay-off soak (`--test-sleep-stay-off`) PASSED:
+        entered `SYSTEMOFF` after `369.4 s`, remained completely silent on both
+        ANT+ FE-C and BLE across the full `120 s` soak (`> 81.6 s` ASLP window).
+      * Shake-to-wake from `SYSTEMOFF` verified on physical movement.
 
 --------------------------------------------------------------------------------
 Version 2.10.0  (2026-12-30)  [Observe-Only ERG Diagnostics 0xF6/0xF7, Raw Capture 0xF8/0xF9 & Pixel 10 Fullscreen UI]

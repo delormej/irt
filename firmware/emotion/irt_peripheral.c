@@ -11,6 +11,7 @@
 #include "app_timer.h"
 #include "irt_button.h"
 #include "nrf_gpio.h"
+#include "nrf_delay.h"
 #include "accelerometer.h"
 #include "temperature.h"
 #include "boards.h"
@@ -258,15 +259,21 @@ void peripheral_powerdown(bool accelerometer_off)
 /**@brief	Sets the pins to wake the device from sleep (button push and accelerometer).
  *
  */
-void peripheral_wakeup_set()
+void peripheral_wakeup_set(bool enable_shake_wake)
 {
-	// Accelerometer interrupt signal
+	// Accelerometer interrupt signal (always configure input with SENSE disabled first).
 	NRF_GPIO->PIN_CNF[PIN_SHAKE] = (GPIO_PIN_CNF_DRIVE_S0S1 << GPIO_PIN_CNF_DRIVE_Pos)
             | (NRF_GPIO_PIN_NOPULL << GPIO_PIN_CNF_PULL_Pos)
             | (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
             | (GPIO_PIN_CNF_DIR_Input << GPIO_PIN_CNF_DIR_Pos);
-	// SENSE transition from high to LOW.  Configure the pin sense separately per PANv2.1 #8
-	NRF_GPIO->PIN_CNF[PIN_SHAKE] |= (GPIO_PIN_CNF_SENSE_Low << GPIO_PIN_CNF_SENSE_Pos);
+	nrf_delay_us(5u);
+
+	// Hardware loop-breaker: only arm SENSE_Low when requested AND PIN_SHAKE is actually HIGH.
+	if (enable_shake_wake && (nrf_gpio_pin_read(PIN_SHAKE) != 0u))
+	{
+		// SENSE transition from high to LOW.  Configure the pin sense separately per PANv2.1 #8
+		NRF_GPIO->PIN_CNF[PIN_SHAKE] |= (GPIO_PIN_CNF_SENSE_Low << GPIO_PIN_CNF_SENSE_Pos);
+	}
 
 	if (HW_REVISION >= 2) // IRT_REV_2A_H
 	{

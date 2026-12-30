@@ -12,6 +12,9 @@
 #include "raw_stream.h"
 #include "irt_peripheral.h"
 #include "nrf_gpio.h"
+#ifndef UNIT_TEST
+#include "nrf_delay.h"
+#endif
 #include "twi_master.h"
 #include "twi_master_config.h"
 #include "app_error.h"
@@ -63,7 +66,18 @@
 		If the bit value is 1, then the functional block�s interrupt is routed to INT1.
 */
 #define INT_CFG_FF_MT		_BIT(2)		// Freefall/motion INT1/INT2 configuration.
+#define INT_CFG_TRANS		_BIT(5)		// Transient INT1/INT2 configuration.
 #define INT_CFG_ASLP		_BIT(7)		// Auto-Sleep/Wake INT1/INT2 configuration.
+
+/* Non-ASLP HPF Transient wake-on-motion constants (for bare-metal sleep restore). */
+#define TRANSIENT_CFG_ALL_AXES		0x0Eu	// ZTEFE|YTEFE|XTEFE, ELE=0 (unlatched), HPF_BYP=0
+#define TRANSIENT_THS_0_25G			0x04u	// 4 * 0.063g = 0.252g
+#define TRANSIENT_COUNT_20MS		0x02u	// 2 samples @ 100 Hz = 20 ms debounce
+#define CTRL_REG2_MODS_LOW_POWER	0x03u	// MODS=11 (Low Power, ~24 uA), SLPE=0 (no ASLP!)
+#define CTRL_REG1_WAKE_100HZ		0x19u	// DR=011 (100 Hz), F_READ=0, ACTIVE=1
+
+/* Magic token stored in .NoInit RAM2 while 0xF9 FIFO streaming owns the MMA8652FC. */
+#define ACCEL_STREAM_DIRTY_MAGIC	0x41435354UL	// "ACST"
 
 /* FIFO Modes */
 #define FMODE_DISABLE		(0x00 << 6)
@@ -144,6 +158,25 @@ enum {
 
 static bool    m_accel_stream_enabled = false;
 static uint8_t m_accel_stream_seq     = 0u;
+
+#if defined(__arm__) && !defined(UNIT_TEST)
+static volatile uint32_t m_accel_stream_dirty_magic __attribute__((section(".NoInit")));
+#else
+static volatile uint32_t m_accel_stream_dirty_magic = 0u;
+#endif
+
+static inline void accel_dirty_set(void)
+{
+	m_accel_stream_dirty_magic = ACCEL_STREAM_DIRTY_MAGIC;
+	__asm__ volatile("" ::: "memory");
+}
+
+static inline void accel_dirty_clear(void)
+{
+	__asm__ volatile("" ::: "memory");
+	m_accel_stream_dirty_magic = 0u;
+	__asm__ volatile("" ::: "memory");
+}
 
 static bool accelerometer_read_checked(uint8_t reg, uint8_t *data, uint8_t size)
 {
@@ -315,6 +348,11 @@ bool accelerometer_reset(void)
 	} 	while (tries &&  (val & SOFTWARE_RESET));
 
 	// Returns success if happened in less than max tries.
+	if (tries > 0)
+	{
+		m_accel_stream_enabled = false;
+		accel_dirty_clear();
+	}
 	return (tries > 0);
 }
 
@@ -333,6 +371,8 @@ void accelerometer_init(void)
 	twi_master_init();
 	enable_interrupt();
 	read_test();
+	m_accel_stream_enabled = false;
+	accel_dirty_clear();
 }
 
 uint32_t accelerometer_data_get(accelerometer_data_t* p_data)
@@ -377,55 +417,119 @@ static const uint8_t m_wake_restore_seq[][2] = {
 static void accelerometer_restore_normal_mode(void)
 {
 	/* Restore normal wake/sleep config via non-fatal TWI writes. */
+	bool ok = true;
 	for (uint8_t i = 0u; i < (uint8_t)(sizeof(m_wake_restore_seq) / sizeof(m_wake_restore_seq[0])); i++)
 	{
-		(void)accelerometer_write(m_wake_restore_seq[i][0], m_wake_restore_seq[i][1]);
+		if (!accelerometer_write(m_wake_restore_seq[i][0], m_wake_restore_seq[i][1]))
+		{
+			ok = false;
+		}
+	}
+
+	/* Clear any latched SRC_ASLP / SRC_FF_MT interrupt so INT1 (PIN_SHAKE) returns HIGH
+	 * immediately (matching read_test() in accelerometer_init()). */
+	uint8_t dummy = 0u;
+	ok = accelerometer_read_checked(REG8652_INT_SOURCE, &dummy, 1u) && ok;
+	ok = accelerometer_read_checked(REG8652_SYSMOD,     &dummy, 1u) && ok;
+	ok = accelerometer_read_checked(REG8652_FF_MT_SRC,  &dummy, 1u) && ok;
+
+	/* Only clear .NoInit dirty marker if TWI restore succeeded; if TWI failed, keep it set
+	 * so WDT bare-metal restore will still recover MMA8652FC before SYSTEMOFF. */
+	if (ok)
+	{
+		accel_dirty_clear();
 	}
 }
 
-static bool bare_twi1_write2(uint8_t reg, uint8_t val)
+static const uint8_t m_sleep_transient_wake_seq[][2] = {
+	{ REG8652_CTRL_REG1,        MMA8652FC_STANDBY },
+	{ REG8652_F_SETUP,          FMODE_DISABLE },
+	{ REG8652_XYZ_DATA_CFG,     0x00u },
+	{ REG8652_HP_FILTER_CUTOFF, 0x00u },
+	{ REG8652_TRANSIENT_CFG,    TRANSIENT_CFG_ALL_AXES },
+	{ REG8652_TRANSIENT_THS,    TRANSIENT_THS_0_25G },
+	{ REG8652_TRANSIENT_COUNT,  TRANSIENT_COUNT_20MS },
+	{ REG8652_CTRL_REG2,        CTRL_REG2_MODS_LOW_POWER },
+	{ REG8652_CTRL_REG3,        0x00u },
+	{ REG8652_CTRL_REG4,        INT_EN_TRANS },
+	{ REG8652_CTRL_REG5,        INT_CFG_TRANS },
+	{ REG8652_CTRL_REG1,        CTRL_REG1_WAKE_100HZ }
+};
+
+#ifdef UNIT_TEST
+/* Host-side unit-test hooks for bare-metal SoftDevice-free TWI1/GPIO/delay ops. */
+extern void test_bare_twi1_clear_bus(void);
+extern void test_bare_twi1_init(void);
+extern void test_bare_twi1_deinit(void);
+extern bool test_bare_twi1_write2(uint8_t reg, uint8_t val);
+extern bool test_bare_twi1_read1(uint8_t reg, uint8_t *p_val);
+extern void test_bare_delay_ms(uint32_t ms);
+extern bool test_bare_pin_shake_read(void);
+
+#define bare_twi1_clear_bus()         test_bare_twi1_clear_bus()
+#define bare_twi1_init()              test_bare_twi1_init()
+#define bare_twi1_deinit()            test_bare_twi1_deinit()
+#define bare_twi1_write2(reg, val)    test_bare_twi1_write2((reg), (val))
+#define bare_twi1_read1(reg, p_val)   test_bare_twi1_read1((reg), (p_val))
+#define bare_delay_ms(ms)             test_bare_delay_ms((ms))
+#define bare_pin_shake_read()         test_bare_pin_shake_read()
+
+void test_accel_set_dirty_magic_raw(uint32_t raw_magic)
 {
-	uint8_t bytes[2] = { reg, val };
+	m_accel_stream_dirty_magic = raw_magic;
+}
+#else
+static void bare_twi1_clear_bus(void)
+{
+	NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
 
-	NRF_TWI1->EVENTS_TXDSENT = 0;
-	NRF_TWI1->EVENTS_ERROR   = 0;
-	NRF_TWI1->EVENTS_STOPPED = 0;
-	NRF_TWI1->ADDRESS        = MMA8652FC_I2C_ADDRESS;
-	NRF_TWI1->TXD            = bytes[0];
-	NRF_TWI1->TASKS_STARTTX  = 1;
+	/* Pre-drive OUT high BEFORE switching DIR to Output so SCL/SDA never glitch LOW on reset. */
+	nrf_gpio_pin_set(TWI_MASTER_CONFIG_DATA_PIN_NUMBER);
+	nrf_gpio_pin_set(TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER);
 
-	for (uint8_t i = 0u; i < 2u; i++)
+	NRF_GPIO->PIN_CNF[TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER] =
+		(GPIO_PIN_CNF_SENSE_Disabled << GPIO_PIN_CNF_SENSE_Pos)
+		| (GPIO_PIN_CNF_DRIVE_S0D1   << GPIO_PIN_CNF_DRIVE_Pos)
+		| (GPIO_PIN_CNF_PULL_Pullup  << GPIO_PIN_CNF_PULL_Pos)
+		| (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
+		| (GPIO_PIN_CNF_DIR_Output   << GPIO_PIN_CNF_DIR_Pos);
+
+	NRF_GPIO->PIN_CNF[TWI_MASTER_CONFIG_DATA_PIN_NUMBER] =
+		(GPIO_PIN_CNF_SENSE_Disabled << GPIO_PIN_CNF_SENSE_Pos)
+		| (GPIO_PIN_CNF_DRIVE_S0D1   << GPIO_PIN_CNF_DRIVE_Pos)
+		| (GPIO_PIN_CNF_PULL_Pullup  << GPIO_PIN_CNF_PULL_Pos)
+		| (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
+		| (GPIO_PIN_CNF_DIR_Output   << GPIO_PIN_CNF_DIR_Pos);
+
+	nrf_delay_us(5u);
+
+	if ((nrf_gpio_pin_read(TWI_MASTER_CONFIG_DATA_PIN_NUMBER) == 0u) ||
+	    (nrf_gpio_pin_read(TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER) == 0u))
 	{
-		uint32_t timeout = 20000UL;
-		while (NRF_TWI1->EVENTS_TXDSENT == 0 && NRF_TWI1->EVENTS_ERROR == 0 && (--timeout != 0UL))
+		for (uint8_t i = 0u; i < 18u; i++)
 		{
-		}
-		if (timeout == 0UL || NRF_TWI1->EVENTS_ERROR != 0)
-		{
-			NRF_TWI1->EVENTS_ERROR = 0;
-			NRF_TWI1->TASKS_STOP   = 1;
-			return false;
-		}
-		NRF_TWI1->EVENTS_TXDSENT = 0;
-		if (i == 0u)
-		{
-			NRF_TWI1->TXD = bytes[1];
+			nrf_gpio_pin_clear(TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER);
+			nrf_delay_us(5u);
+			nrf_gpio_pin_set(TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER);
+			nrf_delay_us(5u);
+			if (nrf_gpio_pin_read(TWI_MASTER_CONFIG_DATA_PIN_NUMBER) != 0u)
+			{
+				break;
+			}
 		}
 	}
 
-	NRF_TWI1->TASKS_STOP = 1;
-	uint32_t stop_to = 20000UL;
-	while (NRF_TWI1->EVENTS_STOPPED == 0 && (--stop_to != 0UL))
-	{
-	}
-	NRF_TWI1->EVENTS_STOPPED = 0;
-	return (stop_to != 0UL);
+	/* Manual STOP condition to release any slave left mid-transfer. */
+	nrf_gpio_pin_clear(TWI_MASTER_CONFIG_DATA_PIN_NUMBER);
+	nrf_delay_us(5u);
+	nrf_gpio_pin_set(TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER);
+	nrf_delay_us(5u);
+	nrf_gpio_pin_set(TWI_MASTER_CONFIG_DATA_PIN_NUMBER);
+	nrf_delay_us(5u);
 }
 
-void accelerometer_restore_wakeup_for_sleep(void)
+static void bare_twi1_init(void)
 {
-	/* Bare-metal, SoftDevice-free write-only TWI1 restore safe before s310_init()
-	 * (never calls sd_ppi_* or APP_ERROR_CHECK). */
 	NRF_GPIO->PIN_CNF[TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER] =
 		(GPIO_PIN_CNF_SENSE_Disabled << GPIO_PIN_CNF_SENSE_Pos)
 		| (GPIO_PIN_CNF_DRIVE_S0D1   << GPIO_PIN_CNF_DRIVE_Pos)
@@ -440,24 +544,243 @@ void accelerometer_restore_wakeup_for_sleep(void)
 		| (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
 		| (GPIO_PIN_CNF_DIR_Input    << GPIO_PIN_CNF_DIR_Pos);
 
-	NRF_TWI1->PSELSCL   = TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER;
-	NRF_TWI1->PSELSDA   = TWI_MASTER_CONFIG_DATA_PIN_NUMBER;
-	NRF_TWI1->FREQUENCY = TWI_FREQUENCY_FREQUENCY_K100 << TWI_FREQUENCY_FREQUENCY_Pos;
-	NRF_TWI1->ENABLE    = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
+	NRF_TWI1->EVENTS_TXDSENT  = 0;
+	NRF_TWI1->EVENTS_RXDREADY = 0;
+	NRF_TWI1->EVENTS_ERROR    = 0;
+	NRF_TWI1->EVENTS_STOPPED  = 0;
+	NRF_TWI1->EVENTS_BB       = 0;
+	NRF_TWI1->ERRORSRC        = 0xFFFFFFFFUL;
+	NRF_TWI1->SHORTS          = 0;
+	NRF_TWI1->PSELSCL         = TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER;
+	NRF_TWI1->PSELSDA         = TWI_MASTER_CONFIG_DATA_PIN_NUMBER;
+	NRF_TWI1->FREQUENCY       = TWI_FREQUENCY_FREQUENCY_K100 << TWI_FREQUENCY_FREQUENCY_Pos;
+	NRF_TWI1->ENABLE          = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
+}
 
-	for (uint8_t i = 0u; i < (uint8_t)(sizeof(m_wake_restore_seq) / sizeof(m_wake_restore_seq[0])); i++)
+static void bare_twi1_deinit(void)
+{
+	NRF_PPI->CHENCLR = PPI_CHENCLR_CH6_Msk;
+	NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+}
+
+static void bare_twi1_recover(void)
+{
+	/* nRF51 PAN 56 TWI module lock-up recovery: power-cycle NRF_TWI1 and re-init registers. */
+	NRF_PPI->CHENCLR       = PPI_CHENCLR_CH6_Msk;
+	NRF_TWI1->EVENTS_ERROR = 0;
+	NRF_TWI1->ERRORSRC     = 0xFFFFFFFFUL;
+	NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+	NRF_TWI1->POWER        = 0;
+	nrf_delay_us(5u);
+	NRF_TWI1->POWER        = 1;
+	bare_twi1_clear_bus();
+	bare_twi1_init();
+}
+
+static bool bare_twi1_write2(uint8_t reg, uint8_t val)
+{
+	uint8_t bytes[2] = { reg, val };
+
+	NRF_TWI1->EVENTS_TXDSENT = 0;
+	NRF_TWI1->EVENTS_ERROR   = 0;
+	NRF_TWI1->EVENTS_STOPPED = 0;
+	NRF_TWI1->ERRORSRC       = 0xFFFFFFFFUL;
+	NRF_TWI1->ADDRESS        = MMA8652FC_I2C_ADDRESS;
+	NRF_TWI1->TXD            = bytes[0];
+	NRF_TWI1->TASKS_STARTTX  = 1;
+
+	for (uint8_t i = 0u; i < 2u; i++)
 	{
-		if (!bare_twi1_write2(m_wake_restore_seq[i][0], m_wake_restore_seq[i][1]))
+		uint32_t timeout = 20000UL;
+		while (NRF_TWI1->EVENTS_TXDSENT == 0 && NRF_TWI1->EVENTS_ERROR == 0 && (--timeout != 0UL))
 		{
-			break;
+		}
+		if (timeout == 0UL || NRF_TWI1->EVENTS_ERROR != 0)
+		{
+			bare_twi1_recover();
+			return false;
+		}
+		NRF_TWI1->EVENTS_TXDSENT = 0;
+		if (i == 0u)
+		{
+			NRF_TWI1->TXD = bytes[1];
 		}
 	}
 
-	NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+	NRF_TWI1->TASKS_STOP = 1;
+	uint32_t stop_to = 20000UL;
+	while (NRF_TWI1->EVENTS_STOPPED == 0 && (--stop_to != 0UL))
+	{
+	}
+	if (stop_to == 0UL)
+	{
+		bare_twi1_recover();
+		return false;
+	}
+	NRF_TWI1->EVENTS_STOPPED = 0;
+	return true;
+}
+
+static bool bare_twi1_read1(uint8_t reg, uint8_t *p_val)
+{
+	if (p_val == NULL)
+	{
+		return false;
+	}
+
+	NRF_TWI1->EVENTS_TXDSENT  = 0;
+	NRF_TWI1->EVENTS_RXDREADY = 0;
+	NRF_TWI1->EVENTS_ERROR    = 0;
+	NRF_TWI1->EVENTS_STOPPED  = 0;
+	NRF_TWI1->EVENTS_BB       = 0;
+	NRF_TWI1->ERRORSRC        = 0xFFFFFFFFUL;
+	NRF_TWI1->ADDRESS         = MMA8652FC_I2C_ADDRESS;
+	NRF_TWI1->TXD             = reg;
+	NRF_TWI1->TASKS_STARTTX   = 1;
+
+	uint32_t timeout = 20000UL;
+	while (NRF_TWI1->EVENTS_TXDSENT == 0 && NRF_TWI1->EVENTS_ERROR == 0 && (--timeout != 0UL))
+	{
+	}
+	if (timeout == 0UL || NRF_TWI1->EVENTS_ERROR != 0)
+	{
+		bare_twi1_recover();
+		return false;
+	}
+	NRF_TWI1->EVENTS_TXDSENT = 0;
+
+	/* Repeated Start + 1-byte RX with direct NRF_PPI CH6 (SoftDevice-free, immune to Rev1 PAN 36). */
+	NRF_TWI1->EVENTS_BB       = 0;
+	NRF_TWI1->EVENTS_RXDREADY = 0;
+	NRF_TWI1->EVENTS_STOPPED  = 0;
+	NRF_PPI->CH[6].EEP        = (uint32_t)&NRF_TWI1->EVENTS_BB;
+	NRF_PPI->CH[6].TEP        = (uint32_t)&NRF_TWI1->TASKS_STOP;
+	NRF_PPI->CHENSET          = PPI_CHENSET_CH6_Msk;
+	NRF_TWI1->TASKS_STARTRX   = 1;
+
+	timeout = 20000UL;
+	while (NRF_TWI1->EVENTS_RXDREADY == 0 && NRF_TWI1->EVENTS_ERROR == 0 && (--timeout != 0UL))
+	{
+	}
+	if (timeout == 0UL || NRF_TWI1->EVENTS_ERROR != 0)
+	{
+		bare_twi1_recover();
+		return false;
+	}
+	NRF_TWI1->EVENTS_RXDREADY = 0;
+	*p_val = (uint8_t)NRF_TWI1->RXD;
+
+	uint32_t stop_to = 20000UL;
+	while (NRF_TWI1->EVENTS_STOPPED == 0 && (--stop_to != 0UL))
+	{
+	}
+	NRF_PPI->CHENCLR = PPI_CHENCLR_CH6_Msk;
+	if (stop_to == 0UL)
+	{
+		bare_twi1_recover();
+		return false;
+	}
+	NRF_TWI1->EVENTS_STOPPED = 0;
+	return true;
+}
+
+static void bare_delay_ms(uint32_t ms)
+{
+	nrf_delay_ms(ms);
+}
+
+static bool bare_pin_shake_read(void)
+{
+	nrf_gpio_cfg_input(PIN_SHAKE, NRF_GPIO_PIN_NOPULL);
+	nrf_delay_us(5u);
+	return (nrf_gpio_pin_read(PIN_SHAKE) != 0u);
+}
+#endif /* UNIT_TEST */
+
+static bool bare_mma8652_soft_reset(void)
+{
+	bare_twi1_clear_bus();
+	bare_twi1_init();
+
+	/* MMA8652FC commonly NACKs CTRL_REG2=SOFTWARE_RESET because its I2C state machine resets
+	 * immediately; ignore return value (bare_twi1_write2 performs PAN 56 recovery on error). */
+	(void)bare_twi1_write2(REG8652_CTRL_REG2, SOFTWARE_RESET);
+	bare_delay_ms(3u);
+
+	uint8_t ctrl2 = SOFTWARE_RESET;
+	for (uint8_t tries = 0u; tries < 10u; tries++)
+	{
+		if (bare_twi1_read1(REG8652_CTRL_REG2, &ctrl2) && ((ctrl2 & SOFTWARE_RESET) == 0u))
+		{
+			return true;
+		}
+		bare_delay_ms(1u);
+	}
+	return false;
+}
+
+bool accelerometer_restore_wakeup_for_sleep(void)
+{
+	/* Bare-metal, SoftDevice-free restore safe before s310_init().
+	 * Configures non-ASLP HPF Transient wake-on-motion (works flat, tilted, or vertical,
+	 * and never fires an 81.6 s WAKE->SLEEP self-wake interrupt during SYSTEMOFF). */
+	bool ok = bare_mma8652_soft_reset();
+
+	for (uint8_t i = 0u;
+	     ok && (i < (uint8_t)(sizeof(m_sleep_transient_wake_seq) / sizeof(m_sleep_transient_wake_seq[0])));
+	     i++)
+	{
+		ok = bare_twi1_write2(m_sleep_transient_wake_seq[i][0], m_sleep_transient_wake_seq[i][1]);
+	}
+
+	if (ok)
+	{
+		/* Settle 1 g HPF startup transient (f_c = 4 Hz @ 100 Hz -> tau ~40 ms; 200 ms = 5*tau). */
+		bare_delay_ms(200u);
+
+		uint8_t dummy = 0u;
+		(void)bare_twi1_read1(REG8652_TRANSIENT_SRC, &dummy);
+		(void)bare_twi1_read1(REG8652_INT_SOURCE, &dummy);
+	}
+
+	bool pin_high = bare_pin_shake_read();
+	if (!ok || !pin_high)
+	{
+		/* Fallback: silence MMA8652FC interrupts so SYSTEMOFF cannot wake-loop on PIN_SHAKE. */
+		(void)bare_twi1_write2(REG8652_CTRL_REG1, MMA8652FC_STANDBY);
+		(void)bare_twi1_write2(REG8652_CTRL_REG4, 0x00u);
+		ok = false;
+		pin_high = false;
+	}
+
+	m_accel_stream_enabled = false;
+	accel_dirty_clear();
+	bare_twi1_deinit();
+	return (ok && pin_high);
+}
+
+void accelerometer_bare_standby_for_sleep(void)
+{
+	(void)bare_mma8652_soft_reset();
+	(void)bare_twi1_write2(REG8652_CTRL_REG1, MMA8652FC_STANDBY);
+	(void)bare_twi1_write2(REG8652_CTRL_REG4, 0x00u);
+	m_accel_stream_enabled = false;
+	accel_dirty_clear();
+	bare_twi1_deinit();
 }
 
 bool accelerometer_stream_start(void)
 {
+	/* Idempotent if already streaming: avoids violating F_READ-while-FMODE!=0 sequencing
+	 * when client enables 0xF8 ticks while 0xF9 accel is already active (flags 0x02 -> 0x03). */
+	if (m_accel_stream_enabled)
+	{
+		return true;
+	}
+
+	/* Mark .NoInit dirty BEFORE first TWI write so a WDT reset mid-start is still caught. */
+	accel_dirty_set();
+
 	/* Configure MMA8652FC per datasheet sequencing: F_READ can ONLY be changed while
 	 * FMODE == 00 (FIFO disabled) and ACTIVE == 0 (STANDBY). Enable circular FIFO AFTER
 	 * setting F_READ=1, then set ACTIVE=1. Non-fatal bool TWI helpers only. */
@@ -483,19 +806,31 @@ bool accelerometer_stream_start(void)
 	return false;
 }
 
-void accelerometer_stream_stop(void)
+bool accelerometer_stream_stop(void)
 {
 	if (!m_accel_stream_enabled)
 	{
-		return;
+		return false;
 	}
 	m_accel_stream_enabled = false;
 	accelerometer_restore_normal_mode();
+	return true;
+}
+
+void accelerometer_stream_mark_stopped(void)
+{
+	m_accel_stream_enabled = false;
+	accel_dirty_clear();
 }
 
 bool accelerometer_stream_is_enabled(void)
 {
 	return m_accel_stream_enabled;
+}
+
+bool accelerometer_stream_was_dirty(void)
+{
+	return (m_accel_stream_dirty_magic == ACCEL_STREAM_DIRTY_MAGIC);
 }
 
 uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
