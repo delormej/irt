@@ -290,7 +290,6 @@ export interface FecMagCal {
   kGap: number;
   uninitialized: boolean;
   version?: number;
-  vPk0Mps?: number;
   drumDeltaTC?: number;
   magnetType?: 'large' | 'small';
 }
@@ -615,7 +614,7 @@ export function decodeFecMagCal(data: ArrayLike<number>): FecMagCal {
       ? 1.0
       : Math.min(2.5, Math.max(0.25, 1.0 + gapOffset / 1000.0));
   const rawVersion = data[3] & 0xff;
-  const rawV = readU16LE(data, 4);
+  // Bytes 4–5 are reserved (0xFFFF) in FW >= 2.9.4 (previously unused v_pk0 in v2.1.4–v2.9.3).
   const rawDeltaT = data[6] & 0xff;
   const rawMagnetType = data[7] & 0xff;
   const magnetType: 'large' | 'small' | undefined =
@@ -625,7 +624,6 @@ export function decodeFecMagCal(data: ArrayLike<number>): FecMagCal {
     kGap,
     uninitialized,
     version: rawVersion === 0xff ? undefined : rawVersion,
-    vPk0Mps: rawV === 0xffff ? undefined : rawV / 1000,
     drumDeltaTC: rawDeltaT === 0xff ? undefined : rawDeltaT * 0.5,
     ...(magnetType !== undefined ? { magnetType } : {}),
   };

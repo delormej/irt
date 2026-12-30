@@ -56,9 +56,9 @@ export const MAG_LUT_A10: readonly number[] = [
 
 export type MagnetType = 'large' | 'small';
 
-export const MAG_SMALL_V_PK0_MPS = 9.377;
+export const MAG_SMALL_V_PK0_MPS = 9.790;
 export const MAG_SMALL_MAX_RESISTANCE = 800;
-export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1630;
+export const MAG_SMALL_TARGET_TIME_MAG_ON_MS = 1670;
 export const MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1140;
 export const LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS = 2230;
 export const LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
@@ -66,12 +66,12 @@ export const LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS = 1830;
 /**
  * 33-point magnetic engagement LUT A(x) for legacy small 17x10 mm magnet
  * at user servo positions 800, 825, ..., 1600 (step 25, strictly decreasing, ends in 0).
- * Locked from stitched Phase 13B bench sweeps (102 clean holds, Dec 22 + Dec 23 2026).
+ * Locked from Phase 13B/13C + 2026-12-29 K_drag=0.015728 refit (v2.9.2).
  */
 export const MAG_LUT_SMALL_A10: readonly number[] = [
-  4902, 4873, 4818, 4726, 4611, 4453, 4258, 4034, 3775, 3480, 3161,
-  2836, 2520, 2227, 1954, 1692, 1436, 1180,  935,  712,  525,  382,
-   279,  207,  155,  117,   88,   65,   48,   34,   21,   10,    0,
+  5245, 5139, 5038, 4951, 4849, 4669, 4438, 4183, 3895, 3570, 3215,
+  2857, 2526, 2224, 1936, 1664, 1412, 1170,  938,  731,  564,  426,
+   302,  203,  140,  105,   77,   57,   41,   31,   20,   10,    0,
 ];
 
 /** Default 7 standard resistance levels (0 = parked off, 6 = max resistance). */

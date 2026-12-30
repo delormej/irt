@@ -317,7 +317,7 @@ With per-stroke mean power every ~0.33 s (at 90 rpm) and θ from the PM, the con
 
 ### 7.6 Role of the accelerometer
 
-- The PCB floats with the roller frame (confirmed), so fore-aft surge is observable. See [Phase 19 §4](../phases/phase-19-optional-cycling-dynamics-enhancements.md#4-sub-phase-19b--raw-dynamics-capture-stream-enabler).
+- The PCB floats with the roller frame (confirmed), so fore-aft surge is observable. See [Phase 19 §3](../phases/phase-19-cycling-dynamics-and-standing-loss.md#3-detailed-architecture--19b-raw-capture-stream-0xf8--0xf9).
 - Possible uses in Phase 20: **gating** (don't update θ while standing or sprinting, when the drivetrain loss model may change) and **disturbance labeling** in offline analysis.
 - It is not a power sensor. The frame's motion depends on rider mass, technique and roller-stand compliance.
 

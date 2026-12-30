@@ -260,6 +260,40 @@ export function resolveErgTargetW(
   return ergTargetW ?? extraInfo?.target ?? null;
 }
 
+export function resolvePmPairedToRoller(params: {
+  extraInfo: IrtExtraInfo | null;
+  isPmLinkedToRoller?: boolean;
+}): boolean {
+  if (params.extraInfo !== null) {
+    return params.extraInfo.powerMeterConnected;
+  }
+  return Boolean(params.isPmLinkedToRoller);
+}
+
+export function resolveRideAvgPower(params: {
+  avgWindow: 3 | 10 | 30;
+  rideStats: RideStats;
+  pmConnected: boolean;
+}): { avgPowerW: number; rollerAvgPowerW: number; source: 'pm' | 'roller' } {
+  const rollerAvgPowerW =
+    params.avgWindow === 3
+      ? params.rideStats.powerAvg3s
+      : params.avgWindow === 10
+        ? params.rideStats.powerAvg10s
+        : params.rideStats.powerAvg30s;
+  const pmAvgPowerW =
+    params.avgWindow === 3
+      ? params.rideStats.pmPowerAvg3s
+      : params.avgWindow === 10
+        ? params.rideStats.pmPowerAvg10s
+        : params.rideStats.pmPowerAvg30s;
+
+  if (params.pmConnected && pmAvgPowerW !== null) {
+    return { avgPowerW: pmAvgPowerW, rollerAvgPowerW, source: 'pm' };
+  }
+  return { avgPowerW: rollerAvgPowerW, rollerAvgPowerW, source: 'roller' };
+}
+
 export type RideBleControlBannerState = 'none' | 'cps_read_only' | 'needs_control';
 
 export function getRideBleControlBannerState(params: {
@@ -313,6 +347,7 @@ export interface RideViewProps {
   powerMeterConnectionState?: DeviceConnectionState;
   powerMeterTelemetry?: BikePowerTelemetry | null;
   powerMeterLabel?: string;
+  pmPairedToRoller?: boolean;
   busy: boolean;
   screenAwake?: boolean;
   extraInfo: IrtExtraInfo | null;
@@ -370,6 +405,7 @@ export interface RideViewProps {
   gearEstimate?: GearEstimate | null;
   gearCanExportCsv?: boolean;
   onExportGearCsv?: () => void;
+  onSwapGearRing?: () => void;
   cloudStreaming?: boolean;
   cloudAnalysis?: LiveAnalysisSnapshot | null;
   recording?: boolean;
@@ -385,6 +421,7 @@ export function RideView({
   powerMeterConnectionState = 'disconnected',
   powerMeterTelemetry = null,
   powerMeterLabel,
+  pmPairedToRoller,
   busy,
   screenAwake = false,
   extraInfo,
@@ -436,15 +473,19 @@ export function RideView({
   gearEstimate = null,
   gearCanExportCsv = false,
   onExportGearCsv,
+  onSwapGearRing,
   cloudStreaming = false,
   cloudAnalysis = null,
   recording = false,
   onSendMarker,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
+  const [showPower, setShowPower] = useState(true);
   const [showSpeed, setShowSpeed] = useState(true);
+  const [showCadence, setShowCadence] = useState(true);
   const [showServo, setShowServo] = useState(true);
   const [showTarget, setShowTarget] = useState(true);
+  const [showPmPower, setShowPmPower] = useState(true);
   const rideCardRef = useRef<HTMLElement | null>(null);
   const {
     isFullscreen,
@@ -476,12 +517,22 @@ export function RideView({
       : powerMeterConnectionState === 'connected' && !extraInfo?.powerMeterConnected
         ? 'Roller PM: Off'
         : `PM: ${extraInfo?.powerMeterConnected ? 'Connected' : 'Off'}`;
-  const avgPower =
-    avgWindow === 3
-      ? rideStats.powerAvg3s
-      : avgWindow === 10
-        ? rideStats.powerAvg10s
-        : rideStats.powerAvg30s;
+  const pmConnected =
+    powerMeterConnectionState === 'connected' && Boolean(powerMeterDevice);
+  const effectivePmPairedToRoller =
+    pmPairedToRoller ?? resolvePmPairedToRoller({ extraInfo });
+  const hasPmSamples = rideSamples.some(
+    (s) => s.pmPowerW !== undefined && s.pmPowerW !== null,
+  );
+  const hasCadenceSamples = rideSamples.some((s) => s.cadenceRpm !== null);
+  const showPmSeries = !effectivePmPairedToRoller && hasPmSamples;
+  const resolvedAvgPower = resolveRideAvgPower({
+    avgWindow,
+    rideStats,
+    pmConnected,
+  });
+  const usingPmPower = resolvedAvgPower.source === 'pm';
+  const avgPower = resolvedAvgPower.avgPowerW;
   const resolvedErgTargetW = resolveErgTargetW(ergTargetW, extraInfo);
   const isErgMode = trainerMode === 'erg' && resolvedErgTargetW !== null;
   const hasErgSamples = rideSamples.some((s) => s.mode === 'erg' && s.target !== null);
@@ -489,11 +540,12 @@ export function RideView({
     rideStats.ergSamplesTotal > 0
       ? Math.round((rideStats.ergSamplesOnTarget / rideStats.ergSamplesTotal) * 100)
       : null;
+  const hasActualPower = usingPmPower || telemetry.instantPowerW !== undefined;
   const ergTracking =
     isErgMode && resolvedErgTargetW !== null
       ? computeErgTracking({
           targetW: resolvedErgTargetW,
-          actualW: telemetry.instantPowerW !== undefined ? avgPower : null,
+          actualW: hasActualPower ? avgPower : null,
           targetPowerLimit: telemetry.targetPowerLimit,
         })
       : null;
@@ -818,12 +870,12 @@ export function RideView({
                     ? `Speed up · ${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)}`
                     : ergTracking.status === 'speed_too_high'
                       ? `Slow down · ${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)}`
-                      : `${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)} · ${avgWindow}s avg`}
+                      : `${formatErgDelta(ergTracking.deltaW, ergTracking.deltaPct)} · ${usingPmPower ? 'PM ' : powerMeterDevice ? 'Roller ' : ''}${avgWindow}s avg`}
               </div>
               {ergOnTargetPct !== null && (
                 <div
                   className="md-metric-sub"
-                  title={`${rideStats.ergSamplesOnTarget} of ${rideStats.ergSamplesTotal} ERG seconds within ±max(5 W, 5%) (3s avg)`}
+                  title={`${rideStats.ergSamplesOnTarget} of ${rideStats.ergSamplesTotal} ERG seconds within ±max(5 W, 5%) (${usingPmPower ? 'PM 3s avg' : powerMeterDevice ? 'roller 3s avg' : '3s avg'})`}
                 >
                   On target: {ergOnTargetPct}% ({rideStats.ergSamplesOnTarget}/
                   {rideStats.ergSamplesTotal}s)
@@ -833,8 +885,10 @@ export function RideView({
           )}
 
           <div className="md-metric">
-            <div className="md-metric-label">{avgWindow}s Avg Power</div>
-            <div className="md-metric-value tone-primary">
+            <div className="md-metric-label">
+              {avgWindow}s Avg Power{usingPmPower ? ' (PM)' : powerMeterDevice ? ' (Roller)' : ''}
+            </div>
+            <div className={`md-metric-value ${usingPmPower ? 'tone-tertiary' : 'tone-primary'}`}>
               {avgPower}
               <span className="md-unit"> W</span>
             </div>
@@ -867,42 +921,76 @@ export function RideView({
             <div className="md-metric-sub">{cadenceSub}</div>
           </div>
 
-          <div className="md-metric">
-            <div className="md-metric-header-row">
-              <div className="md-metric-label">Gear</div>
-              {cadence.source !== null && gearEstimate?.crossChained && (
-                <span
-                  className="md-chip warn sm"
-                  title="Cross-chained (big-big or small-small)"
+          {(() => {
+            const hasMultipleRings =
+              new Set(gearConfig?.chainrings ?? []).size >= 2;
+            const canSwapGearRing = Boolean(
+              onSwapGearRing &&
+                cadence.source !== null &&
+                hasMultipleRings &&
+                gearEstimate?.gearFront !== null &&
+                gearEstimate?.gearFront !== undefined &&
+                gearEstimate?.gearRear !== null &&
+                gearEstimate?.gearRear !== undefined,
+            );
+            const gearContent = (
+              <>
+                <div className="md-metric-header-row">
+                  <div className="md-metric-label">Gear</div>
+                  {cadence.source !== null && gearEstimate?.crossChained ? (
+                    <span
+                      className="md-chip warn sm"
+                      title="Cross-chained (big-big or small-small)"
+                    >
+                      <WarningIcon size={12} /> Cross
+                    </span>
+                  ) : (
+                    canSwapGearRing && (
+                      <span className="md-metric-tap-hint" aria-hidden="true">
+                        ⇄ Ring
+                      </span>
+                    )
+                  )}
+                </div>
+                <div
+                  className={`md-metric-value ${cadence.source !== null && gearEstimate?.crossChained ? 'tone-warning' : ''}`}
                 >
-                  <WarningIcon size={12} /> Cross
-                </span>
-              )}
-            </div>
-            <div
-              className={`md-metric-value ${cadence.source !== null && gearEstimate?.crossChained ? 'tone-warning' : ''}`}
-            >
-              {cadence.source !== null && gearEstimate?.gearLabel
-                ? gearEstimate.gearLabel
-                : cadence.source !== null &&
-                    gearEstimate?.gearRatio !== null &&
-                    gearEstimate?.gearRatio !== undefined
-                  ? gearEstimate.gearRatio.toFixed(2)
-                  : '—'}
-            </div>
-            <div className="md-metric-sub">
-              {cadence.source === null
-                ? 'No cadence sensor'
-                : gearEstimate?.gearRatio !== null &&
-                    gearEstimate?.gearRatio !== undefined &&
-                    gearEstimate?.developmentM !== null &&
-                    gearEstimate?.developmentM !== undefined
-                  ? gearEstimate.gearLabel
-                    ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
-                    : `${gearEstimate.developmentM.toFixed(1)} m/rev`
-                  : formatGearGateHint(gearEstimate?.gateReason)}
-            </div>
-          </div>
+                  {cadence.source !== null && gearEstimate?.gearLabel
+                    ? gearEstimate.gearLabel
+                    : cadence.source !== null &&
+                        gearEstimate?.gearRatio !== null &&
+                        gearEstimate?.gearRatio !== undefined
+                      ? gearEstimate.gearRatio.toFixed(2)
+                      : '—'}
+                </div>
+                <div className="md-metric-sub">
+                  {cadence.source === null
+                    ? 'No cadence sensor'
+                    : gearEstimate?.gearRatio !== null &&
+                        gearEstimate?.gearRatio !== undefined &&
+                        gearEstimate?.developmentM !== null &&
+                        gearEstimate?.developmentM !== undefined
+                      ? gearEstimate.gearLabel
+                        ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
+                        : `${gearEstimate.developmentM.toFixed(1)} m/rev`
+                      : formatGearGateHint(gearEstimate?.gateReason)}
+                </div>
+              </>
+            );
+            return canSwapGearRing ? (
+              <button
+                type="button"
+                className="md-metric md-metric-btn"
+                onClick={onSwapGearRing}
+                aria-label={`Gear ${gearEstimate?.gearLabel ?? ''}. Tap to swap chainring to closest match on opposite ring.`}
+                title="Tap to swap chainring (match closest gear on opposite ring)"
+              >
+                {gearContent}
+              </button>
+            ) : (
+              <div className="md-metric">{gearContent}</div>
+            );
+          })()}
 
           <div className="md-metric">
             <div className="md-metric-label">Elapsed Time</div>
@@ -955,35 +1043,71 @@ export function RideView({
           </div>
 
           <div className="md-row">
-            <span className="md-chip primary">● Power (W)</span>
             <button
               type="button"
-              className={`md-filter-chip ${showSpeed ? 'selected' : ''}`}
+              className={`md-filter-chip primary ${showPower ? 'selected' : ''}`}
+              aria-pressed={showPower}
+              onClick={() => setShowPower((prev) => !prev)}
+            >
+              {showPower && <CheckIcon size={16} />}
+              <span className="md-legend-swatch" aria-hidden="true" />
+              {showPmSeries ? 'Roller (W)' : 'Power (W)'}
+            </button>
+            {showPmSeries && (
+              <button
+                type="button"
+                className={`md-filter-chip tertiary ${showPmPower ? 'selected' : ''}`}
+                aria-pressed={showPmPower}
+                onClick={() => setShowPmPower((prev) => !prev)}
+              >
+                {showPmPower && <CheckIcon size={16} />}
+                <span className="md-legend-swatch" aria-hidden="true" />
+                PM (W)
+              </button>
+            )}
+            <button
+              type="button"
+              className={`md-filter-chip ok ${showSpeed ? 'selected' : ''}`}
               aria-pressed={showSpeed}
               onClick={() => setShowSpeed((prev) => !prev)}
             >
               {showSpeed && <CheckIcon size={16} />}
+              <span className="md-legend-swatch" aria-hidden="true" />
               Speed (mph)
             </button>
+            {hasCadenceSamples && (
+              <button
+                type="button"
+                className={`md-filter-chip cadence ${showCadence ? 'selected' : ''}`}
+                aria-pressed={showCadence}
+                onClick={() => setShowCadence((prev) => !prev)}
+              >
+                {showCadence && <CheckIcon size={16} />}
+                <span className="md-legend-swatch" aria-hidden="true" />
+                Cadence (rpm)
+              </button>
+            )}
             {hasExtraInfo && (
               <button
                 type="button"
-                className={`md-filter-chip ${showServo ? 'selected' : ''}`}
+                className={`md-filter-chip warn ${showServo ? 'selected' : ''}`}
                 aria-pressed={showServo}
                 onClick={() => setShowServo((prev) => !prev)}
               >
                 {showServo && <CheckIcon size={16} />}
+                <span className="md-legend-swatch dashed" aria-hidden="true" />
                 Servo
               </button>
             )}
             {hasErgSamples && (
               <button
                 type="button"
-                className={`md-filter-chip ${showTarget ? 'selected' : ''}`}
+                className={`md-filter-chip secondary ${showTarget ? 'selected' : ''}`}
                 aria-pressed={showTarget}
                 onClick={() => setShowTarget((prev) => !prev)}
               >
                 {showTarget && <CheckIcon size={16} />}
+                <span className="md-legend-swatch dashed" aria-hidden="true" />
                 ERG Target
               </button>
             )}
@@ -992,9 +1116,12 @@ export function RideView({
 
         <LiveRideChart
           samples={rideSamples}
+          showPower={showPower}
           showSpeed={showSpeed}
+          showCadence={hasCadenceSamples && showCadence}
           showServo={hasExtraInfo && showServo}
           showTarget={showTarget}
+          showPmPower={showPmSeries && showPmPower}
         />
       </section>
 

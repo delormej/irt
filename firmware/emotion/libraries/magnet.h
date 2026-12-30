@@ -29,9 +29,9 @@
 #define MAG_CAL_VERSION                 2u          // Eddy-current v2 calibration schema.
 #define MAG_V_PK0_MPS                   7.195f      // Cold peak-force speed (m/s), large 30x10 mm magnet.
 #define MAG_SMALL_MAX_RES_POS           800u        // Minimum user position for small 17x10 mm magnet.
-#define MAG_SMALL_V_PK0_MPS             9.377f      // Cold peak-force speed (m/s), small 17x10 mm magnet.
+#define MAG_SMALL_V_PK0_MPS             9.790f      // Cold peak-force speed (m/s), small 17x10 mm magnet.
 #define MAG_LARGE_TARGET_TIME_MAG_ON_MS 1140u       // Cold Mag-ON spin-down target (ms) at servo 1100, large magnet.
-#define MAG_SMALL_TARGET_TIME_MAG_ON_MS 1630u       // Cold Mag-ON spin-down target (ms) at servo 1100, small magnet.
+#define MAG_SMALL_TARGET_TIME_MAG_ON_MS 1670u       // Cold Mag-ON spin-down target (ms) at servo 1100, small magnet.
 #define MAG_GAP_OFFSET_UNINIT           (-1)        // Erased flash sentinel (0xFFFF).
 #define MAG_K_GAP_MIN                   0.25f
 #define MAG_K_GAP_MAX                   2.50f
@@ -50,7 +50,7 @@ typedef struct mag_calibration_factors_s
 {
 	int16_t		gap_offset;     // Offset 0 (2B): signed 0.1% delta from 1.0 (0 or -1 => k_gap = 1.0f)
 	uint16_t	version;        // Offset 2 (2B): 0xFFFF erased, 2 = Eddy v2
-	float		v_pk0;          // Offset 4 (4B): cold peak-force speed (m/s), default 7.195f (large) / 9.377f (small)
+	uint8_t		reserved_legacy_vpk0[4]; // Offset 4..7 (4B): reserved (formerly flash v_pk0 in v2.0.0-v2.9.3; v_pk0 is ROM-only)
 	uint8_t		magnet_type;    // Offset 8 (1B): mag_type_e (0 = large 30x10 mm, 1 = small 17x10 mm, 0xFF/other => large)
 	uint8_t		reserved[31];   // Offset 9..39 (31B): preserves 40-byte ABI in user_profile_t
 } mag_calibration_factors_t;
@@ -65,9 +65,6 @@ mag_calibration_factors_t magnet_get_default_factors(void);
 
 /**@brief	Returns the active magnet type (NULL/erased/unknown defaults to MAG_TYPE_LARGE_30MM). */
 mag_type_e magnet_type_get(void);
-
-/**@brief	Returns the default cold peak-force speed v_pk0 (m/s) for a magnet type. */
-float magnet_default_v_pk0(mag_type_e mag_type);
 
 /**@brief	Returns the maximum-resistance user servo position for the active magnet. */
 uint16_t magnet_max_resistance_pos(void);
@@ -105,7 +102,7 @@ uint16_t magnet_position_adjust(float pm_watts, float target_watts, float speed_
                                 uint16_t current_x, float drum_delta_t, float accel_mps2,
                                 target_power_e* p_target);
 
-/**@brief	Encodes ANT+ manufacturer page 0xF5 (magnet calibration readback). */
+/**@brief	Encodes ANT+ manufacturer page 0xF5 (magnet calibration readback; bytes 4..5 reserved 0xFF, 0xFF). */
 void magnet_encode_page_f5(const mag_calibration_factors_t* p_factors,
                            float drum_delta_t,
                            uint8_t out_page[8]);

@@ -110,13 +110,12 @@ def _format_mag_cal(cal: IrtMagCal) -> str:
     gap_str = f"+{cal.gap_offset}" if cal.gap_offset > 0 else str(cal.gap_offset)
     uninit = "yes" if cal.uninitialized else "no"
     ver = str(cal.version) if cal.version is not None else "n/a"
-    v_pk0 = f"{cal.v_pk0_mps:.3f} m/s" if cal.v_pk0_mps is not None else "n/a"
     delta_t = f"{cal.drum_delta_t_c:.1f} C" if cal.drum_delta_t_c is not None else "n/a"
     mag_type = MAGNET_TYPE_LABELS.get(cal.magnet_type, "unknown/legacy") if cal.magnet_type is not None else "unknown/legacy"
     return (
         f"gap_offset={gap_str}  k_gap={cal.k_gap:.3f}  "
         f"uninitialized={uninit}  version={ver}  "
-        f"v_pk0_mps={v_pk0}  drum_delta_t_c={delta_t}  "
+        f"drum_delta_t_c={delta_t}  "
         f"magnet_type={mag_type}"
     )
 

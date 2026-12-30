@@ -85,11 +85,11 @@ The firmware historically defined a UICR manufacturing feature flag in [`irt_com
 //#define FEATURE_BIG_MAG  2UL  // Small magnet is installed vs. Big magnet
 ```
 
-Today, **only the Big Magnet is supported** by the Eddy v2 firmware LUT and PWA Model Explorer.
+Both the **Big Magnet (`30 mm`)** and the **Small Magnet (`17×10 mm`, `v2.9.2+`)** are supported by dedicated 33-point Eddy v2 firmware LUTs and the PWA Model Explorer (selected via `magnet_type` on Page `0xF5` byte 7). For both variants, `v_pk0` is a **compile-time firmware ROM constant** coupled to its LUT — it is not stored in flash or sent on Page `0xF5` in `v2.9.4+` (see [`firmware/README.md`](../firmware/README.md#magnet-calibration--v_pk0-architecture)).
 
-| Specification | Big Magnet (Active / Supported) | Small Magnet (Legacy / Unsupported) |
+| Specification | Big Magnet (`30 mm`, supported) | Small Magnet (`17×10 mm`, supported) |
 | :--- | :--- | :--- |
-| Firmware support | **Yes** — 33-pt Eddy v2 LUT (`MAG_LUT_A10`) | **No** — stubbed `FEATURE_BIG_MAG` flag only |
+| Firmware support | **Yes** — 33-pt Eddy v2 LUT (`MAG_LUT_A10[33]`) | **Yes** (`v2.9.2+`) — 33-pt Eddy v2 LUT (`MAG_LUT_SMALL_A10[33]`) |
 | Carrier shape | Teardrop arm (4-bolt servo horn) | Tapered teardrop arm (hand sketch below) |
 | Overall length | `46.5 mm` *(measured tip-to-tip, Dec 2026)* | `55 mm` (hand sketch, Dec 2026) |
 | Pivot-to-magnet center distance | `~17.25 mm` *(derived: `46.5 − 12.5 − 16.75`; larger if pivot back is shorter than `12.5 mm` — verify c-to-c)* | TBD (modeled `28.5 mm` in jig `.scad`) |
@@ -100,9 +100,9 @@ Today, **only the Big Magnet is supported** by the Eddy v2 firmware LUT and PWA 
 | Arm Z-range above backing plate | `13.5 – 24.5 mm` (`11.0 mm` thick) | TBD |
 | Magnet disc diameter | `25.4 mm` (`1.00 in`) neodymium disc *(confirmed ~25 mm ruler/caliper check)* | TBD |
 | Magnet disc thickness & grade | `12.7 mm` (`0.50 in`); grade TBD *(confirmed ~12.5 mm check; placeholder `1.6 mm` in `.scad`)* | TBD |
-| Peak LUT amplitude `A(800)` | `599.7 W` (`MAG_LUT_A10[0] = 5997`) | TBD (requires sweep calibration) |
-| Cold peak-force speed `v_pk0` | `7.195 m/s` (`~16.09 mph`) | TBD |
-| Air gap (magnet face to flywheel) | Fixed, tuned via `gap_offset` (`k_gap` 0.25–2.50) | TBD |
+| Peak LUT amplitude `A(800)` | `599.7 W` (`MAG_LUT_A10[0] = 5997`) | `524.5 W` (`MAG_LUT_SMALL_A10[0] = 5245`) |
+| Cold peak-force speed `v_pk0` | `7.195 m/s` (`16.09 mph`) — ROM constant (`MAG_V_PK0_MPS`) | `9.790 m/s` (`21.90 mph`, `v2.9.2+`) — ROM constant (`MAG_SMALL_V_PK0_MPS`) |
+| Air gap (magnet face to flywheel) | Fixed, tuned via `gap_offset` (`k_gap` 0.25–2.50) | Fixed, tuned via `gap_offset` (`k_gap` 0.25–2.50) |
 
 > **Caliper checklist (to finish documenting both magnets):**
 > 1. **Big magnet:** disc size recorded as `1.00 in × 0.50 in` (`25.4 × 12.7 mm`); still confirm grade (e.g., N42/N52) and arm thickness / pivot-to-center distance.

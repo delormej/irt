@@ -1461,8 +1461,8 @@ function ExplorerCurveCharts({
         <div className="md-explorer-chart-toolbar">
           <div className="md-explorer-legend">
             <span className="md-legend-item">
-              <i className="md-legend-line base" /> Cold Drum (ΔT = 0°C, v_pk ={' '}
-              {formatSpeed(spec.vPk0Mps, speedUnit)})
+              <i className="md-legend-line base" /> Cold Drum (ΔT = 0°C, v_pk0 ={' '}
+              {formatSpeed(spec.vPk0Mps, speedUnit)} fixed ROM constant)
             </span>
             <span className="md-legend-item">
               <i className="md-legend-line active" /> Current Drum (ΔT = +{settings.drumDeltaTC.toFixed(0)}°C, v_pk ={' '}
@@ -1644,6 +1644,13 @@ function ExplorerCurveCharts({
             strokeWidth="2"
           />
         </svg>
+
+        {/* Speed Factor Caption */}
+        <p className="md-muted" style={{ margin: '0', fontSize: '0.82rem' }}>
+          <code>v_pk0</code> ({spec.vPk0Mps.toFixed(3)} m/s) is a fixed compile-time firmware
+          constant for the selected {spec.label} magnet assembly — not stored in flash or sent on
+          Page <code>0xF5</code>.
+        </p>
 
         {/* 15-min Thermal Warmup Simulation Strip */}
         <div className="md-explorer-warmup-box">
@@ -2619,9 +2626,12 @@ export function ServoModelExplorerView({
             <p>
               Eddy-current braking needs motion: it rises steeply from 0 to ~
               {(spec.vPk0Mps * MPS_TO_MPH).toFixed(0)} mph (
-              <code>v_pk0 = {spec.vPk0Mps.toFixed(3)} m/s</code>) and levels out at high speeds. As
-              the drum warms up during hard efforts, aluminum resistance rises slightly, shifting{' '}
-              <code>v_pk</code> to keep watts accurate.
+              <code>v_pk0 = {spec.vPk0Mps.toFixed(3)} m/s</code>) and levels out at high speeds.{' '}
+              <code>v_pk0</code> (<code>7.195 m/s</code> Large 30 mm / <code>9.790 m/s</code> Small
+              17 mm) is a fixed compile-time firmware ROM constant paired with the compiled{' '}
+              {spec.lutA10.length}-point lookup table <code>A(x)</code>. As the drum warms up
+              during hard efforts, aluminum resistance rises slightly, shifting <code>v_pk</code> to
+              keep watts accurate.
             </p>
           </article>
 
@@ -2730,10 +2740,13 @@ export function ServoModelExplorerView({
                 </span>
               </div>
               <p className="md-eq-desc">
-                As eddy currents warm the aluminum drum by <code>ΔT</code> (°C), its electrical
-                resistivity rises by 0.4%/°C, shifting the 50% half-peak speed{' '}
-                <code>v_pk</code> upward from {spec.vPk0Mps.toFixed(3)} m/s (~
-                {(spec.vPk0Mps * MPS_TO_MPH).toFixed(1)} mph).
+                Here <code>v_pk0 = {spec.vPk0Mps.toFixed(3)} m/s</code> (~
+                {(spec.vPk0Mps * MPS_TO_MPH).toFixed(1)} mph) is a fixed compile-time firmware ROM
+                constant per magnet type (alongside <code>α_Al = 0.0040 /°C</code>) — it is not
+                stored in flash or changed by spin-down calibration. As eddy currents warm the
+                aluminum drum by <code>ΔT</code> (°C), its electrical resistivity rises by 0.4%/°C,
+                shifting the 50% half-peak speed <code>v_pk</code> upward from{' '}
+                {spec.vPk0Mps.toFixed(3)} m/s.
               </p>
             </div>
 

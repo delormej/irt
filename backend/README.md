@@ -71,9 +71,17 @@ PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh
 
 The script vendors Linux x86_64 Python 3.13 wheels from `backend/requirements.txt` plus `cli/src/irt_cli/__init__.py` and `cli/src/irt_cli/model/` into gitignored `backend/vendor/`, builds and stages `pwa/dist` into gitignored `backend/pwa_dist/` (both cleaned up on exit), and runs `gcloud alpha run deploy irt-emotion-api --no-build --base-image=python313 --run-upload`, executing `Procfile` without needing Cloud Build.
 
-### Automated CI/CD (GitHub Actions)
+### Automated CI/CD (Cloud Build E2E)
 
-[`.github/workflows/deploy-cloud-run.yml`](../.github/workflows/deploy-cloud-run.yml) runs `backend`, `cli`, and `pwa` tests and deploys `irt-emotion-api` via keyless Workload Identity Federation whenever `backend/**`, `pwa/**`, or `cli/src/irt_cli/model/**` change on `feat/phase12-20-hosted-backend` or `master`, or when a GitHub Release is published. Set repository variables `GCP_WIF_PROVIDER` and `GCP_DEPLOY_SA` after completing one-time WIF setup (see [ADR-008](../docs/cloud-backend-decisions.md#adr-008-automated-cloud-run-cicd-via-github-actions--wif)).
+Production deployments run inside GCP via [`cloudbuild.yaml`](../cloudbuild.yaml) and the multi-stage [`backend/Dockerfile`](./Dockerfile) (building `pwa/dist` + FastAPI + `irt_cli.model`), pushing to Artifact Registry with [`backend/ar-cleanup-policy.json`](./ar-cleanup-policy.json) (`keepCount: 2`). GitHub Actions ([`.github/workflows/ci-cloud.yml`](../.github/workflows/ci-cloud.yml)) stays strictly **read-only** (`contents: read`, zero GCP auth) and runs `backend`, `cli`, and `pwa` tests/builds.
+
+Manual Cloud Build deploy:
+
+```bash
+gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .
+```
+
+See [ADR-008](../docs/cloud-backend-decisions.md#adr-008-automated-cloud-run-cicd-via-cloud-build-read-only-github-ci) for full setup details.
 
 ## Token Rotation
 

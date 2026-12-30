@@ -139,6 +139,66 @@ static void on_bp_power_data(ant_bp_message_type_e state, uint16_t data);
  * Error Handlers
  * ----------------------------------------------------------------------------*/
 
+/**@brief	Immediately stop TIMER2 PWM and cut servo power via direct registers.
+ *          Safe from HardFault and app_error_handler() even while S310 is enabled
+ *          (NRF_TIMER2 and NRF_GPIO are not SoftDevice-restricted peripherals).
+ */
+static inline void fault_kill_servo(void)
+{
+	NRF_TIMER2->TASKS_STOP  = 1;
+	NRF_TIMER2->TASKS_CLEAR = 1;
+#if defined(PIN_EN_SERVO_PWR)
+	nrf_gpio_pin_clear(PIN_EN_SERVO_PWR);
+#endif
+}
+
+#if defined(__arm__) && !defined(UNIT_TEST)
+extern uint32_t __StackTop;
+
+/**@brief	C-level HardFault handler invoked after HardFault_Handler resets MSP to __StackTop.
+ *          Must never invoke SoftDevice SVCs or write NRF_POWER (MPU-protected under S310).
+ */
+void __attribute__((used, noinline, noreturn)) hardfault_c_handler(uint32_t fault_sp)
+{
+	fault_kill_servo();
+
+	uint32_t fault_pc = 0u;
+	if (((fault_sp & 3u) == 0u) &&
+	    (fault_sp >= 0x20000000UL) &&
+	    (fault_sp <= 0x20003FE0UL))
+	{
+		fault_pc = ((const uint32_t *)fault_sp)[6];
+	}
+
+	// Latch 0xDEAD + encoded faulting PC (PC >> 2, lossless across 256 KB nRF51 flash) in .NoInit RAM.
+	boot_diag_record_error(BOOT_DIAG_HARDFAULT_CODE,
+	                       boot_diag_encode_pc16(fault_pc),
+	                       "HardFault");
+
+#if defined(ENABLE_DEBUG_ASSERT)
+	// Preserve live crash state for SWD debugger (never __BKPT(0) or CoreDebug on Cortex-M0).
+	for (;;) {}
+#else
+	NVIC_SystemReset();
+	for (;;) {}
+#endif
+}
+
+/**@brief	Stack-overflow-safe HardFault trampoline overriding weak gcc_startup_nrf51.s stub.
+ */
+void __attribute__((naked, used)) HardFault_Handler(void)
+{
+	__asm volatile(
+		"cpsid i                   \n\t"
+		"mov   r0, sp              \n\t"
+		"ldr   r1, =__StackTop     \n\t"
+		"msr   msp, r1             \n\t"
+		"bl    hardfault_c_handler \n\t"
+		".ltorg                    \n\t"
+	);
+}
+#endif /* __arm__ && !UNIT_TEST */
+
 /**@brief Error handler function, which is called when an error has occurred. 
  *
  * @warning This handler is an example only and does not fit a final product. You need to analyze 
@@ -155,10 +215,14 @@ void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p
 	static volatile bool m_in_error_handler = false;
 	if (m_in_error_handler)
 	{
+		fault_kill_servo();
 		__disable_irq();
 		NVIC_SystemReset();
 	}
 	m_in_error_handler = true;
+
+	// Stop TIMER2 PPI pulses and cut servo power immediately in both release and debug builds.
+	fault_kill_servo();
 
 	// Latch fault diagnostics in .NoInit RAM FIRST (pure RAM writes, safe in any IRQ context).
 	boot_diag_record_error(error_code, line_num, (const char *)p_file_name);
@@ -208,11 +272,6 @@ void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p
 
 	LOG("[MAIN]:app_error_handler {HALTED ON ERROR: %#.8x}: %s:%lu\r\n", //COUNT = %i\r\n",
 			error_code, p_file_name, line_num /*, p_error->failure*/);
-
-	#if defined(PIN_EN_SERVO_PWR)
-	// Kill power to the servo in case it's in flight.
-	nrf_gpio_pin_clear(PIN_EN_SERVO_PWR);
-	#endif // PIN_EN_SERVO_PWR
 
 	// TODO: figure out how to display the stack (p_error->stack_info).
 
@@ -1345,7 +1404,6 @@ static void on_set_parameter(uint8_t* buffer)
 			}
 			mp_user_profile->ca_mag_factors.magnet_type = mag_type;
 			mp_user_profile->ca_mag_factors.version     = MAG_CAL_VERSION;
-			mp_user_profile->ca_mag_factors.v_pk0       = magnet_default_v_pk0((mag_type_e)mag_type);
 			LOG("[MAIN] on_set_parameter magnet_type:%u\r\n", mag_type);
 			magnet_init(&mp_user_profile->ca_mag_factors);
 			user_profile_store();
@@ -1699,6 +1757,17 @@ static uint32_t check_reset_reason()
 	{
 		//  A "cold" start, first time after the battery was unplugged.
 		LOG("[MAIN]:Normal power on.\r\n");
+	}
+
+	// Guard against rapid consecutive fault reboot loops (HardFault, app_error_handler, LOCKUP):
+	// enter SYSTEMOFF before wdt_init()/peripheral_init()/s310_init() to protect servo, battery,
+	// and flash (holding PIN_PBSW on wake still enters bootloader DFU cleanly).
+	if (boot_diag_rapid_fault_limit_reached())
+	{
+		LOG("[MAIN] Rapid fault reboot loop detected, entering SYSTEMOFF.\r\n");
+		led_init();
+		peripheral_wakeup_set();
+		NRF_POWER->SYSTEMOFF = 1;
 	}
 
 	return reason;

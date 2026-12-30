@@ -56,6 +56,9 @@ void boot_diag_on_boot(irt_boot_diag_t *diag, uint32_t raw_resetreas, uint32_t r
         diag->magic        = BOOT_DIAG_MAGIC;
         diag->boot_count   = 1u;
         diag->reset_reason = boot_diag_condense_reason(raw_resetreas, raw_gpregret, false);
+        if ((diag->reset_reason & (BOOT_REASON_APP_ERROR | BOOT_REASON_LOCKUP)) != 0u) {
+            diag->rapid_fault_count = 1u;
+        }
     } else {
         if (diag->boot_count == 0u) {
             diag->boot_count = 1u;
@@ -64,6 +67,13 @@ void boot_diag_on_boot(irt_boot_diag_t *diag, uint32_t raw_resetreas, uint32_t r
         }
         diag->reset_reason  = boot_diag_condense_reason(raw_resetreas, raw_gpregret, diag->pending_error != 0u);
         diag->pending_error = 0u;
+        if ((diag->reset_reason & (BOOT_REASON_APP_ERROR | BOOT_REASON_LOCKUP)) != 0u) {
+            if (diag->rapid_fault_count < 255u) {
+                diag->rapid_fault_count++;
+            }
+        } else {
+            diag->rapid_fault_count = 0u;
+        }
     }
 }
 
@@ -74,16 +84,23 @@ void boot_diag_latch_error(irt_boot_diag_t *diag, uint32_t error_code, uint32_t 
     }
 
     if (diag->magic != BOOT_DIAG_MAGIC) {
-        diag->magic        = BOOT_DIAG_MAGIC;
-        diag->boot_count   = 1u;
-        diag->reset_reason = 0u;
-        diag->reserved     = 0u;
+        diag->magic             = BOOT_DIAG_MAGIC;
+        diag->boot_count        = 1u;
+        diag->reset_reason      = 0u;
+        diag->rapid_fault_count = 0u;
     }
 
     diag->last_error_code = error_code;
     diag->last_line_num   = (uint16_t)(line_num > 0xFFFFUL ? 0xFFFFu : line_num);
     diag->last_file_hash  = boot_diag_hash_filename(file_name);
     diag->pending_error   = 1u;
+}
+
+bool boot_diag_is_rapid_fault_loop(const irt_boot_diag_t *diag)
+{
+    return (diag != NULL) &&
+           (diag->magic == BOOT_DIAG_MAGIC) &&
+           (diag->rapid_fault_count >= BOOT_DIAG_RAPID_FAULT_LIMIT);
 }
 
 void boot_diag_encode_page_f4(const irt_boot_diag_t *diag, uint8_t uptime_s, uint8_t out_page[8])
@@ -125,6 +142,9 @@ void boot_diag_tick_4hz(void)
     if (m_uptime_4hz_ticks < (uint16_t)(BOOT_DIAG_MAX_UPTIME_S * 4u)) {
         m_uptime_4hz_ticks++;
     }
+    if (m_uptime_4hz_ticks >= (uint16_t)(BOOT_DIAG_STABLE_UPTIME_S * 4u)) {
+        m_boot_diag.rapid_fault_count = 0u;
+    }
 }
 
 uint8_t boot_diag_uptime_s(void)
@@ -140,4 +160,9 @@ const irt_boot_diag_t *boot_diag_get(void)
 void boot_diag_fill_page_f4(uint8_t out_page[8])
 {
     boot_diag_encode_page_f4(&m_boot_diag, boot_diag_uptime_s(), out_page);
+}
+
+bool boot_diag_rapid_fault_limit_reached(void)
+{
+    return boot_diag_is_rapid_fault_loop(&m_boot_diag);
 }

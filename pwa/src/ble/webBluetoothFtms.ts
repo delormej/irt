@@ -927,6 +927,15 @@ export class WebBluetoothFtmsClient {
     return this.sendAdminPage(encodeRequestDataPage(pageId, subpage));
   }
 
+  async refreshDisInfo(): Promise<DisInfo> {
+    const server = this.device?.gatt;
+    if (!server || !server.connected) {
+      return { ...this.disInfo };
+    }
+    await this.readDisInfo(server, this.connectEpoch);
+    return { ...this.disInfo };
+  }
+
   private async setupAdminService(
     server: BluetoothRemoteGATTServer,
     epoch: number,

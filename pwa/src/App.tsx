@@ -56,6 +56,7 @@ import {
   describeResetReasons,
   formatBootUptime,
 } from './ant/bootDiagnosticsInfo';
+import { compareDiscoveredAntDevices, getAntSignalInfo } from './ant/signalQuality';
 import {
   KPH_PER_MPS,
   convertSpeedInput,
@@ -74,6 +75,8 @@ import {
 import {
   SERVO_OFFSET_MAX,
   SERVO_OFFSET_MIN_FEC,
+  PmPairingMode,
+  resolvePowerAdjustWrite,
   validateAdjustSeconds,
   validateAverageSeconds,
   validateBasicPercent,
@@ -109,6 +112,7 @@ import {
   RideViewProps,
   SURFACE_PRESETS,
   formatRiderWindCoeff,
+  resolvePmPairedToRoller,
   resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
@@ -169,33 +173,7 @@ const DEVICE_TYPE_LABELS: Record<number, string> = {
   [DeviceType.STRIDE_SPEED_DISTANCE]: 'Stride Speed & Distance (0x7C)',
 };
 
-function getSignalInfo(device: {
-  rssiDbm?: number;
-  rssiAgc?: number;
-}): { level: 1 | 2 | 3 | 4; tier: string; title: string } | null {
-  if (device.rssiDbm !== undefined) {
-    const level: 1 | 2 | 3 | 4 =
-      device.rssiDbm >= -55 ? 4 : device.rssiDbm >= -68 ? 3 : device.rssiDbm >= -80 ? 2 : 1;
-    const tier = level === 4 ? 'Strong' : level === 3 ? 'Good' : level === 2 ? 'Fair' : 'Weak';
-    return {
-      level,
-      tier,
-      title: `Scan signal: ${device.rssiDbm} dBm (${tier})`,
-    };
-  }
-  if (device.rssiAgc !== undefined) {
-    // AGC = receiver gain needed to normalize the signal: lower AGC = stronger / closer.
-    const level: 1 | 2 | 3 | 4 =
-      device.rssiAgc <= 105.0 ? 4 : device.rssiAgc <= 106.5 ? 3 : device.rssiAgc <= 108.0 ? 2 : 1;
-    const tier = level === 4 ? 'Strong' : level === 3 ? 'Good' : level === 2 ? 'Fair' : 'Weak';
-    return {
-      level,
-      tier,
-      title: `${tier} scan signal (AGC ${device.rssiAgc.toFixed(1)})`,
-    };
-  }
-  return null;
-}
+const getSignalInfo = getAntSignalInfo;
 
 type NavTab = 'ride' | 'calibration' | 'explorer' | 'bench' | 'firmware';
 type ThemeMode = 'dark' | 'light';
@@ -354,6 +332,31 @@ export function App() {
           gear_front: est.gearFront,
           gear_rear: est.gearRear,
           shift_event: est.shiftEvent,
+        });
+      }
+    },
+    onGearOverride: (override) => {
+      if (trainer.recording) {
+        trainer.recordMarker('gear_ring_swap', {
+          reason: override.reason,
+          previous_front: override.previousFront,
+          previous_rear: override.previousRear,
+          previous_label: override.previousLabel,
+          previous_ratio: Number(override.previousRatio.toFixed(4)),
+          gear_front: override.newFront,
+          gear_rear: override.newRear,
+          gear_label: override.newLabel,
+          gear_ratio: Number(override.newRatio.toFixed(4)),
+          raw_ratio: override.rawRatio !== null ? Number(override.rawRatio.toFixed(4)) : null,
+          calibrated_ratio:
+            override.calibratedRatio !== null ? Number(override.calibratedRatio.toFixed(4)) : null,
+          development_m:
+            override.developmentM !== null ? Number(override.developmentM.toFixed(3)) : null,
+          speed_mps: override.speedMps !== null ? Number(override.speedMps.toFixed(3)) : null,
+          cadence_rpm: override.cadenceRpm,
+          power_w: override.powerW,
+          scale_factor: Number(override.scaleFactor.toFixed(5)),
+          measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
         });
       }
     },
@@ -539,8 +542,9 @@ export function App() {
   const [bikeWeightInput, setBikeWeightInput] = useState(() =>
     formatWeightFromKg(9.0, getInitialWeightUnit()),
   );
-  const [pmMode, setPmMode] = useState<'auto' | 'specific' | 'disabled'>('disabled');
+  const [pmMode, setPmMode] = useState<PmPairingMode>('disabled');
   const [pmIdInput, setPmIdInput] = useState('0');
+  const [tempUnpairedPmId, setTempUnpairedPmId] = useState<number | null>(null);
   const [pmAdjustSec, setPmAdjustSec] = useState('3');
   const [pmAverageSec, setPmAverageSec] = useState('3');
   const [pmSmoothing, setPmSmoothing] = useState('4');
@@ -770,11 +774,13 @@ export function App() {
       const id = trainer.fecPowerAdjust.powerMeterId;
       if (id === 0) {
         setPmMode('auto');
+        setTempUnpairedPmId(null);
       } else if (id === 0xffff) {
         setPmMode('disabled');
       } else {
         setPmMode('specific');
         setPmIdInput(String(id));
+        setTempUnpairedPmId(null);
       }
       setPmAdjustSec(String(trainer.fecPowerAdjust.adjustSeconds));
       setPmAverageSec(String(trainer.fecPowerAdjust.averageSeconds));
@@ -793,6 +799,7 @@ export function App() {
   }, [trainer.fecPowerAdjust]);
 
   useEffect(() => {
+    setTempUnpairedPmId(null);
     setGapOffset('0');
     setDragVal('');
     setRrVal('');
@@ -907,15 +914,7 @@ export function App() {
         ant.powerMeterDevice?.deviceType === d.deviceType;
       return !isActiveRoller && !isActivePm;
     })
-    .sort((a, b) => {
-      // Higher dBm = stronger; lower AGC gain = stronger (negate AGC so higher score = stronger).
-      const aScore =
-        a.rssiDbm !== undefined ? a.rssiDbm : a.rssiAgc !== undefined ? -a.rssiAgc : -999;
-      const bScore =
-        b.rssiDbm !== undefined ? b.rssiDbm : b.rssiAgc !== undefined ? -b.rssiAgc : -999;
-      if (bScore !== aScore) return bScore - aScore;
-      return a.deviceId - b.deviceId;
-    });
+    .sort(compareDiscoveredAntDevices);
 
   const appPmId = ant.powerMeterDevice?.deviceId ?? null;
   const isPmLinkedToRoller = Boolean(
@@ -1384,6 +1383,10 @@ export function App() {
     powerMeterConnectionState: trainer.powerMeterConnectionState,
     powerMeterTelemetry: trainer.powerMeterTelemetry,
     powerMeterLabel: isBleMode ? (blePm.deviceName ?? undefined) : undefined,
+    pmPairedToRoller: resolvePmPairedToRoller({
+      extraInfo: trainer.extraInfo,
+      isPmLinkedToRoller: !isBleMode && isPmLinkedToRoller,
+    }),
     busy: trainer.busy,
     screenAwake: wakeLock.active,
     extraInfo: trainer.extraInfo,
@@ -1459,6 +1462,7 @@ export function App() {
     gearEstimate: gear.gearEstimate,
     gearCanExportCsv: gear.csvSampleCount > 0,
     onExportGearCsv: gear.exportGearCsv,
+    onSwapGearRing: gear.swapFrontRing,
     cloudStreaming: cloud.isStreaming,
     cloudAnalysis: cloud.latestSnapshot,
     recording: trainer.recording,
@@ -3072,7 +3076,7 @@ export function App() {
                               Skip warmup (bench override)
                             </div>
                             <div className="md-cal-advanced-row-desc">
-                              Bypasses the ~5 min tire warmup requirement. Use only when rollers are
+                              Bypasses the ~10 min tire warmup requirement. Use only when rollers are
                               already warm or on a test bench.
                             </div>
                           </div>
@@ -3205,7 +3209,7 @@ export function App() {
                   <div className="md-metric">
                     <div className="md-metric-label">Serial</div>
                     <div className="md-metric-value">
-                      {trainer.productInfo ? trainer.productInfo.serialNumber : '—'}
+                      {trainer.productInfo?.serialNumber ? trainer.productInfo.serialNumber : '—'}
                     </div>
                   </div>
                   <div className="md-metric">
@@ -4355,7 +4359,7 @@ export function App() {
                   <div className="md-metric">
                     <div className="md-metric-label">Serial</div>
                     <div className="md-metric-value">
-                      {trainer.productInfo ? trainer.productInfo.serialNumber : '—'}
+                      {trainer.productInfo?.serialNumber ? trainer.productInfo.serialNumber : '—'}
                     </div>
                   </div>
                   <div className="md-metric">
@@ -4724,9 +4728,6 @@ export function App() {
                                 : trainer.fecMagCal.magnetType === 'small'
                                   ? ' · Small (17 mm)'
                                   : ' · Legacy / unknown magnet'}
-                              {trainer.fecMagCal.vPk0Mps !== undefined
-                                ? ` · v_pk0 = ${trainer.fecMagCal.vPk0Mps.toFixed(3)} m/s`
-                                : ''}
                               {trainer.fecMagCal.version !== undefined
                                 ? ` · Eddy v${trainer.fecMagCal.version}`
                                 : ''}
@@ -4926,22 +4927,123 @@ export function App() {
                             }
                             const reportedId = trainer.fecPowerAdjust.powerMeterId;
                             const hasSpecificId = reportedId > 0 && reportedId < 0xffff;
-                            if (trainer.extraInfo?.powerMeterConnected) {
-                              return (
-                                <span className="md-chip sm ok">
-                                  Roller ANT+ PM: Connected
-                                  {hasSpecificId ? ` (#${reportedId})` : ''}
-                                </span>
-                              );
-                            }
-                            if (reportedId === 0xffff) {
-                              return <span className="md-chip sm">Roller ANT+ PM: Disabled</span>;
-                            }
+                            const isTempUnpaired =
+                              tempUnpairedPmId !== null && pmMode === 'disabled';
+                            const canTempUnpair =
+                              !isTempUnpaired &&
+                              (Boolean(trainer.extraInfo?.powerMeterConnected) ||
+                                reportedId !== 0xffff);
+                            const savedLabel =
+                              tempUnpairedPmId !== null &&
+                              tempUnpairedPmId > 0 &&
+                              tempUnpairedPmId < 0xffff
+                                ? `#${tempUnpairedPmId}`
+                                : tempUnpairedPmId === 0
+                                  ? 'Auto-pair'
+                                  : null;
                             return (
-                              <span className="md-chip sm warn">
-                                Roller ANT+ PM: Not Connected
-                                {hasSpecificId ? ` (target #${reportedId})` : ''}
-                              </span>
+                              <>
+                                {isTempUnpaired ? (
+                                  <span className="md-chip sm warn">
+                                    Roller ANT+ PM: Temporarily Unpaired
+                                    {savedLabel ? ` (saved: ${savedLabel})` : ''}
+                                  </span>
+                                ) : trainer.extraInfo?.powerMeterConnected ? (
+                                  <span className="md-chip sm ok">
+                                    Roller ANT+ PM: Connected
+                                    {hasSpecificId ? ` (#${reportedId})` : ''}
+                                  </span>
+                                ) : reportedId === 0xffff ? (
+                                  <span className="md-chip sm">Roller ANT+ PM: Disabled</span>
+                                ) : (
+                                  <span className="md-chip sm warn">
+                                    Roller ANT+ PM: Not Connected
+                                    {hasSpecificId ? ` (target #${reportedId})` : ''}
+                                  </span>
+                                )}
+                                {canTempUnpair && (
+                                  <button
+                                    type="button"
+                                    className="md-btn md-btn-outlined sm"
+                                    style={{ minHeight: 26, padding: '0 10px', fontSize: '0.75rem' }}
+                                    disabled={
+                                      !trainer.activeDevice ||
+                                      trainer.busy ||
+                                      trainer.fecPowerAdjust === null
+                                    }
+                                    title="Disconnect the external power meter for this session only without changing your saved pairing (restores automatically on roller reboot)"
+                                    onClick={() => {
+                                      const cur = trainer.fecPowerAdjust;
+                                      if (!cur) return;
+                                      const priorId =
+                                        cur.powerMeterId !== 0xffff
+                                          ? cur.powerMeterId
+                                          : pmMode === 'auto'
+                                            ? 0
+                                            : pmMode === 'specific'
+                                              ? Number(pmIdInput)
+                                              : 0xffff;
+                                      setTempUnpairedPmId(
+                                        Number.isFinite(priorId) ? priorId : 0xffff,
+                                      );
+                                      setPmMode('disabled');
+                                      void trainer.writeFecPowerAdjust({
+                                        powerMeterId: 0xffff,
+                                        adjustSeconds: cur.adjustSeconds,
+                                        averageSeconds: cur.averageSeconds,
+                                        servoSmoothingSteps: cur.servoSmoothingSteps,
+                                        minAdjustSpeedMps: cur.minAdjustSpeedMps,
+                                        persist: false,
+                                      });
+                                    }}
+                                  >
+                                    Unpair temporarily
+                                  </button>
+                                )}
+                                {isTempUnpaired &&
+                                  tempUnpairedPmId !== null &&
+                                  tempUnpairedPmId !== 0xffff && (
+                                    <button
+                                      type="button"
+                                      className="md-btn md-btn-tonal sm"
+                                      style={{
+                                        minHeight: 26,
+                                        padding: '0 10px',
+                                        fontSize: '0.75rem',
+                                      }}
+                                      disabled={
+                                        !trainer.activeDevice ||
+                                        trainer.busy ||
+                                        trainer.fecPowerAdjust === null
+                                      }
+                                      title="Restore your external power meter pairing for this session"
+                                      onClick={() => {
+                                        const cur = trainer.fecPowerAdjust;
+                                        if (!cur) return;
+                                        const restoreId = tempUnpairedPmId;
+                                        setTempUnpairedPmId(null);
+                                        if (restoreId === 0) {
+                                          setPmMode('auto');
+                                        } else {
+                                          setPmMode('specific');
+                                          setPmIdInput(String(restoreId));
+                                        }
+                                        void trainer.writeFecPowerAdjust({
+                                          powerMeterId: restoreId,
+                                          adjustSeconds: cur.adjustSeconds,
+                                          averageSeconds: cur.averageSeconds,
+                                          servoSmoothingSteps: cur.servoSmoothingSteps,
+                                          minAdjustSpeedMps: cur.minAdjustSpeedMps,
+                                          persist: false,
+                                        });
+                                      }}
+                                    >
+                                      {tempUnpairedPmId === 0
+                                        ? 'Restore Auto-pair'
+                                        : `Re-pair #${tempUnpairedPmId}`}
+                                    </button>
+                                  )}
+                              </>
                             );
                           })()}
                         </div>
@@ -5131,6 +5233,43 @@ export function App() {
                           )}
                         </div>
                       </div>
+                      {tempUnpairedPmId !== null && pmMode === 'disabled' && (
+                        <div className="md-banner warn" role="status" aria-live="polite">
+                          <span className="md-banner-icon">
+                            <WarningIcon size={18} />
+                          </span>
+                          <span>
+                            External power meter is temporarily unpaired for this session
+                            {tempUnpairedPmId > 0 && tempUnpairedPmId < 0xffff
+                              ? ` (saved #${tempUnpairedPmId} restores on reboot)`
+                              : tempUnpairedPmId === 0
+                                ? ' (saved Auto-pair restores on reboot)'
+                                : ''}
+                            . Clicking <strong>Write 0xF3</strong> applies adjust/smoothing changes
+                            for this session while keeping it unpaired without overwriting your
+                            saved pairing.
+                          </span>
+                        </div>
+                      )}
+                      {tempUnpairedPmId === null &&
+                        pmMode !== 'disabled' &&
+                        trainer.fecPowerAdjust !== null &&
+                        trainer.extraInfo?.powerMeterConnected === false && (
+                          <div className="md-banner warn" role="status" aria-live="polite">
+                            <span className="md-banner-icon">
+                              <WarningIcon size={18} />
+                            </span>
+                            <span>
+                              Roller power meter is currently disconnected — clicking{' '}
+                              <strong>Write 0xF3</strong> will re-send{' '}
+                              {pmMode === 'auto'
+                                ? 'Auto-pair (ID 0)'
+                                : `target #${pmIdInput}`}
+                              . Use <strong>Unpair temporarily</strong> above first if you want to
+                              keep it unpaired while changing adjust/average settings.
+                            </span>
+                          </div>
+                        )}
                       {pmAdjustAvgWarning && (
                         <div className="md-banner warn" role="status" aria-live="polite">
                           <span className="md-banner-icon">
@@ -5145,45 +5284,30 @@ export function App() {
                           className="md-btn md-btn-filled sm"
                           disabled={!fecPaCanWrite}
                           onClick={() => {
-                            const resolvedId =
-                              pmMode === 'auto'
-                                ? 0
-                                : pmMode === 'disabled'
-                                  ? 0xffff
-                                  : Number(pmIdInput);
                             const minSpeedDeciMps = parseSpeedToDeciMps(pmMinSpeed, speedUnit);
                             if (minSpeedDeciMps === undefined) return;
+                            const resolved = resolvePowerAdjustWrite({
+                              pmMode,
+                              pmIdInput,
+                              persistSettings,
+                              tempUnpairedPmId,
+                            });
+                            if (!resolved.keptTemporarilyUnpaired) {
+                              setTempUnpairedPmId(null);
+                            }
                             void trainer.writeFecPowerAdjust({
-                              powerMeterId: resolvedId,
+                              powerMeterId: resolved.powerMeterId,
                               adjustSeconds: Number(pmAdjustSec),
                               averageSeconds: Number(pmAverageSec),
                               servoSmoothingSteps: Number(pmSmoothing),
                               minAdjustSpeedMps: minSpeedDeciMps,
-                              persist: persistSettings,
+                              persist: resolved.persist,
                             });
                           }}
                         >
-                          Write 0xF3
-                        </button>
-                        <button
-                          type="button"
-                          className="md-btn md-btn-outlined sm"
-                          disabled={!fecPaCanWrite}
-                          title="Temporarily unpair the external power meter in RAM only (writes 0xFFFF with persist=false; restores on reboot)"
-                          onClick={() => {
-                            const minSpeedDeciMps = parseSpeedToDeciMps(pmMinSpeed, speedUnit);
-                            if (minSpeedDeciMps === undefined) return;
-                            void trainer.writeFecPowerAdjust({
-                              powerMeterId: 0xffff,
-                              adjustSeconds: Number(pmAdjustSec),
-                              averageSeconds: Number(pmAverageSec),
-                              servoSmoothingSteps: Number(pmSmoothing),
-                              minAdjustSpeedMps: minSpeedDeciMps,
-                              persist: false,
-                            });
-                          }}
-                        >
-                          Unpair (RAM)
+                          {tempUnpairedPmId !== null && pmMode === 'disabled'
+                            ? 'Write 0xF3 (Keep Unpaired)'
+                            : 'Write 0xF3'}
                         </button>
                       </div>
                     </fieldset>

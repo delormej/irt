@@ -301,7 +301,6 @@ describe('Settings JSON backup & restore', () => {
         kGap: 1.12,
         uninitialized: false,
         version: 2,
-        vPk0Mps: 7.195,
         drumDeltaTC: 15.0,
       },
     });
@@ -312,7 +311,6 @@ describe('Settings JSON backup & restore', () => {
       kGap: 1.12,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 15.0,
     });
     expect(formatBackupSummary(parsedCal)).toContain('Mag Cal (0xF5): gap_offset=+120 (k_gap=1.120)');
@@ -329,7 +327,6 @@ describe('Settings JSON backup & restore', () => {
         kGap: 0.95,
         uninitialized: false,
         version: 2,
-        vPk0Mps: 7.195,
         drumDeltaTC: 0.0,
       },
     });
@@ -567,7 +564,7 @@ describe('Page 0xF4 Boot Diagnostics decoder & reboot detector', () => {
 });
 
 describe('Page 0xF5 Magnet Calibration decoder', () => {
-  it('decodes Shared Golden Vector GV-1 (default nominal)', () => {
+  it('decodes Shared Golden Vector GV-1 (default nominal, ignores legacy bytes 4-5)', () => {
     expect(AntPage.IRT_MAG_CAL).toBe(0xf5);
     const cal = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
     expect(cal).toEqual({
@@ -575,9 +572,9 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
       kGap: 1.0,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 0.0,
     });
+    expect('vPk0Mps' in cal).toBe(false);
   });
 
   it('decodes Shared Golden Vector GV-2 (positive + warm drum)', () => {
@@ -587,9 +584,9 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
       kGap: 1.12,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 15.0,
     });
+    expect('vPk0Mps' in cal).toBe(false);
   });
 
   it('decodes Shared Golden Vector GV-3 (negative calibrated)', () => {
@@ -599,7 +596,6 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
       kGap: 0.95,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 0.0,
     });
   });
@@ -611,9 +607,9 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
       kGap: 1.0,
       uninitialized: true,
       version: undefined,
-      vPk0Mps: undefined,
       drumDeltaTC: undefined,
     });
+    expect('vPk0Mps' in cal).toBe(false);
   });
 
   it('clamps extreme gapOffset kGap values to [0.25, 2.50] and throws on invalid payloads', () => {
@@ -632,13 +628,29 @@ describe('Page 0xF5 Magnet Calibration decoder', () => {
     expect(() => decodeFecMagCal([0xf4, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff])).toThrow();
   });
 
+  it('ignores reserved bytes 4–5 for both 0xFFFF (FW >= 2.9.4) and legacy non-0xFFFF values', () => {
+    const reserved = decodeFecMagCal([0xf5, 0x78, 0x00, 0x02, 0xff, 0xff, 0x1e, 0x01]);
+    const legacy = decodeFecMagCal([0xf5, 0x78, 0x00, 0x02, 0x0a, 0x21, 0x1e, 0x01]);
+    expect(reserved).toEqual(legacy);
+    expect(reserved).toEqual({
+      gapOffset: 120,
+      kGap: 1.12,
+      uninitialized: false,
+      version: 2,
+      drumDeltaTC: 15.0,
+      magnetType: 'small',
+    });
+    expect('vPk0Mps' in reserved).toBe(false);
+    expect('vPk0Mps' in legacy).toBe(false);
+  });
+
   it('decodes Page 0xF5 Byte 7 magnetType (0x00 large, 0x01 small, 0xFF/other omitted)', () => {
     const large = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0x00]);
     expect(large.magnetType).toBe('large');
 
     const small = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x0a, 0x21, 0x00, 0x01]);
     expect(small.magnetType).toBe('small');
-    expect(small.vPk0Mps).toBe(8.458);
+    expect('vPk0Mps' in small).toBe(false);
 
     const legacy = decodeFecMagCal([0xf5, 0x00, 0x00, 0x02, 0x1b, 0x1c, 0x00, 0xff]);
     expect('magnetType' in legacy).toBe(false);

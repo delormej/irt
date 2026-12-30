@@ -1,0 +1,60 @@
+# End-to-end Cloud Build pipeline for IRT Emotion Cloud (FastAPI API + same-origin PWA).
+# Builds the multi-stage container inside GCP with zero credentials shared with GitHub.
+# Manual run:
+#   gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .
+
+substitutions:
+  _REGION: us-west4
+  _SERVICE: irt-emotion-api
+  _REPO: irt-emotion-api
+  _GCS_BUCKET: irt-emotion-cloud-rides
+  _SECRET_API_TOKEN: irt-api-token
+  _ALLOWED_ORIGINS: https://irt-emotion.cloud.run,https://delormej.github.io,http://localhost:5173,http://127.0.0.1:5173
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build
+    args:
+      - build
+      - -f
+      - backend/Dockerfile
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    id: push
+    args:
+      - push
+      - --all-tags
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    id: deploy
+    args:
+      - gcloud
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --concurrency=80
+      - --timeout=3600
+      - --memory=1Gi
+      - --cpu=1
+      - --min-instances=0
+      - --max-instances=4
+      - --labels=managed-by=cloud-build
+      - --set-env-vars=^;^IRT_STORAGE_BACKEND=gcs;IRT_GCS_BUCKET=${_GCS_BUCKET};IRT_REGION=${_REGION};IRT_PWA_DIST_DIR=/app/pwa_dist;IRT_ALLOWED_ORIGINS=${_ALLOWED_ORIGINS}
+      - --set-secrets=IRT_API_TOKEN=${_SECRET_API_TOKEN}:latest
+      - --quiet
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest

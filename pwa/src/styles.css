@@ -1752,6 +1752,73 @@ a:hover {
   border-color: transparent;
 }
 
+.md-filter-chip.primary.selected {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: transparent;
+}
+
+.md-filter-chip.tertiary.selected {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  border-color: transparent;
+}
+
+.md-filter-chip.ok.selected {
+  background: var(--md-ext-color-success-container);
+  color: var(--md-ext-color-on-success-container);
+  border-color: transparent;
+}
+
+.md-filter-chip.warn.selected {
+  background: var(--md-ext-color-warning-container);
+  color: var(--md-ext-color-on-warning-container);
+  border-color: transparent;
+}
+
+.md-filter-chip.cadence.selected {
+  background: var(--md-ext-color-cadence-container);
+  color: var(--md-ext-color-on-cadence-container);
+  border-color: transparent;
+}
+
+.md-legend-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2.5px solid var(--swatch-color, currentColor);
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+.md-legend-swatch.dashed {
+  border-top-style: dashed;
+}
+
+.md-filter-chip.primary {
+  --swatch-color: var(--md-sys-color-primary);
+}
+
+.md-filter-chip.tertiary {
+  --swatch-color: var(--md-sys-color-tertiary);
+}
+
+.md-filter-chip.ok {
+  --swatch-color: var(--md-ext-color-success);
+}
+
+.md-filter-chip.warn {
+  --swatch-color: var(--md-ext-color-warning);
+}
+
+.md-filter-chip.cadence {
+  --swatch-color: var(--md-ext-color-cadence);
+}
+
+.md-filter-chip.secondary {
+  --swatch-color: var(--md-sys-color-secondary);
+}
+
 /* ==========================================================================
    M3 Banners / Status Strip
    ========================================================================== */
@@ -2292,6 +2359,39 @@ fieldset.md-field-group:disabled {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.md-metric-btn {
+  appearance: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  transition: background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard),
+    transform var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+.md-metric-btn:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.md-metric-btn:active {
+  transform: scale(0.985);
+}
+
+.md-metric-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.md-metric-tap-hint {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.75;
+  white-space: nowrap;
 }
 
 .md-metric.hero-card {

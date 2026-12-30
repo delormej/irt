@@ -207,13 +207,17 @@ describe('Spin-down calibration hook helpers', () => {
     ]); // 1380 ms (v2.6.0 provisional Small)
     const magOn13cSmallProg = decodeFecCalibrationProgress([
       0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x5e, 0x06,
-    ]); // 1630 ms (Phase 13C final Small)
+    ]); // 1630 ms (Phase 13C / v2.9.1 Small)
+    const magOnV292SmallProg = decodeFecCalibrationProgress([
+      0x02, 0x80, 0xa0, 0x5a, 0x26, 0x2f, 0x86, 0x06,
+    ]); // 1670 ms (v2.9.2 Small)
 
     expect(getPostSpinDownRefreshPage(pass, 'mag_off', magOffProg)).toBe(AntPage.IRT_SETTINGS);
     expect(getPostSpinDownRefreshPage(pass, 'mag_on', magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV260LargeProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV260SmallProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOn13cSmallProg)).toBe(AntPage.IRT_MAG_CAL);
+    expect(getPostSpinDownRefreshPage(pass, null, magOnV292SmallProg)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV211Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOnV210Prog)).toBe(AntPage.IRT_MAG_CAL);
     expect(getPostSpinDownRefreshPage(pass, null, magOffV260Prog)).toBe(AntPage.IRT_SETTINGS);
@@ -226,7 +230,8 @@ describe('Spin-down calibration hook helpers', () => {
   it('infers Mag-ON vs Mag-OFF mode from Page 0x02 targetSpinDownTimeMs (< 3000 ms => mag_on)', () => {
     const magOnV260Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x74, 0x04]); // 1140 ms (v2.6.0 Large)
     const magOnV260Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x64, 0x05]); // 1380 ms (v2.6.0 provisional Small)
-    const magOn13cSmall = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x5e, 0x06]); // 1630 ms (Phase 13C final Small)
+    const magOn13cSmall = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x5e, 0x06]); // 1630 ms (Phase 13C / v2.9.1 Small)
+    const magOnV292Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0x26, 0x2f, 0x86, 0x06]); // 1670 ms (v2.9.2 Small)
     const magOnV211Large = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x26, 0x07]); // 1830 ms (v2.1.1–v2.5.1 Large)
     const magOnV250Small = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0xb6, 0x08]); // 2230 ms (v2.5.x Small)
     const magOnV210 = decodeFecCalibrationProgress([0x02, 0x80, 0x60, 0x5a, 0xac, 0x2b, 0x38, 0x09]); // 2360 ms (v2.1.0)
@@ -239,6 +244,7 @@ describe('Spin-down calibration hook helpers', () => {
     expect(inferSpinDownModeFromProgress(magOnV260Large)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV260Small)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOn13cSmall)).toBe('mag_on');
+    expect(inferSpinDownModeFromProgress(magOnV292Small)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV211Large)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV250Small)).toBe('mag_on');
     expect(inferSpinDownModeFromProgress(magOnV210)).toBe('mag_on');
@@ -304,7 +310,11 @@ describe('advanceWarmupTracker', () => {
     s = advanceWarmupTracker(s, 100, 2_000); // wrap delta = (100 - 65500) & 0xFFFF = 136
     expect(s.warmupTicks).toBe(136);
 
+    // Step 1: 40_000 ticks forward (100 -> 40_100)
     s = advanceWarmupTracker(s, 40_100, 3_000);
+    expect(s.warmupTicks).toBe(40_136);
+    // Step 2: +35_000 ticks wraps 16-bit (40_100 -> 9_564) and clamps at CALIBRATION_WARMUP_TICKS (70_000)
+    s = advanceWarmupTracker(s, (40_100 + 35_000) & 0xffff, 4_000);
     expect(s.warmupTicks).toBe(CALIBRATION_WARMUP_TICKS);
   });
 
@@ -452,7 +462,7 @@ describe('planSettingsBackupRestore', () => {
         ...baseBackup,
         fec: {
           irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0 },
-          magCal: { gapOffset: 120, kGap: 1.12, uninitialized: false, version: 2, vPk0Mps: 7.195 },
+          magCal: { gapOffset: 120, kGap: 1.12, uninitialized: false, version: 2 },
         },
       },
       true,

@@ -192,26 +192,27 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
 
 ---
 
-## ADR-008: Automated Cloud Run CI/CD via GitHub Actions + WIF
+## ADR-008: Automated Cloud Run CI/CD via Cloud Build (Read-Only GitHub CI)
 
-**Status:** Accepted  
-**Context:** Pushing updates to `backend/`, `pwa/`, or `cli/src/irt_cli/model/`, or publishing a new firmware release, should automatically test and redeploy `irt-emotion-api` (`https://irt-emotion.cloud.run`) without storing long-lived GCP service-account JSON keys in GitHub secrets.
+**Status:** Accepted (supersedes earlier GitHub Actions + WIF draft)
+**Context:** A security and complexity audit compared GitHub Actions + Workload Identity Federation (WIF) against Google Cloud Build. Although neither shares `IRT_API_TOKEN` across platforms, Cloud Build keeps all build/deploy authority strictly inside GCP with fewer moving parts and lower third-party CI supply-chain exposure.
 
 **Decision:**
-- Add [`.github/workflows/deploy-cloud-run.yml`](file:///home/antigravity/delormej/irt/.github/workflows/deploy-cloud-run.yml) triggering on:
-  - `push` to `feat/phase12-20-hosted-backend` or `master` touching `backend/**`, `pwa/**`, `cli/src/irt_cli/model/**`, or the workflow file itself.
-  - `release: published` (so newly published DFU firmware `.zip` releases are mirrored into Cloud Run automatically).
-  - `workflow_dispatch` (manual runs).
-- Job `test` runs backend `pytest`, CLI `pytest`, and PWA `npm test` on every trigger.
-- Job `deploy` uses keyless **Workload Identity Federation (WIF)** via `google-github-actions/auth@v2` with repository variables `GCP_WIF_PROVIDER` and `GCP_DEPLOY_SA` (zero static JSON keys), invoking `backend/scripts/deploy_cloud_run.sh` with `BILLING_PROJECT=""` so service-account auth does not send `--billing-project`.
-- If `GCP_WIF_PROVIDER` / `GCP_DEPLOY_SA` are not yet set, `deploy` skips cleanly with a summary notice so CI tests remain green before one-time WIF setup.
+- Build and deploy end-to-end inside GCP using [`cloudbuild.yaml`](../cloudbuild.yaml) and a multi-stage [`backend/Dockerfile`](../backend/Dockerfile) (Stage 1: `node:22-slim` builds `pwa/dist`; Stage 2: `python:3.13-slim` installs `backend/requirements.txt` and copies `backend/`, `cli/src/irt_cli/model/`, and `pwa/dist`).
+- Keep root [`.dockerignore`](../.dockerignore) strict so VCS, secrets, local venvs, firmware, docs, and datasets never enter the build context.
+- Store images in Artifact Registry (`us-west4-docker.pkg.dev/irt-emotion-cloud/irt-emotion-api/irt-emotion-api`) with [`backend/ar-cleanup-policy.json`](../backend/ar-cleanup-policy.json) (`keepCount: 2`, pruning older tagged/untagged images to stay within the 0.5 GB Always Free storage tier).
+- Use `logging: CLOUD_LOGGING_ONLY` so Cloud Build does not create an extra GCS log bucket.
+- Keep GitHub Actions ([`.github/workflows/ci-cloud.yml`](../.github/workflows/ci-cloud.yml)) **strictly read-only** (`permissions: { contents: read }`, zero `id-token: write`, zero GCP auth) running `backend` pytest, `cli` pytest, and `pwa` tests/build.
+- Retain `backend/scripts/deploy_cloud_run.sh` for manual `--no-build --run-upload` fallback if ever needed.
 
 **Rationale:**
-- Zero static credentials to rotate or leak; OIDC trust condition restricts impersonation strictly to `assertion.repository == 'delormej/irt'`.
-- Reuses `backend/scripts/deploy_cloud_run.sh` verbatim for parity between local and CI deployments.
+- Zero third-party GitHub Actions hold GCP deploy permissions.
+- Eliminates WIF pools, OIDC provider conditions, GitHub repo variables, and cross-platform `manylinux` wheel vendoring.
+- Cloud Build offers 2,500 Always Free `e2-standard-2` build-minutes/month, and Artifact Registry offers 0.5 GB Always Free storage/month.
 
 **Trade-offs:**
-- Requires one-time IAM/WIF setup (`iam.googleapis.com`, `iamcredentials.googleapis.com`, dedicated `github-deployer` SA with `roles/run.developer` and `roles/iam.serviceAccountUser` on the runtime SA, WIF pool/provider, and two GitHub repo variables).
+- Connecting `delormej/irt` to Cloud Build requires a one-time interactive GitHub App OAuth step in the GCP Console ([Cloud Build Triggers](https://console.cloud.google.com/cloud-build/triggers?project=irt-emotion-cloud&utm_source=antigravity)).
+- Firmware-release mirroring triggers on branch push/manual trigger rather than a native GitHub `release: published` webhook.
 
 ---
 

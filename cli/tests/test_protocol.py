@@ -223,16 +223,19 @@ def test_encode_request_data_page():
 def test_decode_irt_mag_cal_golden_vectors():
     assert PAGE_IRT_MAG_CAL == 0xF5
 
-    # GV-1: Default nominal
+    # GV-1: Default nominal (legacy v_pk0 bytes 4–5 ignored)
     gv1 = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0xFF])
     assert gv1 == IrtMagCal(
         gap_offset=0,
         k_gap=1.0,
         uninitialized=False,
         version=2,
-        v_pk0_mps=pytest.approx(7.195),
         drum_delta_t_c=pytest.approx(0.0),
     )
+
+    # GV-1b: Reserved 0xFFFF in bytes 4–5 (FW >= 2.9.4) decodes identically
+    gv1_reserved = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0xFF, 0xFF, 0x00, 0xFF])
+    assert gv1_reserved == gv1
 
     # GV-2: Positive + warm drum
     gv2 = decode_irt_mag_cal([0xF5, 0x78, 0x00, 0x02, 0x1B, 0x1C, 0x1E, 0xFF])
@@ -241,7 +244,6 @@ def test_decode_irt_mag_cal_golden_vectors():
         k_gap=pytest.approx(1.120),
         uninitialized=False,
         version=2,
-        v_pk0_mps=pytest.approx(7.195),
         drum_delta_t_c=pytest.approx(15.0),
     )
 
@@ -252,7 +254,6 @@ def test_decode_irt_mag_cal_golden_vectors():
         k_gap=pytest.approx(0.950),
         uninitialized=False,
         version=2,
-        v_pk0_mps=pytest.approx(7.195),
         drum_delta_t_c=pytest.approx(0.0),
     )
 
@@ -263,7 +264,6 @@ def test_decode_irt_mag_cal_golden_vectors():
         k_gap=1.0,
         uninitialized=True,
         version=None,
-        v_pk0_mps=None,
         drum_delta_t_c=None,
     )
 
@@ -304,13 +304,13 @@ def test_encode_set_gap_offset_rejects_minus_one():
 
 
 def test_format_mag_cal():
-    cal = decode_irt_mag_cal([0xF5, 0x78, 0x00, 0x02, 0x1B, 0x1C, 0x1E, 0xFF])
+    cal = decode_irt_mag_cal([0xF5, 0x78, 0x00, 0x02, 0xFF, 0xFF, 0x1E, 0xFF])
     text = _format_mag_cal(cal)
     assert "gap_offset=+120" in text
     assert "k_gap=1.120" in text
     assert "uninitialized=no" in text
     assert "version=2" in text
-    assert "v_pk0_mps=7.195 m/s" in text
+    assert "v_pk0_mps" not in text
     assert "drum_delta_t_c=15.0 C" in text
 
     uninit = decode_irt_mag_cal([0xF5, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
@@ -319,7 +319,7 @@ def test_format_mag_cal():
     assert "k_gap=1.000" in uninit_text
     assert "uninitialized=yes" in uninit_text
     assert "version=n/a" in uninit_text
-    assert "v_pk0_mps=n/a" in uninit_text
+    assert "v_pk0_mps" not in uninit_text
     assert "drum_delta_t_c=n/a" in uninit_text
 
 
@@ -849,7 +849,7 @@ def test_decode_irt_mag_cal_magnet_type_byte7():
 
     small = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x0A, 0x21, 0x00, 0x01])
     assert small.magnet_type == "small"
-    assert small.v_pk0_mps == pytest.approx(8.458)
+    assert small == decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0xFF, 0xFF, 0x00, 0x01])
 
     unknown = decode_irt_mag_cal([0xF5, 0x00, 0x00, 0x02, 0x1B, 0x1C, 0x00, 0x02])
     assert unknown.magnet_type is None

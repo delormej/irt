@@ -661,6 +661,8 @@ export function useBleFtmsDevice() {
   const readingCalRef = useRef(false);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
   const externalPowerMeterRef = useRef<DeviceRef | null>(null);
+  const externalPowerMeterPowerRef = useRef<number | undefined>(undefined);
+  const externalPowerMeterCadenceRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     logPausedRef.current = logPaused;
@@ -884,8 +886,9 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: data.speedMps,
-      cadenceRpm: data.cadenceRpm ?? null,
+      cadenceRpm: externalPowerMeterCadenceRef.current ?? data.cadenceRpm ?? null,
       servoPos: latestExtraRef.current?.servoPosition ?? null,
       target: ergTargetWRef.current ?? latestExtraRef.current?.target ?? null,
       mode: trainerModeRef.current,
@@ -910,8 +913,9 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: nextTelemetry.speedMps,
-      cadenceRpm: null,
+      cadenceRpm: externalPowerMeterCadenceRef.current ?? null,
       servoPos: null,
       target: null,
       mode: null,
@@ -1353,6 +1357,14 @@ export function useBleFtmsDevice() {
     [emitMetaIfActive],
   );
 
+  const setExternalPowerMeterPower = useCallback(
+    (powerW: number | undefined, cadenceRpm?: number | undefined) => {
+      externalPowerMeterPowerRef.current = powerW;
+      externalPowerMeterCadenceRef.current = cadenceRpm;
+    },
+    [],
+  );
+
   const connect = useCallback(async () => {
     expectingDfuDisconnectRef.current = false;
     setError(null);
@@ -1774,8 +1786,26 @@ export function useBleFtmsDevice() {
     inFlightCommandsRef.current += 1;
     setError(null);
     setBusy(true);
-    setStatusMessage('Reading calibration & settings via IRT Admin BLE…');
+    setStatusMessage('Reading device info & calibration via BLE…');
     try {
+      try {
+        const refreshed = await client.refreshDisInfo();
+        if (clientRef.current !== client || !client.connected) return;
+        disInfoRef.current = refreshed;
+        setDisInfo(refreshed);
+        const prod = mapDisToProductInfo(refreshed);
+        const mfg = mapDisToManufacturerInfo(refreshed);
+        if (prod) {
+          productInfoRef.current = prod;
+          setProductInfo(prod);
+        }
+        if (mfg) {
+          manufacturerInfoRef.current = mfg;
+          setManufacturerInfo(mfg);
+        }
+      } catch {
+        // DIS refresh failures are non-fatal
+      }
       const pages = [
         AntPage.BATTERY_STATUS,
         AntPage.IRT_SETTINGS,
@@ -2330,6 +2360,7 @@ export function useBleFtmsDevice() {
     getSessionMetadata,
     recordExternalBleEvent,
     setExternalPowerMeter,
+    setExternalPowerMeterPower,
     statusMessage,
     error,
     busy,

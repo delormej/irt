@@ -1,0 +1,56 @@
+name: CI (Backend, CLI & PWA Tests)
+
+on:
+  push:
+    branches: [feat/phase12-20-hosted-backend, master]
+    paths:
+      - 'backend/**'
+      - 'pwa/**'
+      - 'cli/**'
+      - '.github/workflows/ci-cloud.yml'
+      - 'cloudbuild.yaml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'backend/**'
+      - 'pwa/**'
+      - 'cli/**'
+      - '.github/workflows/ci-cloud.yml'
+      - 'cloudbuild.yaml'
+
+# Strictly read-only: zero GCP credentials or cloud deploy permissions in GitHub Actions.
+# Production deployments are performed inside GCP by Cloud Build (cloudbuild.yaml).
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+
+      - name: Run backend tests
+        working-directory: backend
+        run: uv run pytest -v
+
+      - name: Run CLI tests
+        working-directory: cli
+        run: uv run pytest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Run PWA tests and build
+        working-directory: pwa
+        run: |
+          npm ci
+          npm test
+          npm run build

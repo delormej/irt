@@ -3,7 +3,7 @@
   "id": "sprints",
   "name": "Sprints & Stops (Inertia & Smoothing)",
   "shortName": "Sprints & Stops",
-  "description": "5 min Mag-OFF tire warm-up, then servo locked at 1100: 3× cycles of 15 s steady (~15 mph) → 5 s hard sprint → 10 s abrupt coast.",
+  "description": "10 min Mag-OFF tire warm-up, then servo locked at 1100: 3× cycles of 15 s steady (~15 mph) → 5 s hard sprint → 10 s abrupt coast.",
   "purpose": "Validates inertial power P_accel magnitude and tunes velocity smoothing window.",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "repeat": 3,

@@ -18,9 +18,17 @@
 static uint32_t s_now_2048 = 0u;
 static uint8_t  s_channel_status = STATUS_UNASSIGNED_CHANNEL;
 static uint16_t s_connected_device_id = 12345u;
+static uint16_t s_configured_device_id = 0xFFFFu;
 static uint16_t s_last_cb_data = 0u;
 static ant_bp_message_type_e s_last_cb_state = BP_MSG_POWER_DATA;
 static uint32_t s_cb_count = 0u;
+static bool     s_async_close = false;
+static uint32_t s_close_err_once = NRF_SUCCESS;
+static uint8_t  s_close_err_next_status = STATUS_ASSIGNED_CHANNEL;
+static uint32_t s_close_calls = 0u;
+static uint32_t s_unassign_calls = 0u;
+static uint32_t s_assign_calls = 0u;
+static uint32_t s_open_calls = 0u;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
 {
@@ -44,13 +52,29 @@ uint32_t sd_ant_channel_status_get(uint8_t ucChannel, uint8_t *pucStatus)
 uint32_t sd_ant_channel_close(uint8_t ucChannel)
 {
     (void)ucChannel;
-    s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    s_close_calls++;
+    if (s_close_err_once != NRF_SUCCESS)
+    {
+        uint32_t err = s_close_err_once;
+        s_close_err_once = NRF_SUCCESS;
+        s_channel_status = s_close_err_next_status;
+        return err;
+    }
+    if (!s_async_close)
+    {
+        s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    }
     return NRF_SUCCESS;
 }
 
 uint32_t sd_ant_channel_unassign(uint8_t ucChannel)
 {
     (void)ucChannel;
+    s_unassign_calls++;
+    if (s_channel_status != STATUS_ASSIGNED_CHANNEL)
+    {
+        return NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    }
     s_channel_status = STATUS_UNASSIGNED_CHANNEL;
     return NRF_SUCCESS;
 }
@@ -61,6 +85,11 @@ uint32_t sd_ant_channel_assign(uint8_t ucChannel, uint8_t ucChannelType, uint8_t
     (void)ucChannelType;
     (void)ucNetwork;
     (void)ucExtAssign;
+    s_assign_calls++;
+    if (s_channel_status != STATUS_UNASSIGNED_CHANNEL)
+    {
+        return NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    }
     s_channel_status = STATUS_ASSIGNED_CHANNEL;
     return NRF_SUCCESS;
 }
@@ -68,9 +97,13 @@ uint32_t sd_ant_channel_assign(uint8_t ucChannel, uint8_t ucChannelType, uint8_t
 uint32_t sd_ant_channel_id_set(uint8_t ucChannel, uint16_t usDeviceNumber, uint8_t ucDeviceType, uint8_t ucTransmitType)
 {
     (void)ucChannel;
-    (void)usDeviceNumber;
     (void)ucDeviceType;
     (void)ucTransmitType;
+    if (s_channel_status != STATUS_ASSIGNED_CHANNEL)
+    {
+        return NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    }
+    s_configured_device_id = usDeviceNumber;
     return NRF_SUCCESS;
 }
 
@@ -117,6 +150,11 @@ uint32_t sd_ant_channel_period_set(uint8_t ucChannel, uint16_t usPeriod)
 uint32_t sd_ant_channel_open(uint8_t ucChannel)
 {
     (void)ucChannel;
+    s_open_calls++;
+    if (s_channel_status != STATUS_ASSIGNED_CHANNEL)
+    {
+        return NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    }
     s_channel_status = STATUS_SEARCHING_CHANNEL;
     return NRF_SUCCESS;
 }
@@ -137,7 +175,14 @@ static void setup_bp(uint32_t start_ts_2048)
     s_now_2048 = start_ts_2048 & 0xFFFFFu;
     s_channel_status = STATUS_UNASSIGNED_CHANNEL;
     s_connected_device_id = 12345u;
+    s_configured_device_id = 0xFFFFu;
     s_cb_count = 0u;
+    s_async_close = false;
+    s_close_err_once = NRF_SUCCESS;
+    s_close_calls = 0u;
+    s_unassign_calls = 0u;
+    s_assign_calls = 0u;
+    s_open_calls = 0u;
 
     ant_bp_rx_init(on_bp_evt_cb, 12345u);
     ant_bp_rx_start();
@@ -176,13 +221,22 @@ static void send_raw_bp_page(const uint8_t payload[8])
     ant_bp_rx_handle(&evt);
 }
 
-static void send_bp_event(uint8_t event_code)
+static void send_bp_event_raw(uint8_t event_code)
 {
     ant_evt_t evt;
     memset(&evt, 0, sizeof(evt));
     evt.channel = ANT_BP_RX_CHANNEL;
     evt.event = event_code;
     ant_bp_rx_handle(&evt);
+}
+
+static void send_bp_event(uint8_t event_code)
+{
+    if (event_code == EVENT_CHANNEL_CLOSED)
+    {
+        s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    }
+    send_bp_event_raw(event_code);
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +687,174 @@ static void test_bp_search_timeouts_avoid_ble_blackout(CuTest* tc)
     CuAssertIntEquals(tc, 0x00, (int)s_hp_search_timeout);
 }
 
+// 14. Async close on TRACKING channel never recurses, drops stale RX, and unassigns on EVENT_CHANNEL_CLOSED.
+static void test_bp_async_close_tracking_no_recursion_and_drops_stale_rx(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+
+    // Receive live power packets so PM is actively paired & buffered.
+    send_page_0x10(1u, 1000u, 200u);
+    s_now_2048 = 1024u;
+    send_page_0x10(2u, 1200u, 200u);
+    CuAssertIntEquals(tc, 12345, (int)ant_bp_power_meter_id_get());
+    CuAssertIntEquals(tc, 2, (int)ant_bp_avg_power_samples());
+
+    // Unpair (0xFFFF) while tracking: S310 keeps STATUS_TRACKING_CHANNEL until EVENT_CHANNEL_CLOSED.
+    uint32_t cb_before = s_cb_count;
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+    CuAssertIntEquals(tc, 0, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, 0, (int)ant_bp_power_meter_id_get());
+    CuAssertIntEquals(tc, 0, (int)ant_bp_avg_power_samples());
+
+    // Repeated close while already closing is a clean idempotent no-op.
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+    CuAssertIntEquals(tc, 0, (int)s_unassign_calls);
+
+    // Queued stale RX and search timeout arriving before EVENT_CHANNEL_CLOSED MUST be dropped
+    // (must NOT re-trigger BP_MSG_DEVICE_CONNECTED or overwrite RAM/flash).
+    s_now_2048 = 1536u;
+    send_page_0x10(3u, 1400u, 210u);
+    send_bp_event(EVENT_RX_SEARCH_TIMEOUT);
+    CuAssertIntEquals(tc, (int)cb_before, (int)s_cb_count);
+    CuAssertIntEquals(tc, 0, (int)ant_bp_power_meter_id_get());
+    CuAssertIntEquals(tc, 0, (int)ant_bp_avg_power_samples());
+
+    // S310 completes async close: channel transitions to ASSIGNED and emits EVENT_CHANNEL_CLOSED.
+    s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    send_bp_event(EVENT_CHANNEL_CLOSED);
+    CuAssertIntEquals(tc, 1, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, STATUS_UNASSIGNED_CHANNEL, (int)s_channel_status);
+    CuAssertIntEquals(tc, (int)(cb_before + 1u), (int)s_cb_count);
+    CuAssertIntEquals(tc, (int)BP_MSG_DEVICE_CLOSED, (int)s_last_cb_state);
+}
+
+// 15. Switching PM directly while TRACKING defers configure/open until EVENT_CHANNEL_CLOSED.
+static void test_bp_async_reopen_on_channel_closed(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+    send_page_0x10(1u, 1000u, 220u);
+    CuAssertIntEquals(tc, 12345, (int)ant_bp_power_meter_id_get());
+
+    uint32_t open_before = s_open_calls;
+    uint32_t assign_before = s_assign_calls;
+
+    // Request switch to PM #54321 while Ch 1 is still TRACKING PM #12345.
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_init(on_bp_evt_cb, 54321u));
+    ant_bp_rx_start();
+
+    // Exactly one async close issued; no premature assign/open/unassign while closing.
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+    CuAssertIntEquals(tc, 0, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, (int)assign_before, (int)s_assign_calls);
+    CuAssertIntEquals(tc, (int)open_before, (int)s_open_calls);
+
+    // Stale RX from old PM before EVENT_CHANNEL_CLOSED is ignored.
+    uint32_t cb_before = s_cb_count;
+    send_page_0x10(2u, 1220u, 220u);
+    CuAssertIntEquals(tc, (int)cb_before, (int)s_cb_count);
+
+    // S310 finishes close -> emits EVENT_CHANNEL_CLOSED -> reconfigures to 54321 and opens!
+    s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    send_bp_event(EVENT_CHANNEL_CLOSED);
+    CuAssertIntEquals(tc, 0, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, 54321, (int)s_configured_device_id);
+    CuAssertIntEquals(tc, (int)(open_before + 1u), (int)s_open_calls);
+    CuAssertIntEquals(tc, STATUS_SEARCHING_CHANNEL, (int)s_channel_status);
+
+    // Now RX from new PM #54321 connects and reports power cleanly.
+    s_connected_device_id = 54321u;
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+    s_now_2048 = 2048u;
+    send_page_0x10(1u, 0u, 265u);
+    CuAssertIntEquals(tc, 54321, (int)ant_bp_power_meter_id_get());
+    CuAssertIntEquals(tc, (int)BP_MSG_POWER_DATA, (int)s_last_cb_state);
+    CuAssertIntEquals(tc, 265, (int)s_last_cb_data);
+}
+
+// 16. Rapid unpair -> re-pair -> unpair while closing cancels deferred reopen cleanly.
+static void test_bp_async_rapid_unpair_repair_unpair_cancels_reopen(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+
+    uint32_t open_before = s_open_calls;
+
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_init(on_bp_evt_cb, 54321u));
+    ant_bp_rx_start();
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+
+    // Still only a single sd_ant_channel_close() call.
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+
+    // When EVENT_CHANNEL_CLOSED arrives, must unassign and NOT reopen.
+    s_channel_status = STATUS_ASSIGNED_CHANNEL;
+    send_bp_event(EVENT_CHANNEL_CLOSED);
+    CuAssertIntEquals(tc, 1, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, (int)open_before, (int)s_open_calls);
+    CuAssertIntEquals(tc, STATUS_UNASSIGNED_CHANNEL, (int)s_channel_status);
+}
+
+// 17. Close race where channel already closed to ASSIGNED (WRONG_STATE) unassigns cleanly without looping.
+static void test_bp_close_wrong_state_race_unassigns_cleanly(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_SEARCHING_CHANNEL;
+    s_close_err_once = NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    s_close_err_next_status = STATUS_ASSIGNED_CHANNEL;
+
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+    CuAssertIntEquals(tc, 1, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, STATUS_UNASSIGNED_CHANNEL, (int)s_channel_status);
+}
+
+// 18. Stale queued EVENT_CHANNEL_CLOSED while new channel is actively OPEN is ignored (no RX drop desync).
+static void test_bp_stale_channel_closed_while_open_ignored(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_SEARCHING_CHANNEL;
+
+    // Deliver a stale EVENT_CHANNEL_CLOSED while hardware is actively SEARCHING (new session already opened).
+    uint32_t cb_before = s_cb_count;
+    send_bp_event_raw(EVENT_CHANNEL_CLOSED);
+    CuAssertIntEquals(tc, 0, (int)s_unassign_calls);
+    CuAssertIntEquals(tc, (int)cb_before, (int)s_cb_count);
+
+    // Subsequent RX packets must STILL be accepted (m_ch_state remained BP_CH_STATE_OPEN).
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+    send_page_0x10(1u, 1000u, 245u);
+    CuAssertIntEquals(tc, 12345, (int)ant_bp_power_meter_id_get());
+    CuAssertIntEquals(tc, (int)BP_MSG_POWER_DATA, (int)s_last_cb_state);
+    CuAssertIntEquals(tc, 245, (int)s_last_cb_data);
+}
+
+// 19. Unresolved WRONG_STATE on close returns error and does NOT wedge m_ch_state in CLOSING.
+static void test_bp_close_unresolved_wrong_state_does_not_wedge(CuTest* tc)
+{
+    setup_bp(0u);
+    s_async_close = true;
+    s_channel_status = STATUS_TRACKING_CHANNEL;
+    s_close_err_once = NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+    s_close_err_next_status = STATUS_TRACKING_CHANNEL;
+
+    CuAssertIntEquals(tc, (int)NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, 1, (int)s_close_calls);
+
+    // A retry must NOT be skipped by a wedged BP_CH_STATE_CLOSING flag!
+    CuAssertIntEquals(tc, NRF_SUCCESS, (int)ant_bp_rx_close());
+    CuAssertIntEquals(tc, 2, (int)s_close_calls);
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -651,6 +873,12 @@ int main(void)
     SUITE_ADD_TEST(suite, test_bp_ctf_gap_auto_reset_prevents_32s_wrap_aliasing);
     SUITE_ADD_TEST(suite, test_bp_ctf_disconnect_clears_in_use_for_page_0x10);
     SUITE_ADD_TEST(suite, test_bp_search_timeouts_avoid_ble_blackout);
+    SUITE_ADD_TEST(suite, test_bp_async_close_tracking_no_recursion_and_drops_stale_rx);
+    SUITE_ADD_TEST(suite, test_bp_async_reopen_on_channel_closed);
+    SUITE_ADD_TEST(suite, test_bp_async_rapid_unpair_repair_unpair_cancels_reopen);
+    SUITE_ADD_TEST(suite, test_bp_close_wrong_state_race_unassigns_cleanly);
+    SUITE_ADD_TEST(suite, test_bp_stale_channel_closed_while_open_ignored);
+    SUITE_ADD_TEST(suite, test_bp_close_unresolved_wrong_state_does_not_wedge);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

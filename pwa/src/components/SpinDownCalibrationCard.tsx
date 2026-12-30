@@ -109,7 +109,7 @@ export interface ResolvedSpinDownParams {
  * Infer whether a live Page 0x02 target spin-down time corresponds to Phase 16 (4.0 m/s floor)
  * or legacy (2.0 m/s floor) firmware:
  *   - Mag-OFF: <= 4500 ms (4250 ms) => v2, else legacy (5720 ms)
- *   - Mag-ON:  <= 1725 ms (1140 / 1380 / 1630 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
+ *   - Mag-ON:  <= 1725 ms (1140 / 1380 / 1630 / 1670 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
  */
 export function inferSpinDownV2FromTargetTimeMs(
   mode: SpinDownMode,
@@ -896,7 +896,7 @@ export function SpinDownCalibrationCard({
               </div>
               <p className="md-sd-mode-when">Run after changing tires, pressure, or season.</p>
               <div className="md-sd-mode-meta tabular">
-                <span>~5 min</span>
+                <span>~10 min</span>
                 {fecSettings && (
                   <>
                     <span>·</span>
@@ -938,7 +938,7 @@ export function SpinDownCalibrationCard({
               <div className="md-sd-mode-meta tabular">
                 {canSpinDownMagOn ? (
                   <>
-                    <span>~5 min</span>
+                    <span>~10 min</span>
                     <span>·</span>
                     <span>Run after Rolling Resistance</span>
                     {fecMagCal && (
@@ -973,7 +973,7 @@ export function SpinDownCalibrationCard({
               <div className="md-sd-step-preview-item">
                 <span className="md-sd-step-num">1</span>
                 <div>
-                  <div className="md-sd-step-preview-title">Warm up (~5 min)</div>
+                  <div className="md-sd-step-preview-title">Warm up (~10 min)</div>
                   <div className="md-sd-step-preview-desc">
                     Pedal easy around {warmupSpeedLabel} until warm.
                   </div>
@@ -1293,7 +1293,7 @@ export function SpinDownCalibrationCard({
               </span>
               {hasDetailedTelemetry ? (
                 <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
-                  {speedUnit === 'mph' ? '1.25 mi total' : '2.01 km total'}
+                  {speedUnit === 'mph' ? '2.50 mi total' : '4.03 km total'}
                 </span>
               ) : targetWindowLabel ? (
                 <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
@@ -1313,7 +1313,7 @@ export function SpinDownCalibrationCard({
                   </>
                 ) : (
                   <>
-                    Pedal steadily (~5 min warmup around <strong>{warmupSpeedLabel}</strong>), then
+                    Pedal steadily (~10 min warmup around <strong>{warmupSpeedLabel}</strong>), then
                     build to <strong>{targetWindowLabel ?? targetSpeedLabel}</strong> until the
                     screen switches to <strong>STOP PEDALING &amp; COAST</strong>. Warmup tick count
                     and temperature require ANT+ USB or IRT Admin BLE.

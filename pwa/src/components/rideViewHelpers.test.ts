@@ -9,7 +9,8 @@ import {
   protocolUsesServo,
   resolveNoServoAutoSwitch,
 } from './CalibrationLabView';
-import { buildErgTargetPath } from './LiveRideChart';
+import { EMPTY_RIDE_STATS } from '../hooks/rideStats';
+import { buildCadencePath, buildErgTargetPath, buildPmPowerPath } from './LiveRideChart';
 import {
   RIDER_SIZE_PRESETS,
   clampRideBasicPct,
@@ -21,6 +22,8 @@ import {
   formatErgDelta,
   getRideBleControlBannerState,
   resolveErgTargetW,
+  resolvePmPairedToRoller,
+  resolveRideAvgPower,
   resolveRideCadence,
 } from './RideView';
 
@@ -755,5 +758,148 @@ describe('Rider size wind coeff presets & aero bike toggle', () => {
     expect(toggleAeroBikeWindCoeff('0.70', true)).toBe('0.63');
     expect(toggleAeroBikeWindCoeff('0.63', false)).toBe('0.70');
     expect(toggleAeroBikeWindCoeff('abc', true)).toBe('abc');
+  });
+});
+
+describe('buildPmPowerPath', () => {
+  const xAt = (i: number) => i * 10;
+  const yPower = (w: number) => 300 - w;
+
+  it('returns empty output when no samples have PM power', () => {
+    const result = buildPmPowerPath(
+      [makeSample({ powerW: 150 }), makeSample({ powerW: 160, pmPowerW: null })],
+      xAt,
+      yPower,
+    );
+    expect(result).toEqual({ pathD: '', singlePoints: [] });
+  });
+
+  it('splits segments across missing PM dropouts and preserves single points and 0 W readings', () => {
+    const result = buildPmPowerPath(
+      [
+        makeSample({ pmPowerW: 180 }),
+        makeSample({ pmPowerW: 200 }),
+        makeSample({ pmPowerW: null }),
+        makeSample({ pmPowerW: 220 }),
+        makeSample({ pmPowerW: null }),
+        makeSample({ pmPowerW: 0 }),
+        makeSample({ pmPowerW: 100 }),
+      ],
+      xAt,
+      yPower,
+    );
+    expect(result.pathD).toBe('M 0.0,120.0 L 10.0,100.0 M 50.0,300.0 L 60.0,200.0');
+    expect(result.singlePoints).toEqual([{ x: 30, y: 80 }]);
+  });
+});
+
+describe('resolvePmPairedToRoller', () => {
+  const baseExtra = {
+    page: 0xf1,
+    servoPosition: 1400,
+    target: 180,
+    flywheelRevs: 0,
+    temperature: 25,
+    resistanceMode: 0x42,
+  };
+
+  it('prefers live extraInfo.powerMeterConnected over link configuration', () => {
+    expect(
+      resolvePmPairedToRoller({
+        extraInfo: { ...baseExtra, powerMeterConnected: false },
+        isPmLinkedToRoller: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      resolvePmPairedToRoller({
+        extraInfo: { ...baseExtra, powerMeterConnected: true },
+        isPmLinkedToRoller: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('falls back to isPmLinkedToRoller before extraInfo arrives', () => {
+    expect(resolvePmPairedToRoller({ extraInfo: null, isPmLinkedToRoller: true })).toBe(true);
+    expect(resolvePmPairedToRoller({ extraInfo: null, isPmLinkedToRoller: false })).toBe(false);
+    expect(resolvePmPairedToRoller({ extraInfo: null })).toBe(false);
+  });
+});
+
+describe('resolveRideAvgPower', () => {
+  const stats = {
+    ...EMPTY_RIDE_STATS,
+    powerAvg3s: 150,
+    powerAvg10s: 155,
+    powerAvg30s: 160,
+    pmPowerAvg3s: 190,
+    pmPowerAvg10s: 195,
+    pmPowerAvg30s: 200,
+  };
+
+  it('prefers PM averages across 3s, 10s, and 30s windows when PM is connected and populated', () => {
+    expect(resolveRideAvgPower({ avgWindow: 3, rideStats: stats, pmConnected: true })).toEqual({
+      avgPowerW: 190,
+      rollerAvgPowerW: 150,
+      source: 'pm',
+    });
+    expect(resolveRideAvgPower({ avgWindow: 10, rideStats: stats, pmConnected: true })).toEqual({
+      avgPowerW: 195,
+      rollerAvgPowerW: 155,
+      source: 'pm',
+    });
+    expect(resolveRideAvgPower({ avgWindow: 30, rideStats: stats, pmConnected: true })).toEqual({
+      avgPowerW: 200,
+      rollerAvgPowerW: 160,
+      source: 'pm',
+    });
+  });
+
+  it('falls back to roller averages when PM is disconnected or PM averages are null', () => {
+    expect(resolveRideAvgPower({ avgWindow: 3, rideStats: stats, pmConnected: false })).toEqual({
+      avgPowerW: 150,
+      rollerAvgPowerW: 150,
+      source: 'roller',
+    });
+    expect(
+      resolveRideAvgPower({
+        avgWindow: 10,
+        rideStats: { ...EMPTY_RIDE_STATS, powerAvg10s: 170 },
+        pmConnected: true,
+      }),
+    ).toEqual({
+      avgPowerW: 170,
+      rollerAvgPowerW: 170,
+      source: 'roller',
+    });
+  });
+});
+
+describe('buildCadencePath', () => {
+  const xAt = (i: number) => i * 10;
+  const yCadence = (rpm: number) => 120 - rpm;
+
+  it('returns empty output when no samples have cadence', () => {
+    expect(
+      buildCadencePath([makeSample({ cadenceRpm: null }), makeSample({})], xAt, yCadence),
+    ).toEqual({ pathD: '', singlePoints: [] });
+  });
+
+  it('splits segments across null cadence gaps and preserves single points and 0 rpm', () => {
+    const result = buildCadencePath(
+      [
+        makeSample({ cadenceRpm: 85 }),
+        makeSample({ cadenceRpm: 90 }),
+        makeSample({ cadenceRpm: null }),
+        makeSample({ cadenceRpm: 95 }),
+        makeSample({ cadenceRpm: null }),
+        makeSample({ cadenceRpm: 0 }),
+        makeSample({ cadenceRpm: 70 }),
+      ],
+      xAt,
+      yCadence,
+    );
+    expect(result.pathD).toBe('M 0.0,35.0 L 10.0,30.0 M 50.0,120.0 L 60.0,50.0');
+    expect(result.singlePoints).toEqual([{ x: 30, y: 25 }]);
   });
 });

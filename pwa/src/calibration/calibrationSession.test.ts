@@ -90,7 +90,7 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     }
   });
 
-  it('prepends a 5-min Mag-OFF tire warm-up to all standalone calibration & verification protocols', () => {
+  it('prepends a 10-min Mag-OFF tire warm-up to all standalone calibration & verification protocols', () => {
     for (const proto of loadAllShippedProtocols()) {
       if (proto.id === 'erg_pm_paired_check') {
         expect(proto.steps[0].phase).toBe('erg');
@@ -122,10 +122,10 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     expect(suite.steps.some((s) => s.id.includes('servo_1450_'))).toBe(false);
   });
 
-  it('defines coastdown with 5-min tire warm-up plus 3x mag-off (2000) and 2x mag-1100 spinup+coastdown pairs', () => {
+  it('defines coastdown with 10-min tire warm-up plus 3x mag-off (2000) and 2x mag-1100 spinup+coastdown pairs', () => {
     const proto = loadShippedProtocol('coastdown');
     expect(proto.steps).toHaveLength(11);
-    expect(proto.estimatedMinutes).toBe(8);
+    expect(proto.estimatedMinutes).toBe(13);
     expect(proto.steps[0].id).toBe('tire_warmup');
 
     // Steps 1..6 (3 pairs): servo 2000
@@ -147,10 +147,10 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     }
   });
 
-  it('defines speed_sweep with 5-min tire warm-up and realistic 1300/1100/900 ranges', () => {
+  it('defines speed_sweep with 10-min tire warm-up and realistic 1300/1100/900 ranges', () => {
     const sweep = loadShippedProtocol('speed_sweep');
     expect(sweep.steps).toHaveLength(12); // 1 warmup + 5 (1300) + 4 (1100) + 2 (900)
-    expect(sweep.estimatedMinutes).toBe(8);
+    expect(sweep.estimatedMinutes).toBe(13);
     expect(sweep.steps[0].id).toBe('tire_warmup');
     expect(sweep.steps[1].targetServo).toBe(1300);
     expect(sweep.steps[1].targetSpeedMph).toBe(10);
@@ -253,10 +253,10 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     }
   });
 
-  it('defines sprints protocol with 5-min tire warm-up and 3x (15s steady -> 5s sprint -> 10s coast) at servo 1100', () => {
+  it('defines sprints protocol with 10-min tire warm-up and 3x (15s steady -> 5s sprint -> 10s coast) at servo 1100', () => {
     const proto = loadShippedProtocol('sprints');
     expect(proto.steps).toHaveLength(10);
-    expect(proto.estimatedMinutes).toBe(7);
+    expect(proto.estimatedMinutes).toBe(12);
     expect(proto.steps[0].id).toBe('tire_warmup');
     for (let c = 0; c < 3; c++) {
       const base = 1 + c * 3;
@@ -274,10 +274,10 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
     }
   });
 
-  it('defines thermal_soak with 5-min tire warm-up, 15-min servo 1150 @ 15 mph soak, and 3-min cooldown', () => {
+  it('defines thermal_soak with 10-min tire warm-up, 15-min servo 1150 @ 15 mph soak, and 3-min cooldown', () => {
     const def = loadShippedProtocol('thermal_soak');
     expect(def.steps).toHaveLength(3);
-    expect(def.estimatedMinutes).toBe(23);
+    expect(def.estimatedMinutes).toBe(28);
     expect(def.steps[0].id).toBe('tire_warmup');
     expect(def.steps[0].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);
     expect(def.steps[0].durationSec).toBe(DEFAULT_TIRE_WARMUP_MIN * 60);
@@ -1120,12 +1120,12 @@ describe('Calibration CSV Web Share API', () => {
 });
 
 describe('Phase 5.2 Verification Ride & ERG step transitions', () => {
-  it('loads verification_ride with 42 min curriculum (5 min Mag-OFF tire warm-up + sweet-spot, ERG, sprints, coastdowns, thermal check)', () => {
+  it('loads verification_ride with 47 min curriculum (10 min Mag-OFF tire warm-up + sweet-spot, ERG, sprints, coastdowns, thermal check)', () => {
     const proto = loadShippedProtocol('verification_ride');
     expect(proto.id).toBe('verification_ride');
-    expect(proto.estimatedMinutes).toBe(42);
+    expect(proto.estimatedMinutes).toBe(47);
     const totalSec = proto.steps.reduce((sum, s) => sum + (s.durationSec ?? 0), 0);
-    expect(totalSec).toBe(42 * 60);
+    expect(totalSec).toBe(47 * 60);
     expect(proto.steps[0].id).toBe('verify_warmup_easy');
     expect(proto.steps[0].durationSec).toBe(DEFAULT_TIRE_WARMUP_MIN * 60);
     expect(proto.steps[0].targetServo).toBe(SERVO_LIMITS.PARKED_OFF);

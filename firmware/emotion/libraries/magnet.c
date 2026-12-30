@@ -48,9 +48,9 @@ static const uint16_t MAG_LUT_A10[MAG_LARGE_LUT_LEN] = {
 
 // Scaled x10 (0.1 W resolution); positions 800, 825, ..., 1600. Strictly decreasing.
 static const uint16_t MAG_LUT_SMALL_A10[MAG_SMALL_LUT_LEN] = {
-	4902u, 4873u, 4818u, 4726u, 4611u, 4453u, 4258u, 4034u, 3775u, 3480u, 3161u,
-	2836u, 2520u, 2227u, 1954u, 1692u, 1436u, 1180u,  935u,  712u,  525u,  382u,
-	 279u,  207u,  155u,  117u,   88u,   65u,   48u,   34u,   21u,   10u,    0u
+	5245u, 5139u, 5038u, 4951u, 4849u, 4669u, 4438u, 4183u, 3895u, 3570u, 3215u,
+	2857u, 2526u, 2224u, 1936u, 1664u, 1412u, 1170u,  938u,  731u,  564u,  426u,
+	 302u,  203u,  140u,  105u,   77u,   57u,   41u,   31u,   20u,   10u,    0u
 };
 
 static const mag_spec_t MAG_SPEC_LARGE = {
@@ -94,7 +94,6 @@ mag_calibration_factors_t magnet_get_default_factors(void)
 
 	ca_mag_factors.gap_offset  = 0;
 	ca_mag_factors.version     = MAG_CAL_VERSION;
-	ca_mag_factors.v_pk0       = MAG_V_PK0_MPS;
 	ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_LARGE_30MM;
 
 	return ca_mag_factors;
@@ -103,11 +102,6 @@ mag_calibration_factors_t magnet_get_default_factors(void)
 mag_type_e magnet_type_get(void)
 {
 	return (active_spec() == &MAG_SPEC_SMALL) ? MAG_TYPE_SMALL_17MM : MAG_TYPE_LARGE_30MM;
-}
-
-float magnet_default_v_pk0(mag_type_e mag_type)
-{
-	return (mag_type == MAG_TYPE_SMALL_17MM) ? MAG_SMALL_V_PK0_MPS : MAG_V_PK0_MPS;
 }
 
 uint16_t magnet_max_resistance_pos(void)
@@ -189,14 +183,6 @@ float eddy_speed_factor(float speed_mps, float drum_delta_t)
 	const mag_spec_t* spec = active_spec();
 	float dt_c = (drum_delta_t > 0.0f) ? drum_delta_t : 0.0f;
 	float v_pk0 = spec->v_pk0;
-
-	if (mp_mag_calibration_factors != NULL &&
-		isfinite(mp_mag_calibration_factors->v_pk0) &&
-		mp_mag_calibration_factors->v_pk0 > 1.0f)
-	{
-		v_pk0 = mp_mag_calibration_factors->v_pk0;
-	}
-
 	float v_pk = v_pk0 * (1.0f + (MAG_ALPHA_AL * dt_c));
 	float v2 = speed_mps * speed_mps;
 
@@ -372,19 +358,8 @@ void magnet_encode_page_f5(const mag_calibration_factors_t* p_factors,
 
 	out_page[3] = (p_factors->version > 0xFEu) ? 0xFFu : (uint8_t)p_factors->version;
 
-	uint16_t raw_vpk = 0xFFFFu;
-	if (isfinite(p_factors->v_pk0) &&
-	    p_factors->v_pk0 > 0.0f &&
-	    p_factors->v_pk0 < 65.535f)
-	{
-		long v_mmps = lroundf(p_factors->v_pk0 * 1000.0f);
-		if (v_mmps > 0L && v_mmps < 65535L)
-		{
-			raw_vpk = (uint16_t)v_mmps;
-		}
-	}
-	out_page[4] = (uint8_t)(raw_vpk & 0xFFu);
-	out_page[5] = (uint8_t)(raw_vpk >> 8u);
+	out_page[4] = 0xFFu;
+	out_page[5] = 0xFFu;
 
 	uint8_t raw_dt = 0xFFu;
 	if (isfinite(drum_delta_t))

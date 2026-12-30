@@ -104,6 +104,27 @@ export interface GearEstimate {
   stats: GearStats;
 }
 
+export interface GearOverrideEvent {
+  timestampMs: number;
+  previousFront: number;
+  previousRear: number;
+  previousLabel: string;
+  previousRatio: number;
+  newFront: number;
+  newRear: number;
+  newLabel: string;
+  newRatio: number;
+  rawRatio: number | null;
+  calibratedRatio: number | null;
+  developmentM: number | null;
+  speedMps: number | null;
+  cadenceRpm: number | null;
+  powerW: number | null;
+  scaleFactor: number;
+  measuredWheelCircumferenceMm: number;
+  reason: 'ring_swap';
+}
+
 export interface GearEstimatorOptions {
   /** Minimum power (W) for valid drivetrain-engaged samples. Default 50. */
   minPowerW?: number;
@@ -125,9 +146,9 @@ export interface GearEstimatorOptions {
   shiftConfirmSamples?: number;
   /** Log-ratio hysteresis margin to prevent oscillation between adjacent cogs. Default 0.018. */
   hysteresisLogMargin?: number;
-  /** Log-ratio penalty for switching front chainrings when overlapping combos exist. Default 0.025. */
+  /** Log-ratio penalty for switching front chainrings when overlapping combos exist. Default 0.06 (~6%). */
   frontSwitchLogPenalty?: number;
-  /** Log-ratio jump threshold that clearly indicates a front ring change. Default 0.18 (~20%). */
+  /** Log-ratio jump threshold that clearly indicates a front ring change. Defaults to 72% of the configured chainring ratio step (~0.28 for 50/34, min 0.22). */
   frontJumpLogThreshold?: number;
   /** Max samples kept in the self-calibration rolling median window. Default 60. */
   calibrationWindowSize?: number;
@@ -146,8 +167,8 @@ const DEFAULT_OPTIONS: Required<GearEstimatorOptions> = {
   shiftMaxSpeedStepFrac: 0.05,
   shiftConfirmSamples: 2,
   hysteresisLogMargin: 0.018,
-  frontSwitchLogPenalty: 0.025,
-  frontJumpLogThreshold: 0.18,
+  frontSwitchLogPenalty: 0.06,
+  frontJumpLogThreshold: 0.26,
   calibrationWindowSize: 60,
   calibrationMinSamples: 5,
 };
@@ -156,6 +177,30 @@ const SCALE_MIN = 0.85;
 const SCALE_MAX = 1.18;
 const MAX_DT_SEC = 5.0;
 const CADENCE_WINDOW_LEN = 3;
+const CROSS_CHAIN_TIEBREAK_PENALTY = 0.025;
+
+function computeFrontJumpThreshold(config: GearConfig | null, fallback: number): number {
+  if (!config || config.chainrings.length < 2) {
+    return fallback;
+  }
+  const rings = Array.from(
+    new Set(config.chainrings.filter((t) => Number.isFinite(t) && t >= 20 && t <= 70).map(Math.round)),
+  ).sort((a, b) => b - a);
+  if (rings.length < 2) {
+    return fallback;
+  }
+  let minStep = Infinity;
+  for (let i = 0; i < rings.length - 1; i++) {
+    const step = Math.log(rings[i] / rings[i + 1]);
+    if (step > 0 && step < minStep) {
+      minStep = step;
+    }
+  }
+  if (!Number.isFinite(minStep)) {
+    return fallback;
+  }
+  return Math.max(0.22, minStep * 0.72);
+}
 
 export function formatGearCombo(front: number, rear: number): string {
   return `${front}×${rear}`;
@@ -269,6 +314,8 @@ export class GearEstimator {
   private config: GearConfig | null;
   private combos: GearCombo[];
   private readonly opts: Required<GearEstimatorOptions>;
+  private readonly hasExplicitFrontJumpThreshold: boolean;
+  private effectiveFrontJumpLogThreshold: number;
 
   private cadenceWindow: number[] = [];
   private prevTimestampMs: number | null = null;
@@ -279,9 +326,18 @@ export class GearEstimator {
   private currentCombo: GearCombo | null = null;
   private activeFrontRing: number | null = null;
   private pendingShift: PendingShift | null = null;
+  private requireResumeConfirm = false;
 
   private calRatios: number[] = [];
   private scaleFactor = 1.0;
+  private lastSample: {
+    speedMps: number | null;
+    cadenceRpm: number | null;
+    powerW: number | null;
+    developmentM: number | null;
+    rawRatio: number | null;
+    calibratedRatio: number | null;
+  } | null = null;
 
   private totalGatedSeconds = 0;
   private timeInGearSec: Record<string, number> = {};
@@ -291,18 +347,27 @@ export class GearEstimator {
 
   constructor(config: GearConfig | null, options: GearEstimatorOptions = {}) {
     this.opts = { ...DEFAULT_OPTIONS, ...options };
+    this.hasExplicitFrontJumpThreshold = options.frontJumpLogThreshold !== undefined;
     this.config = config ? { ...config, chainrings: [...config.chainrings], cassette: [...config.cassette] } : null;
     this.combos = buildGearCombos(this.config);
+    this.effectiveFrontJumpLogThreshold = this.hasExplicitFrontJumpThreshold
+      ? this.opts.frontJumpLogThreshold
+      : computeFrontJumpThreshold(this.config, this.opts.frontJumpLogThreshold);
   }
 
   setConfig(config: GearConfig | null): void {
     this.config = config ? { ...config, chainrings: [...config.chainrings], cassette: [...config.cassette] } : null;
     this.combos = buildGearCombos(this.config);
+    this.effectiveFrontJumpLogThreshold = this.hasExplicitFrontJumpThreshold
+      ? this.opts.frontJumpLogThreshold
+      : computeFrontJumpThreshold(this.config, this.opts.frontJumpLogThreshold);
     this.currentCombo = null;
     this.activeFrontRing = null;
     this.pendingShift = null;
+    this.requireResumeConfirm = false;
     this.calRatios = [];
     this.scaleFactor = 1.0;
+    this.lastSample = null;
   }
 
   reset(): void {
@@ -314,13 +379,93 @@ export class GearEstimator {
     this.currentCombo = null;
     this.activeFrontRing = null;
     this.pendingShift = null;
+    this.requireResumeConfirm = false;
     this.calRatios = [];
     this.scaleFactor = 1.0;
+    this.lastSample = null;
     this.totalGatedSeconds = 0;
     this.timeInGearSec = {};
     this.crossChainSeconds = 0;
     this.frontShiftCount = 0;
     this.rearShiftCount = 0;
+  }
+
+  /**
+   * Manually swap the active front chainring (e.g. little <-> big ring) to the
+   * closest matching ratio on a different chainring and lock ring continuity
+   * onto it. Does not increment frontShiftCount.
+   */
+  swapFrontRing(
+    timestampMs = Date.now(),
+  ): { estimate: GearEstimate; override: GearOverrideEvent } | null {
+    const previous = this.currentCombo;
+    if (!previous || this.combos.length === 0) {
+      return null;
+    }
+
+    const lastCal = this.lastSample?.calibratedRatio ?? null;
+    const targetLogRatio =
+      lastCal !== null && Number.isFinite(lastCal) && lastCal > 0
+        ? Math.log(lastCal)
+        : previous.logRatio;
+
+    let best: GearCombo | null = null;
+    let bestDist = Infinity;
+    for (const combo of this.combos) {
+      if (combo.front === previous.front) continue;
+      const dist = Math.abs(targetLogRatio - combo.logRatio);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = combo;
+      }
+    }
+    if (!best) {
+      return null;
+    }
+
+    this.currentCombo = best;
+    this.activeFrontRing = best.front;
+    this.pendingShift = null;
+
+    const wheelMm = this.getWheelCircumferenceMm();
+    const measuredWheelCircumferenceMm = Math.round(wheelMm * this.scaleFactor);
+    const override: GearOverrideEvent = {
+      timestampMs,
+      previousFront: previous.front,
+      previousRear: previous.rear,
+      previousLabel: previous.label,
+      previousRatio: previous.ratio,
+      newFront: best.front,
+      newRear: best.rear,
+      newLabel: best.label,
+      newRatio: best.ratio,
+      rawRatio: this.lastSample?.rawRatio ?? null,
+      calibratedRatio: lastCal,
+      developmentM: this.lastSample?.developmentM ?? null,
+      speedMps: this.lastSample?.speedMps ?? null,
+      cadenceRpm: this.lastSample?.cadenceRpm ?? null,
+      powerW: this.lastSample?.powerW ?? null,
+      scaleFactor: this.scaleFactor,
+      measuredWheelCircumferenceMm,
+      reason: 'ring_swap',
+    };
+
+    const estimate: GearEstimate = {
+      valid: lastCal !== null,
+      gateReason: 'ok',
+      developmentM: this.lastSample?.developmentM ?? null,
+      gearRatio: lastCal ?? best.ratio,
+      gearFront: best.front,
+      gearRear: best.rear,
+      gearLabel: best.label,
+      crossChained: best.crossChained,
+      shiftEvent: null,
+      scaleFactor: this.scaleFactor,
+      measuredWheelCircumferenceMm,
+      stats: this.getStats(),
+    };
+
+    return { estimate, override };
   }
 
   getWheelCircumferenceMm(): number {
@@ -346,14 +491,21 @@ export class GearEstimator {
 
   update(sample: GearSampleInput): GearEstimate {
     const { timestampMs, speedMps, cadenceRpm, powerW } = sample;
-    const dtSec =
-      this.prevTimestampMs !== null
-        ? Math.min(MAX_DT_SEC, Math.max(0, (timestampMs - this.prevTimestampMs) / 1000))
-        : 0;
+    const rawDtSec =
+      this.prevTimestampMs !== null ? Math.max(0, (timestampMs - this.prevTimestampMs) / 1000) : 0;
+    const dtSec = Math.min(MAX_DT_SEC, rawDtSec);
     const dvDt =
       dtSec > 0 && speedMps !== null && this.prevSpeedMps !== null
         ? (speedMps - this.prevSpeedMps) / dtSec
         : 0;
+
+    // Clear stale shift baseline after a long dropout/pause gap so resume cannot trigger a false shift
+    if (rawDtSec >= MAX_DT_SEC) {
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) {
+        this.requireResumeConfirm = true;
+      }
+    }
 
     this.prevTimestampMs = timestampMs;
     this.prevSpeedMps = speedMps;
@@ -363,31 +515,36 @@ export class GearEstimator {
 
     // Basic presence / range checks
     if (cadenceRpm === null || !Number.isFinite(cadenceRpm) || cadenceRpm <= 0) {
-      this.cadenceWindow = [];
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('no_cadence');
     }
     if (speedMps === null || !Number.isFinite(speedMps) || speedMps <= 0) {
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('no_speed');
     }
 
     const isCoasting = dvDt < this.opts.coastingDvDtThreshold;
     if (isCoasting) {
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('coasting');
     }
 
     if (speedMps <= this.opts.minSpeedMps) {
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('low_speed');
     }
     if (cadenceRpm < this.opts.minCadenceRpm || cadenceRpm > this.opts.maxCadenceRpm) {
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('cadence_range');
     }
     if (powerW === null || !Number.isFinite(powerW) || powerW <= this.opts.minPowerW) {
-      this.pendingShift = null;
+      this.clearShiftBaseline();
+      if (this.currentCombo !== null) this.requireResumeConfirm = true;
       return this.makeInvalid('low_power');
     }
 
@@ -401,6 +558,14 @@ export class GearEstimator {
     const rawRatio = developmentM / wheelM;
     const calibratedRatio = rawRatio / this.scaleFactor;
     const logCalRatio = Math.log(calibratedRatio);
+    this.lastSample = {
+      speedMps,
+      cadenceRpm,
+      powerW,
+      developmentM,
+      rawRatio,
+      calibratedRatio,
+    };
 
     // Check for shift candidate via cadence step with near-continuous speed
     let shiftEvent: ShiftEventType | null = null;
@@ -417,28 +582,37 @@ export class GearEstimator {
         spdStepFrac <= this.opts.shiftMaxSpeedStepFrac
       ) {
         const candidateCombo = this.findNearestCombo(logCalRatio);
-        const shiftType: ShiftEventType = this.classifyShift(candidateCombo, cadStepFrac);
-        if (this.pendingShift && this.pendingShift.type === shiftType) {
-          this.pendingShift.count += 1;
-          this.pendingShift.targetCombo = candidateCombo;
-        } else {
-          this.pendingShift = { type: shiftType, count: 1, targetCombo: candidateCombo };
-        }
-        if (this.pendingShift.count >= this.opts.shiftConfirmSamples) {
-          shiftEvent = this.pendingShift.type;
-          if (shiftEvent === 'front') {
-            this.frontShiftCount += 1;
-          } else {
-            this.rearShiftCount += 1;
-          }
-          if (this.pendingShift.targetCombo) {
-            this.currentCombo = this.pendingShift.targetCombo;
-            this.activeFrontRing = this.pendingShift.targetCombo.front;
-          }
-          this.baselineCadenceRpm = cadenceRpm;
-          this.baselineSpeedMps = speedMps;
+        const sameGear =
+          this.combos.length > 0 &&
+          this.currentCombo !== null &&
+          candidateCombo !== null &&
+          candidateCombo.label === this.currentCombo.label;
+        if (sameGear) {
           this.pendingShift = null;
-          this.cadenceWindow = [cadenceRpm];
+        } else {
+          const shiftType: ShiftEventType = this.classifyShift(candidateCombo, cadStepFrac);
+          if (this.pendingShift && this.pendingShift.type === shiftType) {
+            this.pendingShift.count += 1;
+            this.pendingShift.targetCombo = candidateCombo;
+          } else {
+            this.pendingShift = { type: shiftType, count: 1, targetCombo: candidateCombo };
+          }
+          if (this.pendingShift.count >= this.opts.shiftConfirmSamples) {
+            shiftEvent = this.pendingShift.type;
+            if (shiftEvent === 'front') {
+              this.frontShiftCount += 1;
+            } else {
+              this.rearShiftCount += 1;
+            }
+            if (this.pendingShift.targetCombo) {
+              this.currentCombo = this.pendingShift.targetCombo;
+              this.activeFrontRing = this.pendingShift.targetCombo.front;
+            }
+            this.baselineCadenceRpm = cadenceRpm;
+            this.baselineSpeedMps = speedMps;
+            this.pendingShift = null;
+            this.cadenceWindow = [cadenceRpm];
+          }
         }
       } else {
         this.pendingShift = null;
@@ -446,6 +620,23 @@ export class GearEstimator {
     }
 
     const cv = computeCv(this.cadenceWindow);
+    if (this.requireResumeConfirm && this.cadenceWindow.length < 2) {
+      return {
+        valid: false,
+        gateReason: 'unstable_cadence',
+        developmentM,
+        gearRatio: calibratedRatio,
+        gearFront: this.currentCombo?.front ?? null,
+        gearRear: this.currentCombo?.rear ?? null,
+        gearLabel: this.currentCombo?.label ?? null,
+        crossChained: this.currentCombo?.crossChained ?? false,
+        shiftEvent: null,
+        scaleFactor: this.scaleFactor,
+        measuredWheelCircumferenceMm: Math.round(wheelMm * this.scaleFactor),
+        stats: this.getStats(),
+      };
+    }
+
     if (this.pendingShift !== null && shiftEvent === null) {
       return {
         valid: false,
@@ -481,6 +672,7 @@ export class GearEstimator {
     }
 
     // Valid steady gated sample!
+    this.requireResumeConfirm = false;
     const matched = this.matchComboWithHysteresis(logCalRatio);
     if (matched) {
       this.currentCombo = matched;
@@ -531,6 +723,13 @@ export class GearEstimator {
     };
   }
 
+  private clearShiftBaseline(): void {
+    this.cadenceWindow = [];
+    this.pendingShift = null;
+    this.baselineCadenceRpm = null;
+    this.baselineSpeedMps = null;
+  }
+
   private classifyShift(candidate: GearCombo | null, cadStepFrac: number): ShiftEventType {
     if (this.currentCombo && candidate) {
       if (candidate.front !== this.currentCombo.front) {
@@ -556,8 +755,11 @@ export class GearEstimator {
         const jumpFromCurrent = this.currentCombo
           ? Math.abs(logCalRatio - this.currentCombo.logRatio)
           : Infinity;
-        if (jumpFromCurrent < this.opts.frontJumpLogThreshold) {
+        if (jumpFromCurrent < this.effectiveFrontJumpLogThreshold) {
           cost += this.opts.frontSwitchLogPenalty;
+        } else if (combo.crossChained) {
+          // Even on a large ratio jump, avoid landing on an opposite-ring cross-chained overlap
+          cost += CROSS_CHAIN_TIEBREAK_PENALTY;
         }
       }
       if (cost < bestCost) {

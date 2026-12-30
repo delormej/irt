@@ -531,6 +531,14 @@ export function useTrainerDevice() {
     blePm.deviceName,
   ]);
 
+  const blePmPowerW =
+    blePm.connectionState === 'connected' ? blePm.telemetry?.instantPowerW : undefined;
+  const blePmCadenceRpm =
+    blePm.connectionState === 'connected' ? blePm.telemetry?.cadenceRpm : undefined;
+  useEffect(() => {
+    ble.setExternalPowerMeterPower(blePmPowerW, blePmCadenceRpm);
+  }, [ble.setExternalPowerMeterPower, blePmCadenceRpm, blePmPowerW]);
+
   const [transportMode, setTransportMode] = useState<TransportMode>(() =>
     resolveInitialTransportMode({
       saved: readSavedTransportMode(),

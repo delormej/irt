@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AntEventCode } from '../ant/framer';
 import {
+  AntRxHistoryEntry,
+  PRR_WINDOW_MS,
+  computePacketLinkQuality,
+} from '../ant/signalQuality';
+import {
   AntSessionRecorder,
   PacketRecordContext,
   RecordingMode,
@@ -141,7 +146,7 @@ export function buildMagOffSpinDownPayload(skipWarmup = false): {
 
 /**
  * Infer spin-down calibration mode from an ANT+ FE-C Page 0x02 target spin-down time.
- * Separates all Mag-ON targets (1140 / 1380 / 1630 ms on v2.6.0+, 1830 / 2230 ms on v2.1.1–v2.5.1,
+ * Separates all Mag-ON targets (1140 / 1380 / 1630 / 1670 ms on v2.6.0+, 1830 / 2230 ms on v2.1.1–v2.5.1,
  * 2360 ms on v2.1.0) from all Mag-OFF targets (4250 ms on v2.6.0+, 5720 ms on <= v2.5.1)
  * with >= 640 ms margin on both sides.
  */
@@ -496,7 +501,7 @@ export function planSettingsBackupRestore(
  * (`CALIBRATION_WARMUP_TICKS`, `CALIBRATION_WARMUP_DECAY_PER_TICK` at 4 Hz,
  * `CALIBRATION_FLYWHEEL_TICKS_PER_M`).
  */
-export const CALIBRATION_WARMUP_TICKS = 35_000;
+export const CALIBRATION_WARMUP_TICKS = 70_000;
 export const CALIBRATION_WARMUP_DECAY_PER_SEC = 29 * 4; // 116 ticks/s idle cool-down
 export const CALIBRATION_FLYWHEEL_TICKS_PER_M = 17.391304;
 
@@ -706,6 +711,7 @@ export function useAntDevice() {
   const recorderRef = useRef<AntSessionRecorder>(new AntSessionRecorder());
   const rawLogListenersRef = useRef<Set<(line: string) => void>>(new Set());
   const rawStreamStartedMsRef = useRef<number>(Date.now());
+  const rxHistoryRef = useRef<Map<string, AntRxHistoryEntry>>(new Map());
 
   const [webUsbSupported] = useState(() => isWebUsbSupported());
   const [fileSystemSaveSupported] = useState(() => isFileSystemSaveSupported());
@@ -879,6 +885,39 @@ export function useAntDevice() {
 
   useEffect(() => {
     scanningRef.current = scanning;
+  }, [scanning]);
+
+  // Periodically refresh rolling PRR link quality while scanning so quiet devices decay.
+  useEffect(() => {
+    if (!scanning) return;
+    const id = window.setInterval(() => {
+      const nowMs = Date.now();
+      const cutoffMs = nowMs - PRR_WINDOW_MS;
+      setDiscovered((prev) => {
+        if (prev.length === 0) return prev;
+        let changed = false;
+        const next = prev.map((d) => {
+          const entry = rxHistoryRef.current.get(`${d.deviceId}-${d.deviceType}`);
+          if (!entry) return d;
+          entry.timestampsMs = entry.timestampsMs.filter((t) => t >= cutoffMs);
+          const lq = computePacketLinkQuality(entry, nowMs);
+          if (
+            lq?.packetRateHz === d.packetRateHz &&
+            lq?.linkQualityPct === d.linkQualityPct
+          ) {
+            return d;
+          }
+          changed = true;
+          return {
+            ...d,
+            packetRateHz: lq?.packetRateHz,
+            linkQualityPct: lq?.linkQualityPct,
+          };
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
   }, [scanning]);
 
   useEffect(() => {
@@ -1074,14 +1113,18 @@ export function useAntDevice() {
   const recordRidePoint = useCallback((now: number) => {
     const t = latestTelemetryRef.current;
     const ex = latestExtraRef.current;
-    const pmCadence =
-      pmConnectionStateRef.current === 'connected'
-        ? pmLatestTelemetryRef.current?.cadenceRpm
-        : undefined;
+    const pmConnected = pmConnectionStateRef.current === 'connected';
+    const pmCadence = pmConnected
+      ? pmLatestTelemetryRef.current?.cadenceRpm
+      : undefined;
+    const pmPowerW = pmConnected
+      ? pmLatestTelemetryRef.current?.instantPowerW
+      : undefined;
 
     const update = rideStatsAccRef.current.push({
       nowMs: now,
       instantPowerW: t.instantPowerW,
+      pmPowerW,
       speedMps: t.speedMps,
       cadenceRpm: pmCadence ?? t.cadenceRpm ?? null,
       servoPos: ex?.servoPosition ?? null,
@@ -1100,11 +1143,33 @@ export function useAntDevice() {
   const handlePage = useCallback(
     (data: Uint8Array, extended?: DiscoveredAntDevice, channel = ANT_CHANNEL_TRAINER) => {
       if (extended) {
+        const key = `${extended.deviceId}-${extended.deviceType}`;
+        const nowMs = extended.lastSeenMs;
+        const cutoffMs = nowMs - PRR_WINDOW_MS;
+        let entry = rxHistoryRef.current.get(key);
+        if (!entry) {
+          entry = { firstSeenMs: nowMs, timestampsMs: [nowMs] };
+          rxHistoryRef.current.set(key, entry);
+        } else {
+          entry.timestampsMs = entry.timestampsMs.filter((t) => t >= cutoffMs);
+          entry.timestampsMs.push(nowMs);
+        }
+        const linkQuality = computePacketLinkQuality(entry, nowMs);
+
         setDiscovered((prev) => {
           const idx = prev.findIndex(
             (d) => d.deviceId === extended.deviceId && d.deviceType === extended.deviceType,
           );
-          if (idx === -1) return [...prev, extended];
+          if (idx === -1) {
+            return [
+              ...prev,
+              {
+                ...extended,
+                packetRateHz: linkQuality?.packetRateHz,
+                linkQualityPct: linkQuality?.linkQualityPct,
+              },
+            ];
+          }
           const existing = prev[idx];
           let rssiDbm = existing.rssiDbm;
           if (extended.rssiDbm !== undefined) {
@@ -1121,7 +1186,13 @@ export function useAntDevice() {
                 : extended.rssiAgc;
           }
           const copy = [...prev];
-          copy[idx] = { ...extended, rssiDbm, rssiAgc };
+          copy[idx] = {
+            ...extended,
+            rssiDbm,
+            rssiAgc,
+            packetRateHz: linkQuality?.packetRateHz,
+            linkQualityPct: linkQuality?.linkQualityPct,
+          };
           return copy;
         });
         return;
@@ -1539,6 +1610,7 @@ export function useAntDevice() {
       setStickConnected(false);
       setScanning(false);
       scanningRef.current = false;
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       activeDeviceRef.current = null;
       setActiveDevice(null);
@@ -1646,6 +1718,7 @@ export function useAntDevice() {
       setStickConnected(true);
       setStickName(stick.productName);
       clearRollerData();
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       await stick.startScan();
       scanningRef.current = true;
@@ -1671,6 +1744,7 @@ export function useAntDevice() {
       setStickConnected(false);
       setScanning(false);
       scanningRef.current = false;
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       activeDeviceRef.current = null;
       setActiveDevice(null);
@@ -1724,6 +1798,7 @@ export function useAntDevice() {
       pmCadenceSourcePageRef.current = null;
       setPowerMeterTelemetry(null);
       clearRollerData();
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       await stick.startScan();
       scanningRef.current = true;

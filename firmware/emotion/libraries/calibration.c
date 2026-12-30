@@ -7,7 +7,7 @@
 #include "calibration.h"
 
 #define CAL_TS_MASK_20BIT           0xFFFFFu
-#define CAL_WARMUP_TOTAL_TICKS_MAX  2400u   // 600 s @ 4 Hz
+#define CAL_WARMUP_TOTAL_TICKS_MAX  4800u   // 1200 s @ 4 Hz
 #define CAL_WARMUP_STOP_TICKS_MAX   480u    // 120 s @ 4 Hz
 #define CAL_ACCEL_TICKS_MAX         480u    // 120 s @ 4 Hz
 #define CAL_COAST_READY_TICKS_MAX   120u    //  30 s @ 4 Hz
