@@ -11,6 +11,7 @@ export type ShippedProtocolId =
   | 'full_suite'
   | 'verification_ride'
   | 'erg_pm_paired_check'
+  | 'erg_characterization'
   | 'thermal_soak'
   | 'coastdown'
   | 'speed_sweep'

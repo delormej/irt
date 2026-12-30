@@ -104,6 +104,8 @@ static bool __inline__ irt_feature_is_available(uint16_t feature)
 #define IRT_MSG_SUBPAGE_ANT_CHANNELS		34u					// 0x22: bit0=Bike Speed (Ch3), bit1=Remote Control (Ch2).
 #define IRT_MSG_SUBPAGE_BLE_CPS				35u					// 0x23: 0=OFF (FTMS-only), 1=ON (expose BLE CPS 0x1818).
 #define IRT_MSG_SUBPAGE_PAUSE				36u					// 0x24: 0=Resume, 1=Pause (global pause lockout).
+#define IRT_MSG_SUBPAGE_RAW_STREAM			37u					// 0x25: bit0=0xF8 ticks, bit1=0xF9 accel, 0=stop both.
+#define IRT_MSG_SUBPAGE_ANT_ERG_DIAG		38u					// 0x26: 0=OFF, 1=ON (ANT+ FE-C shared slot 17/F6/17/F7).
 
 #define IRT_FIFO_SIZE		4	// Must be a power of 2: 4,16,64,256, 1024, see NRF FIFO docs.
 

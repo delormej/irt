@@ -29,4 +29,23 @@ uint8_t accelerometer_src(void);
 
 uint32_t accelerometer_data_get(accelerometer_data_t* p_data);
 
+/**@brief Starts opt-in 50 Hz F_READ=1 circular FIFO capture mode (0xF9) using non-fatal TWI. */
+bool accelerometer_stream_start(void);
+
+/**@brief Stops FIFO capture and restores normal wake/sleep accelerometer config (non-fatal TWI). */
+void accelerometer_stream_stop(void);
+
+/**@brief Returns true when 50 Hz FIFO streaming mode is active. */
+bool accelerometer_stream_is_enabled(void);
+
+/**@brief Drains 12..16 fore-aft 8-bit samples from FIFO into a 0xF9 packet (stack I2C buf).
+ * @return Encoded packet length (4..20), or 0 if not ready / TWI error.
+ */
+uint8_t accelerometer_stream_poll(uint8_t out_pkt[20]);
+
+/**@brief SoftDevice-free write-only restore of MMA8652FC wake-on-motion before SYSTEMOFF
+ *        (safe to invoke from check_reset_reason() on WDT reset before s310_init()).
+ */
+void accelerometer_restore_wakeup_for_sleep(void);
+
 #endif // ACCELEROMETER_H

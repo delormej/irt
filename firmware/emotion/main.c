@@ -49,6 +49,7 @@
 #include "resistance.h"
 #include "accelerometer.h"
 #include "speed.h"
+#include "raw_stream.h"
 #include "power.h"
 #include "user_profile.h"
 #include "ble_ant.h"
@@ -121,6 +122,7 @@ static volatile bool					m_battery_warning_active = false;
 static battery_defer_state_t			m_battery_defer = { false, 0u };
 static bool m_forced_pause = false;
 static bool m_ble_forced_pause = false;
+static uint16_t m_raw_stream_idle_ticks = 0u;
 static void on_enable_dfu_mode();
 static void on_resistance_off();
 static void on_request_calibration(uint8_t action, bool skip_warmup);
@@ -457,6 +459,54 @@ static void reset_to_ready(bool notify_ftms_reset)
 	}
 }
 
+static void on_raw_stream_stop(void)
+{
+	m_raw_stream_idle_ticks = 0u;
+	speed_tick_stream_stop();
+	accelerometer_stream_stop();
+}
+
+static void raw_stream_drain_ticks(bool allow_partial)
+{
+	if (!speed_tick_stream_is_enabled())
+	{
+		return;
+	}
+
+	uint8_t pkt[RAW_STREAM_MAX_PKT_LEN];
+	for (uint8_t i = 0u; i < 4u; i++)
+	{
+		uint8_t n_samples = 0u;
+		uint8_t prev_ovr  = 0u;
+		uint8_t pkt_len = speed_tick_stream_pop_packet(allow_partial, pkt, &n_samples, &prev_ovr);
+		if (pkt_len == 0u)
+		{
+			break;
+		}
+		uint32_t err_code = ble_ant_admin_notify_raw(pkt, pkt_len);
+		if (err_code != NRF_SUCCESS)
+		{
+			speed_tick_stream_record_drop(n_samples, prev_ovr);
+			break;
+		}
+	}
+}
+
+static void raw_stream_drain_accel(void)
+{
+	if (!accelerometer_stream_is_enabled())
+	{
+		return;
+	}
+
+	uint8_t pkt[RAW_STREAM_MAX_PKT_LEN];
+	uint8_t pkt_len = accelerometer_stream_poll(pkt);
+	if (pkt_len > 0u)
+	{
+		(void)ble_ant_admin_notify_raw(pkt, pkt_len);
+	}
+}
+
 /**@brief	Sends a heart beat message for the ANT+ remote control.
   */
 static void ant_ctrl_available(void)
@@ -515,6 +565,9 @@ static void ant_4hz_timeout_handler(void * p_context)
 	err_code = speed_calc(&m_current_state);
 	APP_ERROR_CHECK(err_code);
 
+	// Update 4 Hz EMA (d2v)^2 standing freeze gate with fresh flywheel speed sample.
+	resistance_on_speed_sample(m_current_state.instant_speed_mps, speed_last_dt_s());
+
 	// Track continuous tire warmup / idle cool-down from flywheel ticks.
 	calibration_warmup_tick(m_current_state.accum_flywheel_ticks);
 
@@ -569,6 +622,20 @@ static void ant_4hz_timeout_handler(void * p_context)
 
         // Transmit FE-C messages.
         ant_fec_tx_send(&m_current_state);
+
+        // Auto-stop 0xF8/0xF9 streams after 120 s of zero speed (well before 300 s WDT)
+        // so MMA8652FC wake-on-motion is restored while SoftDevice/TWI are active.
+        bool raw_active = speed_tick_stream_is_enabled() || accelerometer_stream_is_enabled();
+        if (raw_stream_idle_tick_4hz(&m_raw_stream_idle_ticks, raw_active,
+                                     m_current_state.instant_speed_mps > 0.0f))
+        {
+            LOG("[MAIN] Raw stream idle timeout (120 s), auto-stopping.\r\n");
+            on_raw_stream_stop();
+        }
+
+        // Flush partial 0xF8 tick batch and drain 50 Hz 0xF9 accelerometer FIFO (opt-in).
+        raw_stream_drain_ticks(true);
+        raw_stream_drain_accel();
     }
 
 	// Flush deferred battery reads outside the calibration branch so calibration cannot starve them.
@@ -754,6 +821,8 @@ static void on_power_down(bool accelerometer_wake_disable)
 {
 	LOG("[MAIN]:on_power_down \r\n");
 
+	on_raw_stream_stop();
+
 	CRITICAL_REGION_ENTER()
 	//sd_softdevice_disable();							// Disable the radios, so no new commands come in.
 	application_timers_stop();							// Stop running timers.
@@ -908,6 +977,12 @@ static void on_accelerometer(void)
 
 	// Reload the WDT.
 	WDT_RELOAD();
+
+	// Ignore stale PIN_SHAKE interrupts while 50 Hz FIFO streaming owns the MMA8652FC.
+	if (accelerometer_stream_is_enabled())
+	{
+		return;
+	}
 
 	// Clear the struct.
 	memset(&m_accelerometer_data, 0, sizeof(m_accelerometer_data));
@@ -1496,6 +1571,75 @@ static void on_set_parameter(uint8_t* buffer)
 			break;
 		}
 
+		case IRT_MSG_SUBPAGE_RAW_STREAM:
+		{
+			if (calibration_is_active())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring raw_stream during calibration.\r\n");
+				break;
+			}
+			uint8_t flags = buffer[IRT_MSG_PAGE2_DATA_INDEX];
+			if ((flags & (uint8_t)~RAW_STREAM_FLAGS_VALID_MASK) != 0u)
+			{
+				LOG("[MAIN] on_set_parameter: Invalid raw_stream flags:0x%02x\r\n", flags);
+				break;
+			}
+			if (flags != 0u && !ble_ant_admin_is_notify_enabled())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring raw_stream enable without BLE Admin notify.\r\n");
+				break;
+			}
+			m_raw_stream_idle_ticks = 0u;
+			if ((flags & RAW_STREAM_FLAG_TICKS) != 0u)
+			{
+				speed_tick_stream_start();
+			}
+			else
+			{
+				speed_tick_stream_stop();
+			}
+			if ((flags & RAW_STREAM_FLAG_ACCEL) != 0u)
+			{
+				(void)accelerometer_stream_start();
+			}
+			else
+			{
+				accelerometer_stream_stop();
+			}
+			LOG("[MAIN] on_set_parameter raw_stream flags:0x%02x\r\n", flags);
+			break;
+		}
+
+		case IRT_MSG_SUBPAGE_ANT_ERG_DIAG:
+		{
+			if (calibration_is_active())
+			{
+				LOG("[MAIN] on_set_parameter: Ignoring ant_erg_diag during calibration.\r\n");
+				break;
+			}
+			uint8_t val = buffer[IRT_MSG_PAGE2_DATA_INDEX];
+			if (!irt_ant_erg_diag_value_is_valid(val))
+			{
+				LOG("[MAIN] on_set_parameter: Invalid ant_erg_diag value:0x%02x\r\n", val);
+				break;
+			}
+			uint16_t next_settings = mp_user_profile->settings;
+			if (irt_ant_erg_diag_apply_setting(mp_user_profile->settings, val, &next_settings))
+			{
+				mp_user_profile->settings = next_settings;
+				uint32_t err_code = user_profile_store();
+				if (err_code != NRF_SUCCESS)
+				{
+					LOG("[MAIN] on_set_parameter: user_profile_store err:0x%08lx\r\n",
+						(unsigned long)err_code);
+				}
+				(void)err_code;
+			}
+			LOG("[MAIN] on_set_parameter ant_erg_diag val:%u settings:0x%04x\r\n",
+				val, mp_user_profile->settings);
+			break;
+		}
+
 		default:
 			LOG("[MAIN] on_set_parameter: Invalid setting, skipping. \r\n");
 			return;
@@ -1625,6 +1769,7 @@ static void on_request_calibration(uint8_t action, bool skip_warmup)
 	{
 		case CAL_RX_START_MAG_OFF:
 			WDT_RELOAD();
+			on_raw_stream_stop();
 			m_forced_pause = false;
 			m_ble_forced_pause = false;
 			calibration_request_start(CAL_MODE_MAG_OFF, skip_warmup);
@@ -1632,6 +1777,7 @@ static void on_request_calibration(uint8_t action, bool skip_warmup)
 
 		case CAL_RX_START_MAG_ON:
 			WDT_RELOAD();
+			on_raw_stream_stop();
 			m_forced_pause = false;
 			m_ble_forced_pause = false;
 			calibration_request_start(CAL_MODE_MAG_ON, skip_warmup);
@@ -1740,6 +1886,10 @@ static uint32_t check_reset_reason()
 			// Initialize the status LEDs, which ensures they are off.
 			led_init();
 
+			// Restore MMA8652FC wake-on-motion via SoftDevice-free TWI1 write before SYSTEMOFF
+			// in case WDT fired while 0xF9 FIFO streaming had disabled PIN_SHAKE interrupts.
+			accelerometer_restore_wakeup_for_sleep();
+
 			// Enable interrupts that will wake the system since retained registers are reset on WDT reset.
 			peripheral_wakeup_set();
 
@@ -1766,6 +1916,7 @@ static uint32_t check_reset_reason()
 	{
 		LOG("[MAIN] Rapid fault reboot loop detected, entering SYSTEMOFF.\r\n");
 		led_init();
+		accelerometer_restore_wakeup_for_sleep();
 		peripheral_wakeup_set();
 		NRF_POWER->SYSTEMOFF = 1;
 	}
@@ -1889,7 +2040,8 @@ int main(void)
 		on_toggle_bg_scanning,
 		on_blink_led,
 		on_ftms_command,
-		is_forced_pause_active
+		is_forced_pause_active,
+		on_raw_stream_stop
 	};
 
 	// Initialize and enable the softdevice.
@@ -1944,6 +2096,8 @@ int main(void)
     for (;;)
     {
 		app_sched_execute();
+		ble_ant_erg_diag_poll();
+		raw_stream_drain_ticks(false);
     	power_manage();
     }
 }

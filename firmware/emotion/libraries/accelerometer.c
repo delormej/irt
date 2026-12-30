@@ -9,8 +9,11 @@
 #include <stdint.h>
 #include "irt_common.h"
 #include "accelerometer.h"
+#include "raw_stream.h"
 #include "irt_peripheral.h"
+#include "nrf_gpio.h"
 #include "twi_master.h"
+#include "twi_master_config.h"
 #include "app_error.h"
 
 #define MMA8652FC_I2C_ADDRESS		0x1D
@@ -138,6 +141,18 @@ enum {
 };
 
 #define FMODE_WATERMARK(x)	(x & 0x3f)
+
+static bool    m_accel_stream_enabled = false;
+static uint8_t m_accel_stream_seq     = 0u;
+
+static bool accelerometer_read_checked(uint8_t reg, uint8_t *data, uint8_t size)
+{
+	if (!twi_master_transfer(MMA8652FC_WRITE, &reg, 1u, false))
+	{
+		return false;
+	}
+	return twi_master_transfer(MMA8652FC_READ, data, size, true);
+}
 
 static void accelerometer_read(uint8_t reg, uint8_t *data, uint8_t size)
 {
@@ -342,4 +357,195 @@ uint32_t accelerometer_data_get(accelerometer_data_t* p_data)
 	}
 	
 	return NRF_SUCCESS;
+}
+
+static const uint8_t m_wake_restore_seq[][2] = {
+	{ REG8652_CTRL_REG1,  0xA2u },
+	{ REG8652_F_SETUP,    FMODE_DISABLE },
+	{ REG8652_CTRL_REG1,  MMA8652FC_STANDBY },
+	{ REG8652_FF_MT_CFG,  (FF_MT_OAE | ORIENTATION) },
+	{ REG8652_FF_MT_THS,  0x04u },
+	{ REG8652_ASLP_COUNT, 0xFFu },
+	{ REG8652_CTRL_REG2,  AUTO_SLEEP_ENABLE },
+	{ REG8652_CTRL_REG3,  WAKE_FF_MT },
+	{ REG8652_CTRL_REG4,  (INT_EN_ASLP | INT_EN_FF_MT) },
+	{ REG8652_CTRL_REG5,  INT_CFG_ASLP },
+	{ REG8652_CTRL_REG1,  0x98u },
+	{ REG8652_CTRL_REG1,  0x99u }
+};
+
+static void accelerometer_restore_normal_mode(void)
+{
+	/* Restore normal wake/sleep config via non-fatal TWI writes. */
+	for (uint8_t i = 0u; i < (uint8_t)(sizeof(m_wake_restore_seq) / sizeof(m_wake_restore_seq[0])); i++)
+	{
+		(void)accelerometer_write(m_wake_restore_seq[i][0], m_wake_restore_seq[i][1]);
+	}
+}
+
+static bool bare_twi1_write2(uint8_t reg, uint8_t val)
+{
+	uint8_t bytes[2] = { reg, val };
+
+	NRF_TWI1->EVENTS_TXDSENT = 0;
+	NRF_TWI1->EVENTS_ERROR   = 0;
+	NRF_TWI1->EVENTS_STOPPED = 0;
+	NRF_TWI1->ADDRESS        = MMA8652FC_I2C_ADDRESS;
+	NRF_TWI1->TXD            = bytes[0];
+	NRF_TWI1->TASKS_STARTTX  = 1;
+
+	for (uint8_t i = 0u; i < 2u; i++)
+	{
+		uint32_t timeout = 20000UL;
+		while (NRF_TWI1->EVENTS_TXDSENT == 0 && NRF_TWI1->EVENTS_ERROR == 0 && (--timeout != 0UL))
+		{
+		}
+		if (timeout == 0UL || NRF_TWI1->EVENTS_ERROR != 0)
+		{
+			NRF_TWI1->EVENTS_ERROR = 0;
+			NRF_TWI1->TASKS_STOP   = 1;
+			return false;
+		}
+		NRF_TWI1->EVENTS_TXDSENT = 0;
+		if (i == 0u)
+		{
+			NRF_TWI1->TXD = bytes[1];
+		}
+	}
+
+	NRF_TWI1->TASKS_STOP = 1;
+	uint32_t stop_to = 20000UL;
+	while (NRF_TWI1->EVENTS_STOPPED == 0 && (--stop_to != 0UL))
+	{
+	}
+	NRF_TWI1->EVENTS_STOPPED = 0;
+	return (stop_to != 0UL);
+}
+
+void accelerometer_restore_wakeup_for_sleep(void)
+{
+	/* Bare-metal, SoftDevice-free write-only TWI1 restore safe before s310_init()
+	 * (never calls sd_ppi_* or APP_ERROR_CHECK). */
+	NRF_GPIO->PIN_CNF[TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER] =
+		(GPIO_PIN_CNF_SENSE_Disabled << GPIO_PIN_CNF_SENSE_Pos)
+		| (GPIO_PIN_CNF_DRIVE_S0D1   << GPIO_PIN_CNF_DRIVE_Pos)
+		| (GPIO_PIN_CNF_PULL_Pullup  << GPIO_PIN_CNF_PULL_Pos)
+		| (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
+		| (GPIO_PIN_CNF_DIR_Input    << GPIO_PIN_CNF_DIR_Pos);
+
+	NRF_GPIO->PIN_CNF[TWI_MASTER_CONFIG_DATA_PIN_NUMBER] =
+		(GPIO_PIN_CNF_SENSE_Disabled << GPIO_PIN_CNF_SENSE_Pos)
+		| (GPIO_PIN_CNF_DRIVE_S0D1   << GPIO_PIN_CNF_DRIVE_Pos)
+		| (GPIO_PIN_CNF_PULL_Pullup  << GPIO_PIN_CNF_PULL_Pos)
+		| (GPIO_PIN_CNF_INPUT_Connect << GPIO_PIN_CNF_INPUT_Pos)
+		| (GPIO_PIN_CNF_DIR_Input    << GPIO_PIN_CNF_DIR_Pos);
+
+	NRF_TWI1->PSELSCL   = TWI_MASTER_CONFIG_CLOCK_PIN_NUMBER;
+	NRF_TWI1->PSELSDA   = TWI_MASTER_CONFIG_DATA_PIN_NUMBER;
+	NRF_TWI1->FREQUENCY = TWI_FREQUENCY_FREQUENCY_K100 << TWI_FREQUENCY_FREQUENCY_Pos;
+	NRF_TWI1->ENABLE    = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
+
+	for (uint8_t i = 0u; i < (uint8_t)(sizeof(m_wake_restore_seq) / sizeof(m_wake_restore_seq[0])); i++)
+	{
+		if (!bare_twi1_write2(m_wake_restore_seq[i][0], m_wake_restore_seq[i][1]))
+		{
+			break;
+		}
+	}
+
+	NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+}
+
+bool accelerometer_stream_start(void)
+{
+	/* Configure MMA8652FC per datasheet sequencing: F_READ can ONLY be changed while
+	 * FMODE == 00 (FIFO disabled) and ACTIVE == 0 (STANDBY). Enable circular FIFO AFTER
+	 * setting F_READ=1, then set ACTIVE=1. Non-fatal bool TWI helpers only. */
+	bool ok = true;
+	ok = ok && accelerometer_write(REG8652_CTRL_REG1, MMA8652FC_STANDBY);
+	ok = ok && accelerometer_write(REG8652_F_SETUP, FMODE_DISABLE);
+	ok = ok && accelerometer_write(REG8652_CTRL_REG4, 0x00u);
+	ok = ok && accelerometer_write(REG8652_XYZ_DATA_CFG, 0x00u);
+	ok = ok && accelerometer_write(REG8652_CTRL_REG2, 0x00u);
+	ok = ok && accelerometer_write(REG8652_CTRL_REG1, 0xA2u);
+	ok = ok && accelerometer_write(REG8652_F_SETUP, (uint8_t)(FMODE_CIRCULAR | FMODE_WATERMARK(16u)));
+	ok = ok && accelerometer_write(REG8652_CTRL_REG1, 0xA3u);
+
+	if (ok)
+	{
+		m_accel_stream_seq     = 0u;
+		m_accel_stream_enabled = true;
+		return true;
+	}
+
+	m_accel_stream_enabled = false;
+	accelerometer_restore_normal_mode();
+	return false;
+}
+
+void accelerometer_stream_stop(void)
+{
+	if (!m_accel_stream_enabled)
+	{
+		return;
+	}
+	m_accel_stream_enabled = false;
+	accelerometer_restore_normal_mode();
+}
+
+bool accelerometer_stream_is_enabled(void)
+{
+	return m_accel_stream_enabled;
+}
+
+uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
+{
+	if (!m_accel_stream_enabled || out_pkt == NULL)
+	{
+		return 0u;
+	}
+
+	uint8_t f_status = 0u;
+	if (!accelerometer_read_checked(REG8652_STATUS, &f_status, 1u))
+	{
+		return 0u;
+	}
+
+	bool    f_ovr = (f_status & F_OVR) != 0u;
+	uint8_t f_cnt = (uint8_t)(f_status & F_COUNT);
+	if (f_cnt < RAW_ACCEL_DRAIN_MIN_SAMPLES)
+	{
+		return 0u;
+	}
+
+	uint8_t n = (f_cnt > RAW_ACCEL_MAX_PER_PKT) ? RAW_ACCEL_MAX_PER_PKT : f_cnt;
+	uint8_t raw[RAW_ACCEL_MAX_PER_PKT * 3u]; /* 48 B stack-allocated (0 B static RAM) */
+	int8_t  samples[RAW_ACCEL_MAX_PER_PKT];
+
+	if (!accelerometer_read_checked(REG8652_OUT_X_MSB, raw, (uint8_t)(3u * n)))
+	{
+		return 0u;
+	}
+
+#ifdef IRT_REV_2A1_H
+	const uint8_t axis_code = RAW_ACCEL_AXIS_X;
+	const uint8_t axis_off  = 0u;
+#else
+	const uint8_t axis_code = RAW_ACCEL_AXIS_Y;
+	const uint8_t axis_off  = 1u;
+#endif
+
+	for (uint8_t i = 0u; i < n; i++)
+	{
+		samples[i] = (int8_t)raw[(uint8_t)((3u * i) + axis_off)];
+	}
+
+	return raw_stream_encode_f9(m_accel_stream_seq++,
+	                            f_ovr,
+	                            RAW_ACCEL_ODR_50HZ,
+	                            RAW_ACCEL_FS_2G,
+	                            axis_code,
+	                            samples,
+	                            n,
+	                            out_pkt);
 }

@@ -7,6 +7,8 @@ CuSuite* cu_getsuite_magnet(void);
 CuSuite* cu_getsuite_simulation(void);
 CuSuite* cu_getsuite_fec_req_queue(void);
 CuSuite* cu_getsuite_speed_fifo(void);
+CuSuite* cu_getsuite_erg_diag(void);
+CuSuite* cu_getsuite_raw_stream(void);
 CuSuite* cu_getsuite_resistance(void);
 CuSuite* cu_getsuite_boot_diag(void);
 CuSuite* cu_getsuite_temperature(void);
@@ -26,6 +28,8 @@ static int RunAllTests(void)
     CuSuiteAddSuite(suite, cu_getsuite_simulation());
     CuSuiteAddSuite(suite, cu_getsuite_fec_req_queue());
     CuSuiteAddSuite(suite, cu_getsuite_speed_fifo());
+    CuSuiteAddSuite(suite, cu_getsuite_erg_diag());
+    CuSuiteAddSuite(suite, cu_getsuite_raw_stream());
     CuSuiteAddSuite(suite, cu_getsuite_resistance());
     CuSuiteAddSuite(suite, cu_getsuite_boot_diag());
     CuSuiteAddSuite(suite, cu_getsuite_temperature());

@@ -17,12 +17,14 @@
 #include "irt_common.h"
 #include "magnet.h"
 
-#define PROFILE_VERSION					21u	            // Current version of the profile.
+#define PROFILE_VERSION					22u	            // Current version of the profile.
 
-// Legacy bits 0, 3, 4, 5 (ACL_SLEEP, ANT_BP, ANT_FEC, EXTRA_INFO) remain retired/reserved;
-// bits 1, 2, and 6 control optional BLE CPS and auxiliary ANT+ channels while preserving the 108-byte flash ABI.
+// Legacy bits 0, 3, 4 (ACL_SLEEP, ANT_BP, ANT_FEC) remain retired/reserved;
+// bits 1, 2, 5, and 6 control optional BLE CPS, auxiliary ANT+ channels, and ANT+ ERG diagnostics
+// while preserving the 108-byte flash ABI (all exposed in Page 0xF2 byte 7).
 #define SETTING_BLE_CPS_ENABLED			2UL				// Bit 1 (0x0002): BLE Cycling Power Service (0x1818) enabled.
 #define SETTING_ANT_CTRL_ENABLED		4UL				// Bit 2 (0x0004): ANT+ Remote Control (Ch 2) enabled.
+#define SETTING_ANT_ERG_DIAG_ENABLED	32UL			// Bit 5 (0x0020): Share ANT+ FE-C Page 17 slot with ERG diag 0xF6/0xF7 (reclaimed from retired EXTRA_INFO).
 #define SETTING_ANT_BIKE_SPEED_ENABLED	64UL			// Bit 6 (0x0040): ANT+ Bike Speed (Ch 3) enabled.
 #define SETTING_ANT_TR_PAUSE_ENABLED	128UL			// ANT+ Command via button to pause Trainer Road.
 #define SETTING_INVALID					65535UL			// Max for 16 bit settings.

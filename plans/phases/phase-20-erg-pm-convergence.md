@@ -1,56 +1,46 @@
 # Phase 20 — ERG ↔ Power-Meter Model Convergence & Fast Flywheel ERG
 
-**Status:** 📝 Planned · **Interleaved with Phase 19B/19D in the [Master Plan Critical Path](../master_plan.md#critical-path--power-accuracy--ride-feel)** · **20.0 logging can start today (no code)** · **Baseline:** `v2.9.6`
+**Status:** 🚧 **In Progress (Observe-First: Step 1 = `19B + 20.1–20.3 + 20.4a`)** · Aligned with the [Master Plan Critical Path](../master_plan.md#critical-path--power-accuracy--ride-feel) · **Baseline:** `v2.9.6`
 **Research:** [ERG ↔ PM Model Convergence — Research Report](../research/erg-pm-model-convergence.md) · [Dec 30 `v2.9.2` Validation, `2s` vs `3s` ERG & Standing Loss (`+24 W`)](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)
-**Related:** [Phase 19 Cycling Dynamics & Standing Loss Gating](phase-19-cycling-dynamics-and-standing-loss.md) (`19D-Fast` EMA standing freeze gate bundled with `20.2`; `19B` `0xF8`/`0xF9` built with `20.3`; `19D` offline accel separator/`P_surge` with `20.4b` A1/A10/A11; optional accel/`P_surge` FW upgrade with `20.6`) · [Flywheel tick HIL simulator assessment](../research/flywheel-tick-hil-simulator-assessment.md)
+**Related:** [Phase 19 Cycling Dynamics & Standing Loss Gating](phase-19-cycling-dynamics-and-standing-loss.md) (**Step 1 Observe-Only:** `19B` `0xF8`/`0xF9` + PWA Live Standing Validation Pill + observe-only `0xF7` byte 6 `bit4` ship FIRST with `20.1–20.3`; **Step 2:** live validation rides + `19D` offline CLI separator/`P_surge` with `20.0 + 20.4b`; **Step 4:** validated `19D` FW standing freeze gate & conditional `P_surge` enabled with `20.6`) · [Flywheel tick HIL simulator assessment](../research/flywheel-tick-hil-simulator-assessment.md)
 
 > [!IMPORTANT]
 > **Goal:** when a power meter is paired, keep the **PM reading on the ERG target** as closely and quickly as rider stochasticity allows.
 > **Strategy:** the **flywheel is the fast sensor**. The **PM is slow ground truth** that tunes a small set of model parameters θ, which are persisted per PM.
-> **Order of work:** log rides now → make the firmware observable → measure (hypotheses H1–H11) → simulate → change the controller.
+> **Order of work (Observe First → Validate → Simulate → Control):** ship observe-only telemetry + live PWA standing pill + CLI baseline replay (`19B + 20.1–20.3 + 20.4a`, **zero firmware control changes**) → ride & validate (`20.0 + 19D + 20.4b`) → simulate (`20.5`) → enable validated standing gate & persisted RLS `θ` (`20.6 + 19D FW`) → fast 4 Hz inner loop & release (`20.7 + 20.8`).
 
 ---
 
 ## 1. Priority Summary
 
-| Priority | Sub-phase | Owner | Effort | Start | Output |
-|---|---|---|---|---|---|
-| **P0** | **20.0 Ride-logging protocol (no code)** | Rider | — | **Today** | `v2.9.6` baseline rides (A0) + data for A2–A6/A9 |
-| **P0** | **20.4a Offline ingest + model replay + baseline metrics** | `irt_cli` | M | Today, in parallel | Baseline report on existing + new rides |
-| P1 | 20.1 PWA logging upgrades + `erg_characterization` workout | `irt_pwa` | S–M | Week 1 | Metadata + excitation protocol |
-| P1 | 20.2 Firmware diagnostics pages `0xF6`/`0xF7` | FW + PWA decode | S | Week 1–2 | Firmware's internal view logged |
-| P1 | 20.3 Per-tick flywheel capture stream (shared with 19B) | FW + PWA | M | Week 2–3 | H1/H10/H11 data |
-| P1 | 20.4b Analyses A1–A11 + hypothesis gates | `irt_cli` | M | As data arrives | Gate decisions |
-| P2 | 20.5 Digital twin / controller simulator | `irt_cli` | M–L | After 20.4a | Controller tuning without risking rides |
-| P2 | 20.6 Structured RLS θ + persistence (+ `v_now` fix) | FW | M | After H3/H5 pass | Option B |
-| P3 | 20.7 Fast flywheel inner loop | FW | L | After H1 + 20.5 | Option C |
-| P3 | 20.8 Release, verification rides, PWA ERG-quality view | All | M | After 20.6/20.7 | Acceptance vs §9 |
+| Stage | Sub-phase | Owner | Status | Output |
+|---|---|---|---|---|
+| **1 — Observe-Only Build** | **20.2 Firmware diagnostics (`0xF6`/`0xF7`, observe-only `bit4`)** | FW + PWA | 🚧 In progress | Internal ERG view + observe-only standing flag (zero control change) |
+| **1 — Observe-Only Build** | **20.3 + 19B Raw capture stream (`0xF8` ticks + `0xF9` accel)** | FW + PWA | 🚧 In progress | Shared opt-in `0xF8` tick ring + `0xF9` 50 Hz accel FIFO over BLE Admin |
+| **1 — Observe-Only Build** | **20.1 PWA logging, Live Standing Pill & `erg_characterization`** | `irt_pwa` | 🚧 In progress | Metadata, `"Standing? — Tap if NOT standing"` pill, quick markers, workout |
+| **1 — Observe-Only Build** | **20.4a Offline ingest + model replay + A0 baseline** | `irt_cli` | 🚧 In progress | Baseline report on existing `v2.9.6` + new rides |
+| **2 — Live Rides & Analysis** | **20.0 Live validation rides** | Rider | 📝 Next after build | Labeled rides with `0xF6`–`0xF9` + tap-if-not-standing pill *(can also log baseline rides on `v2.9.6` anytime)* |
+| **2 — Live Rides & Analysis** | **20.4b + 19D Offline analyses (`A1–A11` + standing/grind)** | `irt_cli` | 📝 Next after build | Hypothesis gates (`H1–H11`), standing/grind separator & `P_surge` gate |
+| **3 — Simulate** | **20.5 Digital twin / controller simulator** | `irt_cli` | 📝 Planned | Simulate controller & standing-gate changes offline before editing FW control |
+| **4 — Control Update** | **20.6 + 19D (FW) Validated standing gate & persisted RLS `θ`** | `irt_firmware` | 📝 Planned | Enable proven standing freeze gate (+ conditional `P_surge`), persisted per-PM `θ`, `v_now` fix |
+| **5 — Fast Loop & Release** | **20.7 + 20.8 Fast 4 Hz flywheel inner loop & release** | All | 📝 Planned | 4 Hz inner loop, A/B ride verification vs §9, PWA ERG-quality view, release |
 
 ```mermaid
 flowchart TD
-    L0["20.0 Log rides now (v2.9.6)"] --> A0["20.4a Ingest + replay + A0 baseline"]
-    P1["20.1 PWA metadata + characterization workout"] --> L1["More/better rides"]
-    D2["20.2 FW diag pages F6/F7"] --> L1
-    T3["20.3 Per-tick capture (19B shared)"] --> L1
-    L0 --> L1
-    L1 --> AN["20.4b Analyses A1–A11"]
-    A0 --> AN
-    AN -->|"H3, H4, H5 pass"| RLS["20.6 RLS θ + persistence"]
-    A0 --> SIM["20.5 Digital twin"]
-    AN --> SIM
-    SIM --> RLS
-    AN -->|"H1 pass → stroke-sync; fail → fixed window"| FAST["20.7 Fast inner loop"]
-    RLS --> FAST
-    SIM --> FAST
-    RLS --> REL["20.8 Release + verification"]
-    FAST --> REL
+    S1["Step 1: Observe-Only Build (Zero Control Changes)\n19B (0xF8/0xF9) + 20.1 (PWA & Standing Pill) + 20.2 (0xF6/0xF7) + 20.3 + 20.4a"] --> S2["Step 2: Live Validation Rides & Offline Analysis\n20.0 (Labeled Rides) + 19D (Standing/Grind) + 20.4b (A1–A11)"]
+    S2 --> S3["Step 3: Digital Twin / Controller Simulator\n20.5 (Offline Tuning & Regression vs Recorded Rides)"]
+    S2 -->|"H3–H5 + 19D gates pass"| S4["Step 4: Validated Standing Gate & Persisted RLS θ\n20.6 + 19D (FW) + v_now Fix"]
+    S3 --> S4
+    S2 -->|"H1 decides stroke-sync vs fixed window"| S5["Step 5: Fast 4 Hz Inner Loop & Release\n20.7 + 20.8 (A/B Verification vs §9)"]
+    S3 --> S5
+    S4 --> S5
 ```
 
 ---
 
-## 2. Sub-Phase 20.0 — Ride-Logging Protocol (P0, start today, no code)
+## 2. Sub-Phase 20.0 — Ride-Logging Protocol (Step 2 — after Observe-Only Build; baseline rides optional now)
 
-Purpose: build a `v2.9.6` **baseline** (A0) and a residual dataset with what the firmware and PWA already record.
+Purpose: collect labeled validation rides with full `0xF6`–`0xF9` telemetry and the PWA Live Standing Validation Pill right after Step 1 lands (and optionally record `v2.9.6` baseline rides beforehand with what the firmware and PWA already log).
 
 ### 2.1 Setup (once)
 
@@ -102,10 +92,11 @@ Add as a marker at session start (or a sidecar `.md` with the same base filename
 |---|---|---|
 | **Ride metadata form** | Fields from §2.3 saved in the session `meta` record (`SessionMetadata` in [antRecorder.ts](../../pwa/src/ant/antRecorder.ts)); remembered between rides (localStorage) and included in settings backup | Vitest: metadata serialized into `session_start`/`meta` |
 | **Auto-record toggle** | "Always record rides" setting: starts the recorder when ERG/SIM starts or the trainer connects; streams to disk (File System Access API) or memory fallback | Vitest: start/stop state machine |
+| **Live Standing Validation Pill** | Prominent Live Ride pop-up pill (`"Standing? — Tap if NOT standing"` + live `a_surge,rms`, `d2v`, cadence, duration); **no tap = implicit confirm**, **tap = `rejected_not_standing`** logged as `standing_validation` `.jsonl` marker (see [Phase 19 §4](phase-19-cycling-dynamics-and-standing-loss.md#4-pwa-live-standing-validation-pill--recording-upgrades-slice-2)) | Vitest: pill trigger, implicit confirm, tap-to-reject marker |
 | **Quick markers** | Ride-view buttons: *Seated*, *Standing*, *Seated Grind*, *Cadence change*, *Shift*, *Sprint*, *Note* (unified with Phase 19 §4). Phase 19A `shift_event` markers are already emitted ([App.tsx](../../pwa/src/App.tsx)). | Vitest: marker records |
 | **`erg_characterization.json` workout** | ~45 min, `autoRecordAntLog: true`: warm-up 10 min; **ERG steps at a fixed cadence** 150 → 200 → 250 → 200 → 300 → 150 W (60 s each, ±50/±100 W); **cadence sweep at 200 W** (70/80/90/100 rpm, 60 s); **gear-change block at 200 W** (4 × shifts, 45 s each); **10 min steady 250 W** (thermal); **Mag-OFF 2 × 60 s** at 2 speeds; cool-down | Schema validation test (`workoutSchema.ts`) + manifest entry |
-| **Decode `0xF6`/`0xF7`** (after 20.2) | Decoder + live "ERG diagnostics" panel (model W, PM avg used, offset/θ, gate flags) | Vitest decode vectors shared with CuTest |
-| **Per-tick stream recording** (after 20.3) | Record Admin tick notifications into the BLE `.jsonl` (raw hex, decoded lazily offline) | Vitest: recorder throughput (~18 notifications/s) |
+| **Decode `0xF6`/`0xF7`** | Decoder + live "ERG diagnostics" panel (model W, PM avg used, offset/θ, gate flags, observe-only `bit4` standing flag) | Vitest decode vectors shared with CuTest |
+| **Raw `0xF8`/`0xF9` stream recording** | Record Admin tick (`0xF8`) and accel (`0xF9`) notifications into the BLE `.jsonl` (raw hex, decoded lazily offline) | Vitest: recorder throughput (~24 notifications/s) |
 
 ---
 
@@ -132,17 +123,17 @@ Make the firmware's internal ERG view observable. **No control behavior changes.
 | 1–2 | Commanded target servo position | uint16 LE, µs |
 | 3 | Drum ΔT | uint8, 0.5 °C/LSB |
 | 4–5 | Speed used for the last adjust (`v_pm` or `v_avg`) | uint16 LE, mm/s |
-| 6 | Path + limit | bits0–1: 0 = model FF, 1 = PM path, 2 = deadband hold, 3 = paused; bits2–3: `target_power_e`; **bit4: `standing_freeze`** (EMA `(d2v)^2` / accel surge gate active); bits5–7 reserved |
+| 6 | Path + limit | bits0–1: 0 = model FF, 1 = PM path, 2 = deadband hold, 3 = paused; bits2–3: `target_power_e`; **bit4: `standing_detected` (strictly observe-only in 20.2 — zero control change; transitions to active `standing_freeze` gate only after 19D validation in 20.6)**; bits5–7 reserved |
 | 7 | Adjust sequence counter (same as `0xF6`) | uint8, for pairing |
 
 ### 4.3 Transport
 
 - **BLE Admin (`e8990001`):** notify `0xF6` + `0xF7` at **1 Hz and immediately after each adjust** (event-driven) via `ble_irt_admin_notify_data_page`. Drop the notification silently if the TX buffer is full (no `APP_ERROR_CHECK` on transient TX errors).
-- **ANT+ FE-C:** opt-in only. A new settings bit (in `user_profile` feature bits, preserving the 108 B ABI) uses the page-17 slot of the 8-message rotation (`16 26 25 17 16 26 25 F1`; slot = 0.5 Hz). **Variant 1 — replace:** `0xF6`/`0xF7` alternate → **~0.25 Hz each (every 4 s)**. **Variant 2 — share (safer for head units that show resistance % from page 17):** `17, F6, 17, F7` → page 17 every 4 s, `0xF6`/`0xF7` every 8 s each. Either way ANT sees fewer pages than there are 3 s adjusts; the shared adjust sequence counter (byte 7) exposes the gaps, and BLE event-driven notify remains the complete record. **Open decision:** D1 (§11).
+- **ANT+ FE-C (Decided — D1):** opt-in via **`SETTING_ANT_ERG_DIAG_ENABLED = 0x0020`** (`bit5` in `0xF2` byte 7, preserving the 108 B `user_profile` ABI) and **`0xF0:0x67:0x26`** OTA write (`IRT_MSG_SUBPAGE_ANT_ERG_DIAG = 0x26u`, leaving `0x25` for `19B` `RAW_STREAM`). When enabled, uses the **shared Page-17 slot** of the 8-message rotation (`16 26 25 17 16 26 25 F1`; slot = 0.5 Hz): **`17, F6, 17, F7`** → page 17 every 4 s (preserving head units that show resistance % from page 17), `0xF6` and `0xF7` every 8 s each. The shared adjust sequence counter (byte 7) exposes gaps between 3 s adjusts, while BLE event-driven notify remains the complete record.
 
 ### 4.4 Budget & tests
 
-- About +8 B RAM (cached last-adjust snapshot), ~300–500 B flash; `0` `__aeabi_d*`.
+- About `~32 B` RAM (`~16 B` cached last-adjust snapshot + `~16 B` observe-only EMA `(d2v)^2` detector), `~450 B` flash; `0` `__aeabi_d*` (see [Phase 19 §3.4](phase-19-cycling-dynamics-and-standing-loss.md#34-nrf51422-cumulative-ram--flash-budget)).
 - CuTest: encoder vectors (saturation, invalid PM, negative watts, sequence wrap) in the existing codec test style (`ble_irt_admin_codec`). Mirror the vectors in PWA Vitest and CLI pytest.
 - Release as a minor version via the [irt-firmware-release](../../.agents/skills/irt-firmware-release/SKILL.md) skill when bundled.
 
@@ -218,10 +209,10 @@ Hypotheses and criteria: [research §12](../research/erg-pm-model-convergence.md
 
 ## 8. Sub-Phases 20.6–20.8 — Firmware Controller Changes & Release
 
-### 8.1 20.6 — Structured RLS θ + persistence (P2, gate: H3 + H5 pass)
+### 8.1 20.6 + 19D (FW) — Validated Standing Gate & Structured RLS θ + Persistence (P2, gate: H3 + H5 + 19D pass)
 
 - Replace scalar `m_pm_offset_watts` with θ = `[c0, δF, κ]` (or the φ chosen by A3) in `resistance.c` (new `pm_model.c/.h` module for testability).
-- Same update gates as today, plus lag alignment (τ_PM from A2 as a constant or setting), **standing/high-surge gate** (Dec 30 data showed `+24 W` standing loss poisons `m_pm_offset_watts` and causes 16–25 s post-standing ERG undershoot; gate via 4-Hz speed jitter `rms(d2v)` and/or `19B` accel `a_y,rms`), Huber weighting, directional forgetting, trace clamp, θ bounds, freeze on saturation.
+- Same update gates as today, plus lag alignment (τ_PM from A2 as a constant or setting), **validated standing/high-surge freeze gate (`19D FW`)** (`0xF7` byte 6 `bit4` transitions from observe-only to active freeze using the threshold/signal proven by `19D` offline validation — EMA `(d2v)^2` and/or `19B` accel `a_surge,rms`, plus conditional `P_surge` only if cross-session R² ≥ 0.4 and RMSE gain ≥ 5 W), Huber weighting, directional forgetting, trace clamp, θ bounds, freeze on saturation.
 - **Use θ in all model paths:** ERG step feed-forward, model path, SIM path, standalone fallback on PM dropout.
 - **Quick win (if H8 passes):** in the PM error path, invert at the current speed `v_now` (or a shorter window) instead of the lagged `v_pm`.
 - **Persistence per PM ID:** keep only the active PM's `θ` + symmetric `P[6]` (`~40 B`) in static RAM; read/write the 2–4 PM flash table `{pm_id, θ, P-diagonal, n_updates, crc}` via a stack buffer to protect the `736 B` RAM budget. **Open decision (D2):** new `pstorage` block vs reserved bytes (verify `PSTORAGE_MAX_APPLICATIONS` and bootloader `DFU_APP_DATA_RESERVED` so OTA DFU never wipes `θ`). Write rate-limited (e.g. on ride end/pause or every ≥ 10 min while changed > threshold).
@@ -281,7 +272,7 @@ Measured against the PM, lag-aligned, on `erg_characterization` + free rides. Ta
 
 | # | Decision | Options | Needed by |
 |---|---|---|---|
-| D1 | ANT slot for the diagnostic pages | Replace the page-17 slot (F6/F7 every 4 s) / share it (17, F6, 17, F7 → F6/F7 every 8 s) / BLE-only diagnostics *(note: Phase 20.0 rides log in ANT mode; BLE-only requires simultaneous BLE connection during rides)* | 20.2 |
+| D1 | ANT slot & opt-in for diagnostic pages (`0xF6`/`0xF7`) | **Decided:** Opt-in via `SETTING_ANT_ERG_DIAG_ENABLED = 0x0020` (`bit5` in `0xF2` byte 7) + `0xF0:0x67:0x26` OTA write (leaving `0x25` for `19B` `RAW_STREAM`); shared Page-17 slot (`17, F6, 17, F7` → page 17 every 4 s, `0xF6`/`0xF7` every 8 s each) alongside 1 Hz + event-driven BLE Admin notify | Decided |
 | D2 | Flash location for persisted θ | New pstorage block / reserved bytes in an existing block *(must verify `PSTORAGE_MAX_APPLICATIONS` and bootloader `DFU_APP_DATA_RESERVED` so OTA DFU doesn't wipe `θ`)* | 20.6 |
 | D3 | Number of θ parameters | 2 (c0, κ) / 3 (c0, δF, κ) / +ΔT·P_mag | After A3 |
 | D4 | Inner-loop window | Stroke-synchronous (H1 pass) / fixed 0.5–0.7 s | After A1 |

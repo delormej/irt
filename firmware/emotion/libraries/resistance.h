@@ -185,5 +185,27 @@ void resistance_poll(void);
  */
 void resistance_calibration_hold(uint16_t servo_pos);
 
+/**@brief		Feeds a 4-Hz raw flywheel speed sample into the Phase 19D-Fast
+ *				EMA (d2v)^2 standing freeze gate.
+ */
+void resistance_on_speed_sample(float speed_mps, float dt_s);
+
+/**@brief		Returns true when the Phase 19D-Fast standing freeze gate is active.
+ */
+bool resistance_standing_freeze_is_active(void);
+
+/**@brief		Encodes ERG Diagnostics Page 0xF6 (ERG/PM loop state) from the latest snapshot.
+ */
+void resistance_fill_page_f6(uint8_t out_page[8]);
+
+/**@brief		Encodes ERG Diagnostics Page 0xF7 (actuation & thermal context) from the latest snapshot.
+ */
+void resistance_fill_page_f7(uint8_t out_page[8]);
+
+/**@brief		Returns true once after each resistance_adjust_internal() snapshot update
+ *				and clears the dirty flag (for event-driven BLE Admin notifications).
+ */
+bool resistance_diag_consume_dirty(void);
+
 
 #endif //__RESISTANCE_H__

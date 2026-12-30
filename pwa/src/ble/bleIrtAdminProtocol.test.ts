@@ -102,9 +102,14 @@ describe('bleIrtAdminProtocol', () => {
   it('formats human-readable labels for Admin page IDs', () => {
     expect(describeAdminPageId(0x46, 0xf2)).toBe('Request Page 0xF2 (0x46)');
     expect(describeAdminPageId(0xf0, 0x64)).toBe('IRT Cmd 0x64 (0xF0)');
+    expect(describeAdminPageId(0xf0, 0x67, 0x26)).toBe(
+      'IRT Set Param ANT ERG Diag (0xF0:0x67:0x26)',
+    );
     expect(describeAdminPageId(0xf1)).toBe('Extra Info (0xF1)');
     expect(describeAdminPageId(0xf4)).toBe('Boot Diagnostics (0xF4)');
     expect(describeAdminPageId(0xf5)).toBe('Mag Cal (0xF5)');
+    expect(describeAdminPageId(0xf6)).toBe('ERG Diag (0xF6)');
+    expect(describeAdminPageId(0xf7)).toBe('ERG Context (0xF7)');
     expect(describeAdminPageId(0xaa)).toBe('Page 0xAA');
   });
 });

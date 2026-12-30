@@ -1,0 +1,285 @@
+{
+  "schema": "irt-workout/v1",
+  "id": "erg_characterization",
+  "name": "Phase 20 ERG Characterization (~45 min)",
+  "shortName": "ERG Characterize",
+  "description": "Structured 45-minute Phase 20 excitation protocol with PM paired: 10 min warm-up, ERG steps at fixed cadence (150 → 200 → 250 → 200 → 300 → 150 W, 60 s each), cadence sweep at 200 W (70 / 80 / 90 / 100 rpm, 60 s each), gear-change block at 200 W (4 × 45 s shifts), 10 min steady 250 W thermal block, 2 × 60 s Mag-OFF (Basic 0%) baseline speeds, and 5 min cool-down.",
+  "purpose": "Excites ERG step response, cadence vs gear disturbance recovery, thermal drum drift, and Mag-OFF base drag/rolling resistance in a single ~45-minute PM-paired session.",
+  "defaults": {
+    "standaloneRollerPm": false,
+    "autoRecordAntLog": true
+  },
+  "steps": [
+    {
+      "id": "warmup_10m",
+      "phase": "erg",
+      "title": "Warm-up · 10 min",
+      "instruction": "ERG 120 → 150 W · EASY RAMP @ 85 RPM",
+      "targetPowerW": 120,
+      "targetPowerEndW": 150,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 600,
+      "cues": [
+        { "offsetSec": 0, "text": "Verify PM zero-offset is done and 0xF1 PM-paired indicator is active." },
+        { "offsetSec": 300, "text": "Halfway through warm-up — keep cadence smooth around 85 rpm." },
+        { "offsetSec": 540, "text": "1 min to ERG steps — choose a middle gear and hold 85 rpm without shifting." }
+      ]
+    },
+    {
+      "id": "erg_step_150w_start",
+      "phase": "erg",
+      "title": "ERG Step 1/6 · 150 W",
+      "instruction": "ERG 150 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 150,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Hold 85 rpm steady in the same gear." }
+      ]
+    },
+    {
+      "id": "erg_step_200w_up",
+      "phase": "erg",
+      "title": "ERG Step 2/6 · 200 W (+50 W)",
+      "instruction": "ERG 200 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 60
+    },
+    {
+      "id": "erg_step_250w_up",
+      "phase": "erg",
+      "title": "ERG Step 3/6 · 250 W (+50 W)",
+      "instruction": "ERG 250 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 250,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 60
+    },
+    {
+      "id": "erg_step_200w_down",
+      "phase": "erg",
+      "title": "ERG Step 4/6 · 200 W (-50 W)",
+      "instruction": "ERG 200 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 60
+    },
+    {
+      "id": "erg_step_300w_up",
+      "phase": "erg",
+      "title": "ERG Step 5/6 · 300 W (+100 W)",
+      "instruction": "ERG 300 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 300,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 60
+    },
+    {
+      "id": "erg_step_150w_down",
+      "phase": "erg",
+      "title": "ERG Step 6/6 · 150 W (-150 W)",
+      "instruction": "ERG 150 W · FIXED 85 RPM · NO SHIFTING",
+      "targetPowerW": 150,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 45, "text": "Cadence sweep at 200 W next — keep the same gear." }
+      ]
+    },
+    {
+      "id": "cad_sweep_leadin_200w",
+      "phase": "erg",
+      "title": "Cadence Sweep Lead-in · 200 W",
+      "instruction": "ERG 200 W · STEADY 85 RPM · SAME GEAR",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 180,
+      "cues": [
+        { "offsetSec": 0, "text": "Settle at 200 W / 85 rpm before the 70/80/90/100 rpm sweep." },
+        { "offsetSec": 165, "text": "Next: drop cadence to 70 rpm (same gear) and tap Cadence change marker." }
+      ]
+    },
+    {
+      "id": "cad_sweep_70rpm",
+      "phase": "erg",
+      "title": "Cadence Sweep 1/4 · 70 rpm",
+      "instruction": "ERG 200 W · 70 RPM · SAME GEAR",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 70,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Target 70 rpm (same gear) — stay seated." },
+        { "offsetSec": 50, "text": "Prepare to spin up to 80 rpm." }
+      ]
+    },
+    {
+      "id": "cad_sweep_80rpm",
+      "phase": "erg",
+      "title": "Cadence Sweep 2/4 · 80 rpm",
+      "instruction": "ERG 200 W · 80 RPM · SAME GEAR",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 80,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Target 80 rpm (same gear)." },
+        { "offsetSec": 50, "text": "Prepare to spin up to 90 rpm." }
+      ]
+    },
+    {
+      "id": "cad_sweep_90rpm",
+      "phase": "erg",
+      "title": "Cadence Sweep 3/4 · 90 rpm",
+      "instruction": "ERG 200 W · 90 RPM · SAME GEAR",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 90,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Target 90 rpm (same gear)." },
+        { "offsetSec": 50, "text": "Prepare to spin up to 100 rpm." }
+      ]
+    },
+    {
+      "id": "cad_sweep_100rpm",
+      "phase": "erg",
+      "title": "Cadence Sweep 4/4 · 100 rpm",
+      "instruction": "ERG 200 W · 100 RPM · SAME GEAR",
+      "targetPowerW": 200,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 100,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Target 100 rpm (same gear)." },
+        { "offsetSec": 45, "text": "Gear-change block at 200 W next — return to 85 rpm and shift on cues." }
+      ]
+    },
+    {
+      "id": "gear_change_1_harder",
+      "phase": "erg",
+      "title": "Gear Change 1/4 · Shift Harder (+1)",
+      "instruction": "ERG 200 W · SHIFT 1 COG HARDER · HOLD 85 RPM",
+      "targetPowerW": 200,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 45,
+      "cues": [
+        { "offsetSec": 0, "text": "Shift 1 cog harder now — keep cadence steady at 85 rpm." }
+      ]
+    },
+    {
+      "id": "gear_change_2_harder",
+      "phase": "erg",
+      "title": "Gear Change 2/4 · Shift Harder (+2)",
+      "instruction": "ERG 200 W · SHIFT 1 COG HARDER · HOLD 85 RPM",
+      "targetPowerW": 200,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 45,
+      "cues": [
+        { "offsetSec": 0, "text": "Shift 1 cog harder again — hold 85 rpm." }
+      ]
+    },
+    {
+      "id": "gear_change_3_easier",
+      "phase": "erg",
+      "title": "Gear Change 3/4 · Shift Easier (-1)",
+      "instruction": "ERG 200 W · SHIFT 1 COG EASIER · HOLD 85 RPM",
+      "targetPowerW": 200,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 45,
+      "cues": [
+        { "offsetSec": 0, "text": "Shift 1 cog easier now — hold 85 rpm." }
+      ]
+    },
+    {
+      "id": "gear_change_4_easier",
+      "phase": "erg",
+      "title": "Gear Change 4/4 · Shift Easier (-2)",
+      "instruction": "ERG 200 W · SHIFT 1 COG EASIER · HOLD 85 RPM",
+      "targetPowerW": 200,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 45,
+      "cues": [
+        { "offsetSec": 0, "text": "Shift 1 cog easier back to baseline gear — hold 85 rpm." }
+      ]
+    },
+    {
+      "id": "pre_thermal_transition",
+      "phase": "rest",
+      "title": "Pre-Thermal Transition · 2 min",
+      "instruction": "ERG 140 W · EASY SPIN BEFORE 10 MIN THERMAL BLOCK",
+      "targetPowerW": 140,
+      "powerToleranceW": 15,
+      "targetCadenceRpm": 85,
+      "durationSec": 120,
+      "cues": [
+        { "offsetSec": 100, "text": "20 s to 10 min steady 250 W thermal block — stay seated." }
+      ]
+    },
+    {
+      "id": "thermal_block_250w",
+      "phase": "erg",
+      "title": "Thermal Block · 10 min @ 250 W",
+      "instruction": "ERG 250 W · STEADY SEATED 85 RPM",
+      "targetPowerW": 250,
+      "powerToleranceW": 10,
+      "targetCadenceRpm": 85,
+      "durationSec": 600,
+      "cues": [
+        { "offsetSec": 0, "text": "Hold steady 250 W seated at 85 rpm for 10 min to measure thermal drift." },
+        { "offsetSec": 300, "text": "5 min remaining in thermal block." },
+        { "offsetSec": 570, "text": "30 s left — Mag-OFF (Basic 0%) speed checks next." }
+      ]
+    },
+    {
+      "id": "magoff_speed_low",
+      "phase": "hold",
+      "title": "Mag-OFF 1/2 · Basic 0% @ ~16 mph",
+      "instruction": "MAG-OFF (BASIC 0%) · HOLD ~16 MPH STEADY",
+      "targetBasicPct": 0,
+      "targetSpeedMph": 16,
+      "speedToleranceMph": 1.5,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Magnet parked (Basic 0%) — hold steady ~16 mph (26 km/h)." }
+      ]
+    },
+    {
+      "id": "magoff_speed_high",
+      "phase": "hold",
+      "title": "Mag-OFF 2/2 · Basic 0% @ ~22 mph",
+      "instruction": "MAG-OFF (BASIC 0%) · HOLD ~22 MPH STEADY",
+      "targetBasicPct": 0,
+      "targetSpeedMph": 22,
+      "speedToleranceMph": 1.5,
+      "durationSec": 60,
+      "cues": [
+        { "offsetSec": 0, "text": "Magnet parked (Basic 0%) — increase and hold steady ~22 mph (35 km/h)." }
+      ]
+    },
+    {
+      "id": "cooldown_5m",
+      "phase": "cooldown",
+      "title": "Cool-down · 5 min",
+      "instruction": "ERG 130 → 90 W · EASY SPIN",
+      "targetPowerW": 130,
+      "targetPowerEndW": 90,
+      "powerToleranceW": 15,
+      "durationSec": 300,
+      "cues": [
+        { "offsetSec": 0, "text": "Easy spin cool-down — save your JSONL log when finished." }
+      ]
+    }
+  ]
+}

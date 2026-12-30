@@ -470,6 +470,14 @@ static void admin_request_calibration(uint8_t action, bool skip_warmup)
 	}
 }
 
+static void admin_raw_stream_stop(void)
+{
+	if (mp_ant_ble_evt_handlers != NULL && mp_ant_ble_evt_handlers->on_raw_stream_stop != NULL)
+	{
+		mp_ant_ble_evt_handlers->on_raw_stream_stop();
+	}
+}
+
 static const ble_irt_admin_ops_t m_irt_admin_ops = {
 	.is_calibration_active  = calibration_is_active,
 	.encode_page            = admin_encode_page,
@@ -481,7 +489,8 @@ static const ble_irt_admin_ops_t m_irt_admin_ops = {
 	.on_toggle_bg_scan      = admin_toggle_bg_scan,
 	.on_blink_led           = admin_blink_led,
 	.on_set_parameter       = admin_set_parameter,
-	.on_request_calibration = admin_request_calibration
+	.on_request_calibration = admin_request_calibration,
+	.on_raw_stream_stop     = admin_raw_stream_stop
 };
 
 static void ble_irt_admin_service_init(void) {
@@ -871,7 +880,51 @@ static void admin_notify_extra_info(const irt_context_t * p_ctx)
 		}
 	}
 }
+
+static void admin_notify_erg_diag(void)
+{
+	if (m_conn_handle != BLE_CONN_HANDLE_INVALID &&
+	    ble_irt_admin_is_notify_enabled(&m_irt_admin))
+	{
+		uint8_t page[TX_BUFFER_SIZE];
+		resistance_fill_page_f6(page);
+		(void)ble_irt_admin_notify_data_page(&m_irt_admin, page);
+		resistance_fill_page_f7(page);
+		(void)ble_irt_admin_notify_data_page(&m_irt_admin, page);
+	}
+}
 #endif // BLE_ENABLED
+
+void ble_ant_erg_diag_poll(void)
+{
+#if defined(BLE_ENABLED)
+	if (resistance_diag_consume_dirty())
+	{
+		admin_notify_erg_diag();
+	}
+#endif
+}
+
+bool ble_ant_admin_is_notify_enabled(void)
+{
+#if defined(BLE_ENABLED)
+	return (m_conn_handle != BLE_CONN_HANDLE_INVALID) &&
+	       ble_irt_admin_is_notify_enabled(&m_irt_admin);
+#else
+	return false;
+#endif
+}
+
+uint32_t ble_ant_admin_notify_raw(const uint8_t * p_data, uint16_t len)
+{
+#if defined(BLE_ENABLED)
+	return ble_irt_admin_notify_raw(&m_irt_admin, p_data, len);
+#else
+	(void)p_data;
+	(void)len;
+	return NRF_ERROR_INVALID_STATE;
+#endif
+}
 
 void ble_ant_ftms_ibd_send_1hz(irt_context_t * p_cps_meas)
 {
@@ -978,7 +1031,8 @@ void ble_ant_ftms_notify_spindown(uint8_t status)
 void cycling_power_send(irt_context_t * p_cps_meas)
 {
 #if defined(BLE_ENABLED)
-	// Only send BLE power, FTMS Indoor Bike Data, and Admin 0xF1 every 4 messages (1 Hz).
+	// Send BLE power, FTMS Indoor Bike Data, and Admin 0xF1 on sub-tick 0 (1 Hz),
+	// and stagger Admin 0xF6/0xF7 onto sub-tick 2 (1 Hz, +500 ms) to minimize peak S310 TX burst.
 	if (tick_1hz())
 	{
 		// Send ble message only if connected.
@@ -992,6 +1046,14 @@ void cycling_power_send(irt_context_t * p_cps_meas)
 
 			ble_ant_ftms_ibd_send_1hz(p_cps_meas);
 			admin_notify_extra_info(p_cps_meas);
+		}
+	}
+	else if (m_1hz_div == 2u)
+	{
+		if (m_conn_handle != BLE_CONN_HANDLE_INVALID)
+		{
+			(void)resistance_diag_consume_dirty();
+			admin_notify_erg_diag();
 		}
 	}
 #else

@@ -17,6 +17,11 @@
       "category": "verification"
     },
     {
+      "id": "erg_characterization",
+      "path": "./workouts/erg_characterization.json",
+      "category": "verification"
+    },
+    {
       "id": "thermal_soak",
       "path": "./workouts/thermal_soak.json",
       "category": "calibration"

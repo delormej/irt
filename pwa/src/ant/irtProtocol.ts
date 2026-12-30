@@ -44,6 +44,10 @@ export const AntPage = {
   IRT_POWER_ADJUST: 0xf3,
   IRT_DIAGNOSTICS: 0xf4,
   IRT_MAG_CAL: 0xf5,
+  IRT_ERG_DIAG: 0xf6,
+  IRT_ERG_CONTEXT: 0xf7,
+  IRT_RAW_TICKS: 0xf8,
+  IRT_RAW_ACCEL: 0xf9,
 } as const;
 
 export const BootResetReasonBit = {
@@ -84,6 +88,8 @@ export const IrtSetParameterSubpage = {
   ANT_CHANNELS: 34,
   BLE_CPS: 35,
   PAUSE: 36,
+  RAW_STREAM: 37,
+  ANT_ERG_DIAG: 38,
 } as const;
 
 export const IRT_SUBPAGE_PAUSE = IrtSetParameterSubpage.PAUSE;
@@ -98,8 +104,11 @@ export const FecFeState = {
 export const IrtSettingFlagBit = {
   BLE_CPS_ENABLED: 0x02, // user_profile_t.settings bit 1
   ANT_CTRL_ENABLED: 0x04, // user_profile_t.settings bit 2
+  ANT_ERG_DIAG_ENABLED: 0x20, // user_profile_t.settings bit 5 (0x0020 = 32; natively in 0xF2 byte 7)
   ANT_BIKE_SPEED_ENABLED: 0x40, // user_profile_t.settings bit 6
 } as const;
+
+export const SETTING_ANT_ERG_DIAG_ENABLED = IrtSettingFlagBit.ANT_ERG_DIAG_ENABLED;
 
 export const AntChannelMaskBit = {
   BIKE_SPEED: 0x01, // 0xF0:0x67:0x22 byte 3 bit 0
@@ -189,6 +198,16 @@ export function decodeAntChannelsFromSettings(settingsFlags: number): AntChannel
 
 export function decodeBleCpsFromSettings(settingsFlags: number): boolean {
   return (settingsFlags & IrtSettingFlagBit.BLE_CPS_ENABLED) !== 0;
+}
+
+export function decodeAntErgDiagFromSettings(settingsFlags: number): boolean {
+  return (settingsFlags & IrtSettingFlagBit.ANT_ERG_DIAG_ENABLED) !== 0;
+}
+
+export function withAntErgDiagSettingFlag(settingsFlags: number, enabled: boolean): number {
+  return enabled
+    ? (settingsFlags | IrtSettingFlagBit.ANT_ERG_DIAG_ENABLED)
+    : (settingsFlags & ~IrtSettingFlagBit.ANT_ERG_DIAG_ENABLED);
 }
 
 export type TrainerMode = 'standard' | 'resistance' | 'erg' | 'simulation';
@@ -330,6 +349,86 @@ export interface BootDiagnostics {
   lastLine: number;
   uptimeS: number;
   uptimeSaturated: boolean;
+}
+
+export const ErgGateFlagBit = {
+  PM_PAIRED: 0x01,
+  PM_VALID: 0x02,
+  OFFSET_UPDATED: 0x04,
+  SERVO_MOVING: 0x08,
+  ACCEL_REJECT: 0x10,
+  SPEED_LOW: 0x20,
+  DEADBAND_HOLD: 0x40,
+  POWER_LIMITED: 0x80,
+} as const;
+
+export interface ErgGateFlags {
+  pmPaired: boolean;
+  pmValid: boolean;
+  offsetUpdated: boolean;
+  servoMoving: boolean;
+  accelReject: boolean;
+  speedLow: boolean;
+  deadbandHold: boolean;
+  powerLimited: boolean;
+}
+
+export interface ErgDiagState {
+  page: typeof AntPage.IRT_ERG_DIAG;
+  modelSteadyWatts: number;
+  avgPmWatts: number | null;
+  pmOffsetWatts: number;
+  gateFlags: number;
+  gates: ErgGateFlags;
+  adjustSeq: number;
+}
+
+export type ErgPathKind = 'model_ff' | 'pm_path' | 'deadband_hold' | 'paused';
+
+export interface ErgDiagContext {
+  page: typeof AntPage.IRT_ERG_CONTEXT;
+  targetServoPos: number;
+  drumDeltaTC: number;
+  adjustSpeedMps: number;
+  ergPath: ErgPathKind;
+  powerLimit: number;
+  standingFreeze: boolean;
+  adjustSeq: number;
+}
+
+export type ErgDiagPairingStatus =
+  | { state: 'empty' }
+  | { state: 'partial'; missing: 'f6' | 'f7' }
+  | { state: 'paired'; adjustSeq: number }
+  | { state: 'stale'; f6Seq: number; f7Seq: number };
+
+export interface RawStreamConfig {
+  ticks: boolean;
+  accel: boolean;
+}
+
+export interface RawTicksF8 {
+  page: typeof AntPage.IRT_RAW_TICKS;
+  seq: number;
+  count: number;
+  overflow: boolean;
+  overflowCount: number;
+  /** Flywheel tick intervals in RTC1 ticks (30.517578125 µs/LSB; 0xFFFF = saturated >= 2 s). */
+  intervalsRtc: number[];
+}
+
+export type RawAccelAxis = 'X' | 'Y' | 'Z';
+
+export interface RawAccelF9 {
+  page: typeof AntPage.IRT_RAW_ACCEL;
+  seq: number;
+  count: number;
+  overrun: boolean;
+  odrHz: 50 | 100;
+  fsG: 2 | 4;
+  axis: RawAccelAxis;
+  /** Fore-aft acceleration samples in g (1/64 g/LSB at ±2 g, 1/32 g/LSB at ±4 g). */
+  samplesG: number[];
 }
 
 export type TargetPowerLimit =
@@ -695,6 +794,199 @@ export function detectMidSessionReboot(
     return { rebooted: true, reason: 'boot_count_jump' };
   }
   return { rebooted: false };
+}
+
+const ERG_PATH_KINDS: readonly ErgPathKind[] = [
+  'model_ff',
+  'pm_path',
+  'deadband_hold',
+  'paused',
+];
+
+export function decodeErgGateFlags(gateFlags: number): ErgGateFlags {
+  const mask = gateFlags & 0xff;
+  return {
+    pmPaired: (mask & ErgGateFlagBit.PM_PAIRED) !== 0,
+    pmValid: (mask & ErgGateFlagBit.PM_VALID) !== 0,
+    offsetUpdated: (mask & ErgGateFlagBit.OFFSET_UPDATED) !== 0,
+    servoMoving: (mask & ErgGateFlagBit.SERVO_MOVING) !== 0,
+    accelReject: (mask & ErgGateFlagBit.ACCEL_REJECT) !== 0,
+    speedLow: (mask & ErgGateFlagBit.SPEED_LOW) !== 0,
+    deadbandHold: (mask & ErgGateFlagBit.DEADBAND_HOLD) !== 0,
+    powerLimited: (mask & ErgGateFlagBit.POWER_LIMITED) !== 0,
+  };
+}
+
+/**
+ * Decode Phase 20.2 Page 0xF6 (ERG/PM loop state, 8 bytes LE).
+ */
+export function decodeErgDiagF6(data: ArrayLike<number>): ErgDiagState {
+  if (data.length < 8) {
+    throw new Error(`ERG diagnostics (0xF6) payload too short (${data.length} < 8)`);
+  }
+  const page = data[0] & 0xff;
+  if (page !== AntPage.IRT_ERG_DIAG) {
+    throw new Error(`Unexpected ERG diagnostics page 0x${page.toString(16)}`);
+  }
+  const rawModel = readU16LE(data, 1);
+  const modelSteadyWatts = rawModel >= 0x8000 ? rawModel - 0x10000 : rawModel;
+  const rawAvgPm = readU16LE(data, 3);
+  const avgPmWatts = rawAvgPm === 0xffff ? null : rawAvgPm;
+  const rawOffset = data[5] & 0xff;
+  const signedOffset = rawOffset >= 0x80 ? rawOffset - 0x100 : rawOffset;
+  const pmOffsetWatts = signedOffset * 2;
+  const gateFlags = data[6] & 0xff;
+  const adjustSeq = data[7] & 0xff;
+
+  return {
+    page: AntPage.IRT_ERG_DIAG,
+    modelSteadyWatts,
+    avgPmWatts,
+    pmOffsetWatts,
+    gateFlags,
+    gates: decodeErgGateFlags(gateFlags),
+    adjustSeq,
+  };
+}
+
+/**
+ * Decode Phase 20.2 Page 0xF7 (actuation/thermal context & standing freeze, 8 bytes LE).
+ */
+export function decodeErgDiagF7(data: ArrayLike<number>): ErgDiagContext {
+  if (data.length < 8) {
+    throw new Error(`ERG context (0xF7) payload too short (${data.length} < 8)`);
+  }
+  const page = data[0] & 0xff;
+  if (page !== AntPage.IRT_ERG_CONTEXT) {
+    throw new Error(`Unexpected ERG context page 0x${page.toString(16)}`);
+  }
+  const targetServoPos = readU16LE(data, 1);
+  const drumDeltaTC = (data[3] & 0xff) * 0.5;
+  const adjustSpeedMps = readU16LE(data, 4) / 1000;
+  const byte6 = data[6] & 0xff;
+  const ergPath = ERG_PATH_KINDS[byte6 & 0x03];
+  const powerLimit = (byte6 >> 2) & 0x03;
+  const standingFreeze = Boolean(byte6 & 0x10);
+  const adjustSeq = data[7] & 0xff;
+
+  return {
+    page: AntPage.IRT_ERG_CONTEXT,
+    targetServoPos,
+    drumDeltaTC,
+    adjustSpeedMps,
+    ergPath,
+    powerLimit,
+    standingFreeze,
+    adjustSeq,
+  };
+}
+
+export function evaluateErgDiagPairing(
+  f6: ErgDiagState | null,
+  f7: ErgDiagContext | null,
+): ErgDiagPairingStatus {
+  if (!f6 && !f7) return { state: 'empty' };
+  if (!f6) return { state: 'partial', missing: 'f6' };
+  if (!f7) return { state: 'partial', missing: 'f7' };
+  if (f6.adjustSeq === f7.adjustSeq) {
+    return { state: 'paired', adjustSeq: f6.adjustSeq };
+  }
+  return { state: 'stale', f6Seq: f6.adjustSeq, f7Seq: f7.adjustSeq };
+}
+
+/**
+ * Decode Phase 19B / 20.3 raw flywheel tick packet 0xF8 (4..20 bytes, LE).
+ * Byte 0: 0xF8
+ * Byte 1: seq (uint8)
+ * Byte 2: bits[3:0] count (0..8), bit7 overflow
+ * Byte 3: overflowCount (uint8)
+ * Bytes 4..(4+2*count-1): count × uint16 LE RTC1 intervals (30.517578125 µs/LSB; 0xFFFF >= 2 s)
+ */
+export function decodeRawTicksF8(bytes: ArrayLike<number>): RawTicksF8 {
+  if (bytes.length < 4 || bytes.length > 20) {
+    throw new RangeError(`Raw ticks (0xF8) length must be 4..20 bytes, got ${bytes.length}`);
+  }
+  const page = bytes[0] & 0xff;
+  if (page !== AntPage.IRT_RAW_TICKS) {
+    throw new Error(`Unexpected raw ticks page 0x${page.toString(16)}`);
+  }
+  const seq = bytes[1] & 0xff;
+  const flagsCount = bytes[2] & 0xff;
+  const count = flagsCount & 0x0f;
+  const overflow = (flagsCount & 0x80) !== 0;
+  const overflowCount = bytes[3] & 0xff;
+  if (count > 8 || bytes.length < 4 + count * 2) {
+    throw new RangeError(
+      `Raw ticks (0xF8) count=${count} invalid for packet length ${bytes.length}`,
+    );
+  }
+  const intervalsRtc: number[] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    intervalsRtc[i] = readU16LE(bytes, 4 + i * 2);
+  }
+  return {
+    page: AntPage.IRT_RAW_TICKS,
+    seq,
+    count,
+    overflow,
+    overflowCount,
+    intervalsRtc,
+  };
+}
+
+const RAW_ACCEL_AXES: readonly RawAccelAxis[] = ['X', 'Y', 'Z'];
+
+/**
+ * Decode Phase 19B MMA8652FC raw accelerometer FIFO batch packet 0xF9 (4..20 bytes).
+ * Byte 0: 0xF9
+ * Byte 1: seq (uint8)
+ * Byte 2: bits[4:0] count (0..16), bit7 overrun (F_OVR)
+ * Byte 3: bits[1:0] fsCode (0=±2g -> 1/64 g/LSB, 1=±4g -> 1/32 g/LSB),
+ *         bits[3:2] axisCode (0=X, 1=Y, 2=Z),
+ *         bits[7:4] odrCode (0=50 Hz, 1=100 Hz)
+ * Bytes 4..(4+count-1): count × int8 samples
+ */
+export function decodeRawAccelF9(bytes: ArrayLike<number>): RawAccelF9 {
+  if (bytes.length < 4 || bytes.length > 20) {
+    throw new RangeError(`Raw accel (0xF9) length must be 4..20 bytes, got ${bytes.length}`);
+  }
+  const page = bytes[0] & 0xff;
+  if (page !== AntPage.IRT_RAW_ACCEL) {
+    throw new Error(`Unexpected raw accel page 0x${page.toString(16)}`);
+  }
+  const seq = bytes[1] & 0xff;
+  const flagsCount = bytes[2] & 0xff;
+  const count = flagsCount & 0x1f;
+  const overrun = (flagsCount & 0x80) !== 0;
+  if (count > 16 || bytes.length < 4 + count) {
+    throw new RangeError(
+      `Raw accel (0xF9) count=${count} invalid for packet length ${bytes.length}`,
+    );
+  }
+  const meta = bytes[3] & 0xff;
+  const fsCode = meta & 0x03;
+  const fsG: 2 | 4 = fsCode === 1 ? 4 : 2;
+  const lsbG = fsG === 4 ? 1 / 32 : 1 / 64;
+  const axisCode = (meta >> 2) & 0x03;
+  const axis: RawAccelAxis = RAW_ACCEL_AXES[axisCode] ?? 'X';
+  const odrHz: 50 | 100 = ((meta >> 4) & 0x0f) === 1 ? 100 : 50;
+
+  const samplesG: number[] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const raw = bytes[4 + i] & 0xff;
+    const signed = raw >= 0x80 ? raw - 0x100 : raw;
+    samplesG[i] = signed * lsbG;
+  }
+  return {
+    page: AntPage.IRT_RAW_ACCEL,
+    seq,
+    count,
+    overrun,
+    odrHz,
+    fsG,
+    axis,
+    samplesG,
+  };
 }
 
 const FEC_TARGET_POWER_LIMITS: readonly TargetPowerLimit[] = [
@@ -1183,6 +1475,47 @@ export function encodeFecWriteBleCps(enabled: boolean): Uint8Array {
     AntPage.IRT_SPECIFIC,
     IrtCommand.SET_PARAMETER,
     IrtSetParameterSubpage.BLE_CPS,
+    enabled ? 0x01 : 0x00,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode Phase 19B / 20.3 BLE Admin raw capture stream control via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 37 (0x25).
+ * Byte 3 flags: bit0 (0x01) = 0xF8 flywheel tick stream, bit1 (0x02) = 0xF9 50 Hz accel stream (0x00 = stop both).
+ */
+export function encodeRawStreamCmd(opts: RawStreamConfig): Uint8Array {
+  if (typeof opts.ticks !== 'boolean' || typeof opts.accel !== 'boolean') {
+    throw new RangeError('Raw stream options must be strict booleans (ticks, accel)');
+  }
+  const flags = (opts.ticks ? 0x01 : 0x00) | (opts.accel ? 0x02 : 0x00);
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.RAW_STREAM,
+    flags,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+  ]);
+}
+
+/**
+ * Encode ANT+ FE-C ERG Diagnostics (0xF6/0xF7) broadcast toggle via Page 0xF0 / SET_PARAMETER (0x67) / Subpage 38 (0x26).
+ * Byte 3: 0x00 = OFF, 0x01 = ON (persists to flash, takes effect immediately; reflected in Page 0xF2 byte 7 bit 5 / 0x20).
+ */
+export function encodeAntErgDiagWrite(enabled: boolean): Uint8Array {
+  if (typeof enabled !== 'boolean') {
+    throw new RangeError('ANT+ ERG Diagnostics option must be a strict boolean');
+  }
+  return new Uint8Array([
+    AntPage.IRT_SPECIFIC,
+    IrtCommand.SET_PARAMETER,
+    IrtSetParameterSubpage.ANT_ERG_DIAG,
     enabled ? 0x01 : 0x00,
     0xff,
     0xff,

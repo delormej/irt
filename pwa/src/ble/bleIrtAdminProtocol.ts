@@ -15,6 +15,42 @@ export const IRT_ADMIN_EVT_CHAR_UUID = 'e8990003-efd1-41bf-408c-e54bbbc844c4';
 
 export const IRT_ADMIN_CMD_LEN = 8;
 export const IRT_ADMIN_EVT_LEN = 10;
+export const IRT_ADMIN_STREAM_MIN_LEN = 4;
+export const IRT_ADMIN_STREAM_MAX_LEN = 20;
+
+export const IRT_ADMIN_RAW_STREAM_PAGE = {
+  TICKS: 0xf8,
+  ACCEL: 0xf9,
+} as const;
+
+export type IrtAdminRawStreamPage =
+  (typeof IRT_ADMIN_RAW_STREAM_PAGE)[keyof typeof IRT_ADMIN_RAW_STREAM_PAGE];
+
+/**
+ * Discriminate raw 4..20 B Admin stream frames (0xF8 ticks / 0xF9 accel)
+ * BEFORE calling `decodeAdminEvent()` (status bytes 0x00..0x04 are disjoint).
+ */
+export function isRawAdminStreamFrame(data: ArrayLike<number>): boolean {
+  if (data.length < IRT_ADMIN_STREAM_MIN_LEN || data.length > IRT_ADMIN_STREAM_MAX_LEN) {
+    return false;
+  }
+  const first = data[0] & 0xff;
+  return first === IRT_ADMIN_RAW_STREAM_PAGE.TICKS || first === IRT_ADMIN_RAW_STREAM_PAGE.ACCEL;
+}
+
+const HEX_CHARS = '0123456789abcdef';
+
+/**
+ * Fast lowercase hex encoding with minimal allocation for high-rate 0xF8/0xF9 JSONL capture.
+ */
+export function bytesToLowerHex(bytes: ArrayLike<number>): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i] & 0xff;
+    out += HEX_CHARS[(b >> 4) & 0x0f] + HEX_CHARS[b & 0x0f];
+  }
+  return out;
+}
 
 export const IRT_ADMIN_STATUS = {
   DATA_PAGE: 0x00,
@@ -142,7 +178,7 @@ export function decodeAdminEvent(data: Uint8Array): IrtAdminEvent {
 /**
  * Human-readable label for a page ID carried in an IRT Admin frame (for GATT logs).
  */
-export function describeAdminPageId(pageId: number, subByte?: number): string {
+export function describeAdminPageId(pageId: number, subByte?: number, subPage?: number): string {
   switch (pageId & 0xff) {
     case 0x01:
       return 'Cal Req/Rsp (0x01)';
@@ -157,6 +193,12 @@ export function describeAdminPageId(pageId: number, subByte?: number): string {
     case 0x52:
       return 'Battery Status (0x52)';
     case 0xf0:
+      if (subByte === 0x67 && subPage === 0x25) {
+        return 'IRT Set Param Raw Stream (0xF0:0x67:0x25)';
+      }
+      if (subByte === 0x67 && subPage === 0x26) {
+        return 'IRT Set Param ANT ERG Diag (0xF0:0x67:0x26)';
+      }
       return subByte !== undefined
         ? `IRT Cmd 0x${(subByte & 0xff).toString(16).toUpperCase().padStart(2, '0')} (0xF0)`
         : 'IRT Cmd (0xF0)';
@@ -170,6 +212,14 @@ export function describeAdminPageId(pageId: number, subByte?: number): string {
       return 'Boot Diagnostics (0xF4)';
     case 0xf5:
       return 'Mag Cal (0xF5)';
+    case 0xf6:
+      return 'ERG Diag (0xF6)';
+    case 0xf7:
+      return 'ERG Context (0xF7)';
+    case 0xf8:
+      return 'Raw Ticks (0xF8)';
+    case 0xf9:
+      return 'Raw Accel (0xF9)';
     default:
       return `Page 0x${(pageId & 0xff).toString(16).toUpperCase().padStart(2, '0')}`;
   }

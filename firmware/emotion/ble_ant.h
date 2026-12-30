@@ -33,6 +33,8 @@
 #define ANT_IRT_PAGE_POWER_ADJUST			0xF3   // Manufacturer specific page sending power adjustment settings.
 #define ANT_IRT_PAGE_DIAGNOSTICS			0xF4   // Manufacturer specific page sending boot/error diagnostics.
 #define ANT_IRT_PAGE_MAG_CAL				0xF5   // Manufacturer specific page sending magnet calibration factors.
+#define ANT_IRT_PAGE_ERG_DIAG_F6			0xF6   // Manufacturer specific page sending ERG/PM loop state.
+#define ANT_IRT_PAGE_ERG_DIAG_F7			0xF7   // Manufacturer specific page sending ERG actuation & thermal context.
 
 #define ANT_COMMON_PAGE_80          		0x50u   /**< Manufacturer's identification common data page. */
 #define ANT_COMMON_PAGE_81          		0x51u   /**< Product information common data page. */
@@ -118,6 +120,7 @@ typedef struct ant_ble_evt_handlers_s {
 	void (*on_blink_led)(void);						// Blinks LED for identification.
 	void (*on_ftms_command)(const ble_ftms_cmd_t * p_cmd); // BLE FTMS Control Point command received.
 	bool (*is_paused)(void);						// Returns true when global pause lockout is active.
+	void (*on_raw_stream_stop)(void);				// Auto-stops 0xF8/0xF9 raw capture streams on BLE disconnect/unsubscribe.
 } ant_ble_evt_handlers_t;
 
 /**@brief	Represents Common Data Page 70.
@@ -148,6 +151,9 @@ void ble_ant_calibration_ble_send(irt_context_t * p_ctx);
 void ble_ant_ftms_spindown_idle_sync(void);
 void ble_ant_ftms_notify_spindown(uint8_t status);
 void ble_ant_process_pending_dfu(void);
+void ble_ant_erg_diag_poll(void);
+bool ble_ant_admin_is_notify_enabled(void);
+uint32_t ble_ant_admin_notify_raw(const uint8_t * p_data, uint16_t len);
 void ble_ant_ftms_notify_resistance(uint8_t level_0_100);
 void ble_ant_ftms_notify_target_power(int16_t watts);
 void ble_ant_ftms_notify_sim(float wind_mps, float grade, float crr, float cw);

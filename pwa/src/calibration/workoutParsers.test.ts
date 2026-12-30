@@ -70,7 +70,7 @@ function createMemoryStorage(opts?: { throwOnSet?: boolean }): StorageLike & { d
 }
 
 describe('Shipped public/workouts/*.json & manifest.json', () => {
-  it('validates manifest.json and all 9 shipped workout files in exact order', async () => {
+  it('validates manifest.json and all 10 shipped workout files in exact order', async () => {
     const manifestText = await readRepoFile('public/workouts/manifest.json');
     const manifest = JSON.parse(manifestText) as WorkoutManifest;
 
@@ -79,6 +79,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
       'full_suite',
       'verification_ride',
       'erg_pm_paired_check',
+      'erg_characterization',
       'thermal_soak',
       'coastdown',
       'speed_sweep',
@@ -108,7 +109,7 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
         expect(step.title).not.toMatch(/\{\{.*\}\}/);
         expect(step.instruction).not.toMatch(/\{\{.*\}\}/);
       }
-      if (entry.id === 'erg_pm_paired_check') {
+      if (entry.id === 'erg_pm_paired_check' || entry.id === 'erg_characterization') {
         expect(parsed.defaults?.standaloneRollerPm).toBe(false);
       } else {
         expect(parsed.defaults?.standaloneRollerPm).toBe(true);
@@ -167,6 +168,53 @@ describe('Shipped public/workouts/*.json & manifest.json', () => {
     expect(erg.steps.slice(1, 5).map((s) => s.targetPowerW)).toEqual([150, 220, 275, 140]);
     expect(erg.steps.slice(1, 5).every((s) => s.durationSec === 90)).toBe(true);
     expect(erg.defaults).toEqual({ standaloneRollerPm: false, autoRecordAntLog: true });
+  });
+
+  it('validates erg_characterization.json Phase 20 excitation blocks, cues, Mag-OFF, and ~45 min duration', async () => {
+    const raw = await readRepoFile('public/workouts/erg_characterization.json');
+    const proto = parseWorkoutJson(raw, { sourceFormat: 'shipped' });
+
+    expect(proto.id).toBe('erg_characterization');
+    expect(proto.defaults).toEqual({ standaloneRollerPm: false, autoRecordAntLog: true });
+    expect(proto.estimatedMinutes).toBe(45);
+
+    // 10 min warm-up
+    expect(proto.steps[0].phase).toBe('erg');
+    expect(proto.steps[0].durationSec).toBe(600);
+
+    // ERG steps at fixed cadence: 150 -> 200 -> 250 -> 200 -> 300 -> 150 W (60 s each)
+    const ergSteps = proto.steps.filter((s) => s.id.startsWith('erg_step_'));
+    expect(ergSteps.map((s) => s.targetPowerW)).toEqual([150, 200, 250, 200, 300, 150]);
+    expect(ergSteps.every((s) => s.durationSec === 60)).toBe(true);
+
+    // Cadence sweep at 200 W: 4 x 60 s with 70/80/90/100 rpm cues
+    const cadSteps = proto.steps.filter((s) => /^cad_sweep_\d+rpm$/.test(s.id));
+    expect(cadSteps.map((s) => s.targetCadenceRpm)).toEqual([70, 80, 90, 100]);
+    expect(cadSteps.every((s) => s.targetPowerW === 200 && s.durationSec === 60)).toBe(true);
+    expect(cadSteps.every((s) => (s.cues?.length ?? 0) > 0)).toBe(true);
+
+    // Gear-change block at 200 W: 4 x 45 s with shift cues
+    const gearSteps = proto.steps.filter((s) => s.id.startsWith('gear_change_'));
+    expect(gearSteps).toHaveLength(4);
+    expect(gearSteps.every((s) => s.targetPowerW === 200 && s.durationSec === 45)).toBe(true);
+    expect(gearSteps.every((s) => (s.cues?.length ?? 0) > 0)).toBe(true);
+
+    // Thermal block: 10 min steady 250 W
+    const thermalStep = proto.steps.find((s) => s.id === 'thermal_block_250w');
+    expect(thermalStep?.targetPowerW).toBe(250);
+    expect(thermalStep?.durationSec).toBe(600);
+
+    // Mag-OFF / Basic 0% block: 2 x 60 s at 2 distinct speeds
+    const magOffSteps = proto.steps.filter((s) => s.id.startsWith('magoff_'));
+    expect(magOffSteps).toHaveLength(2);
+    expect(magOffSteps.every((s) => s.targetBasicPct === 0 && s.durationSec === 60)).toBe(true);
+    expect(new Set(magOffSteps.map((s) => s.targetSpeedMph)).size).toBe(2);
+
+    // Cool-down (3–5 min easy)
+    const cooldown = proto.steps[proto.steps.length - 1];
+    expect(cooldown.phase).toBe('cooldown');
+    expect(cooldown.durationSec).toBeGreaterThanOrEqual(180);
+    expect(cooldown.durationSec).toBeLessThanOrEqual(300);
   });
 
   it('matches exact step IDs, counts, and durations for thermal_soak, coastdown, speed_sweep, and sprints', async () => {
@@ -785,7 +833,7 @@ describe('workoutLoader.ts', () => {
     expect(zwoProto.steps[0].targetPowerW).toBe(200);
   });
 
-  it('loads all 9 shipped workouts via loadShippedWorkouts with mocked fetchImpl', async () => {
+  it('loads all 10 shipped workouts via loadShippedWorkouts with mocked fetchImpl', async () => {
     const fileMap = new Map<string, string>();
     const manifestText = await readRepoFile('public/workouts/manifest.json');
     fileMap.set(WORKOUT_MANIFEST_URL, manifestText);
@@ -804,10 +852,10 @@ describe('workoutLoader.ts', () => {
     });
 
     const protocols = await loadShippedWorkouts({ fetchImpl: fetchMock as unknown as typeof fetch });
-    expect(protocols).toHaveLength(9);
+    expect(protocols).toHaveLength(10);
     expect(protocols.map((p) => p.id)).toEqual(manifest.workouts.map((w) => w.id));
     expect(protocols.every((p) => p.sourceFormat === 'shipped')).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(fetchMock).toHaveBeenCalledTimes(11);
 
     // HTTP failure surfaces cleanly
     await expect(

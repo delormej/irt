@@ -22,6 +22,7 @@ FEC_RF_FREQ = 57  # 2457 MHz
 PAGE_GENERAL_FE_DATA = 0x10
 PAGE_GENERAL_SETTINGS = 0x11
 PAGE_SPECIFIC_TRAINER_DATA = 0x19
+PAGE_TRAINER_TORQUE = 0x1A
 PAGE_BASIC_RESISTANCE = 0x30
 PAGE_TARGET_POWER = 0x31
 PAGE_WIND_RESISTANCE = 0x32
@@ -40,6 +41,10 @@ PAGE_IRT_SETTINGS = 0xF2
 PAGE_IRT_SETTINGS_POWER_ADJUST = 0xF3
 PAGE_IRT_DIAGNOSTICS = 0xF4
 PAGE_IRT_MAG_CAL = 0xF5
+PAGE_IRT_ERG_DIAG = 0xF6
+PAGE_IRT_ERG_ACTUATION = 0xF7
+PAGE_IRT_RAW_TICKS = 0xF8
+PAGE_IRT_RAW_ACCEL = 0xF9
 
 IRT_CMD_SET_SERVO = 0x61
 IRT_CMD_SET_DFU = 0x64
@@ -54,10 +59,39 @@ IRT_SUBPAGE_MAGNET_TYPE = 33
 IRT_SUBPAGE_ANT_CHANNELS = 34
 IRT_SUBPAGE_BLE_CPS = 35
 IRT_SUBPAGE_PAUSE = 36
+IRT_MSG_SUBPAGE_RAW_STREAM = 0x25  # 37 (Phase 19B + 20.3 raw tick/accel stream)
+IRT_MSG_SUBPAGE_ANT_ERG_DIAG = 0x26  # 38
+
+RAW_TICKS_RTC_PERIOD_US = 1_000_000.0 / 32768.0  # 30.517578125 us/LSB
+RAW_TICKS_SATURATED = 0xFFFF
+RAW_ACCEL_AXIS_NAMES = {
+    0: "X",
+    1: "Y",
+    2: "Z",
+}
 
 SETTING_BLE_CPS_BIT = 0x02  # user_profile_t.settings bit 1
 SETTING_ANT_CTRL_BIT = 0x04  # user_profile_t.settings bit 2
+SETTING_ANT_ERG_DIAG_ENABLED = 0x0020  # user_profile_t.settings bit 5 (32)
 SETTING_ANT_BIKE_SPEED_BIT = 0x40  # user_profile_t.settings bit 6
+
+# Page 0xF6 gate_flags bitmask (Phase 20.2 frozen wire contract)
+ERG_DIAG_FLAG_PM_PAIRED = 0x01
+ERG_DIAG_FLAG_PM_VALID = 0x02
+ERG_DIAG_FLAG_OFFSET_UPDATED = 0x04
+ERG_DIAG_FLAG_SERVO_MOVING = 0x08
+ERG_DIAG_FLAG_ACCEL_REJECT = 0x10
+ERG_DIAG_FLAG_SPEED_LOW = 0x20
+ERG_DIAG_FLAG_DEADBAND_HOLD = 0x40
+ERG_DIAG_FLAG_POWER_LIMITED = 0x80
+
+# Page 0xF7 byte 6 bits[1:0] ERG control path names
+ERG_PATH_NAMES = {
+    0: "model_ff",
+    1: "pm_path",
+    2: "deadband_hold",
+    3: "paused",
+}
 
 ANT_CHANNEL_BIKE_SPEED_MASK = 0x01  # 0xF0:0x67:0x22 byte 3 bit 0
 ANT_CHANNEL_REMOTE_CTRL_MASK = 0x02  # 0xF0:0x67:0x22 byte 3 bit 1
@@ -112,6 +146,16 @@ class SpecificTrainerData:
     event_count: int
     instant_power_w: int
     accumulated_power_raw: int
+
+
+@dataclass(frozen=True)
+class TrainerTorqueData:
+    """Decoded page 0x1A / 26 (Specific Trainer Torque Data)."""
+
+    event_count: int
+    wheel_ticks: int
+    wheel_period_2048: int
+    accumulated_torque_raw: int
 
 
 @dataclass(frozen=True)
@@ -175,6 +219,87 @@ class IrtMagCal:
     version: int | None
     drum_delta_t_c: float | None
     magnet_type: str | None = None
+
+
+@dataclass(frozen=True)
+class IrtErgDiag:
+    """Decoded page 0xF6 (IRT ERG/PM Diagnostics, Phase 20.2)."""
+
+    model_steady_watts: int
+    avg_pm_watts: int | None
+    pm_offset_watts: float
+    gate_flags: int
+    adjust_seq: int
+
+    @property
+    def pm_paired(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_PM_PAIRED)
+
+    @property
+    def pm_valid(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_PM_VALID)
+
+    @property
+    def offset_updated(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_OFFSET_UPDATED)
+
+    @property
+    def servo_moving(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_SERVO_MOVING)
+
+    @property
+    def accel_reject(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_ACCEL_REJECT)
+
+    @property
+    def speed_low(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_SPEED_LOW)
+
+    @property
+    def deadband_hold(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_DEADBAND_HOLD)
+
+    @property
+    def power_limited(self) -> bool:
+        return bool(self.gate_flags & ERG_DIAG_FLAG_POWER_LIMITED)
+
+
+@dataclass(frozen=True)
+class IrtErgActuation:
+    """Decoded page 0xF7 (IRT ERG Actuation / Thermal Context, Phase 20.2)."""
+
+    target_servo_pos: int
+    drum_delta_t_c: float
+    adjust_speed_mps: float
+    erg_path: str
+    power_limit: int
+    standing_freeze: bool
+    adjust_seq: int
+
+
+@dataclass(frozen=True)
+class IrtRawTicksF8:
+    """Decoded page 0xF8 (Per-tick flywheel RTC1 interval stream, Phase 19B + 20.3)."""
+
+    seq: int
+    count: int
+    overflow: bool
+    overflow_count: int
+    intervals_rtc: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class IrtRawAccelF9:
+    """Decoded page 0xF9 (MMA8652FC raw accelerometer stream, Phase 19B + 20.3)."""
+
+    seq: int
+    count: int
+    overrun: bool
+    odr_hz: int
+    fs_g: int
+    axis: str
+    samples_raw: tuple[int, ...]
+    samples_g: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -248,6 +373,24 @@ def decode_specific_trainer_data(data: Sequence[int]) -> SpecificTrainerData:
         accumulated_power_raw=data[3] | (data[4] << 8),
         instant_power_w=((data[6] & 0x0F) << 8) | data[5],
     )
+
+
+def decode_trainer_torque(data: Sequence[int]) -> TrainerTorqueData:
+    """Decode page 0x1A / 26 (Specific Trainer Torque Data)."""
+    _require_payload(data, PAGE_TRAINER_TORQUE)
+    return TrainerTorqueData(
+        event_count=data[1] & 0xFF,
+        wheel_ticks=data[2] & 0xFF,
+        wheel_period_2048=(data[3] & 0xFF) | ((data[4] & 0xFF) << 8),
+        accumulated_torque_raw=(data[5] & 0xFF) | ((data[6] & 0xFF) << 8),
+    )
+
+
+def decode_target_power(data: Sequence[int]) -> float:
+    """Decode page 0x31 / 49 (FE-C Target Power, 0.25 W/LSB)."""
+    _require_payload(data, PAGE_TARGET_POWER)
+    raw = (data[6] & 0xFF) | ((data[7] & 0xFF) << 8)
+    return raw * 0.25
 
 
 def decode_wind_resistance(data: Sequence[int]) -> WindResistance:
@@ -340,6 +483,142 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
         version=version,
         drum_delta_t_c=drum_delta_t_c,
         magnet_type=magnet_type,
+    )
+
+
+def decode_irt_erg_diag(data: Sequence[int]) -> IrtErgDiag:
+    """Decode page 0xF6 (IRT ERG/PM loop state diagnostics, Phase 20.2)."""
+    _require_payload(data, PAGE_IRT_ERG_DIAG)
+    raw_model = (data[1] & 0xFF) | ((data[2] & 0xFF) << 8)
+    model_steady_watts = raw_model - 0x10000 if raw_model >= 0x8000 else raw_model
+
+    raw_pm = (data[3] & 0xFF) | ((data[4] & 0xFF) << 8)
+    avg_pm_watts = None if raw_pm == 0xFFFF else raw_pm
+
+    raw_offset = data[5] & 0xFF
+    signed_offset = raw_offset - 0x100 if raw_offset >= 0x80 else raw_offset
+    pm_offset_watts = signed_offset * 2.0
+
+    gate_flags = data[6] & 0xFF
+    adjust_seq = data[7] & 0xFF
+    return IrtErgDiag(
+        model_steady_watts=model_steady_watts,
+        avg_pm_watts=avg_pm_watts,
+        pm_offset_watts=pm_offset_watts,
+        gate_flags=gate_flags,
+        adjust_seq=adjust_seq,
+    )
+
+
+def decode_irt_erg_actuation(data: Sequence[int]) -> IrtErgActuation:
+    """Decode page 0xF7 (IRT ERG actuation / thermal context, Phase 20.2)."""
+    _require_payload(data, PAGE_IRT_ERG_ACTUATION)
+    target_servo_pos = (data[1] & 0xFF) | ((data[2] & 0xFF) << 8)
+    drum_delta_t_c = (data[3] & 0xFF) * 0.5
+    raw_speed = (data[4] & 0xFF) | ((data[5] & 0xFF) << 8)
+    adjust_speed_mps = raw_speed / 1000.0
+
+    flags = data[6] & 0xFF
+    erg_path_code = flags & 0x03
+    erg_path = ERG_PATH_NAMES[erg_path_code]
+    power_limit = (flags >> 2) & 0x03
+    standing_freeze = bool(flags & 0x10)
+    adjust_seq = data[7] & 0xFF
+
+    return IrtErgActuation(
+        target_servo_pos=target_servo_pos,
+        drum_delta_t_c=drum_delta_t_c,
+        adjust_speed_mps=adjust_speed_mps,
+        erg_path=erg_path,
+        power_limit=power_limit,
+        standing_freeze=standing_freeze,
+        adjust_seq=adjust_seq,
+    )
+
+
+def decode_irt_raw_ticks_f8(data: Sequence[int]) -> IrtRawTicksF8:
+    """Decode page 0xF8 (4..20 B raw flywheel tick intervals at 32,768 Hz RTC1)."""
+    if len(data) < 4 or len(data) > 20:
+        raise ValueError(f"Page 0xF8 payload must be 4..20 bytes, got {len(data)}")
+    if (data[0] & 0xFF) != PAGE_IRT_RAW_TICKS:
+        raise ValueError(f"Expected page 0xF8, got 0x{data[0] & 0xFF:02X}")
+
+    seq = data[1] & 0xFF
+    flags_count = data[2] & 0xFF
+    count = flags_count & 0x0F
+    overflow = bool(flags_count & 0x80)
+    overflow_count = data[3] & 0xFF
+
+    if count > 8:
+        raise ValueError(f"Page 0xF8 count must be 0..8, got {count}")
+    expected_len = 4 + 2 * count
+    if len(data) < expected_len:
+        raise ValueError(f"Page 0xF8 requires {expected_len} bytes for count={count}, got {len(data)}")
+
+    intervals = tuple(
+        (data[4 + 2 * i] & 0xFF) | ((data[5 + 2 * i] & 0xFF) << 8)
+        for i in range(count)
+    )
+    return IrtRawTicksF8(
+        seq=seq,
+        count=count,
+        overflow=overflow,
+        overflow_count=overflow_count,
+        intervals_rtc=intervals,
+    )
+
+
+def decode_irt_raw_accel_f9(data: Sequence[int]) -> IrtRawAccelF9:
+    """Decode page 0xF9 (4..20 B raw MMA8652FC int8 accelerometer samples)."""
+    if len(data) < 4 or len(data) > 20:
+        raise ValueError(f"Page 0xF9 payload must be 4..20 bytes, got {len(data)}")
+    if (data[0] & 0xFF) != PAGE_IRT_RAW_ACCEL:
+        raise ValueError(f"Expected page 0xF9, got 0x{data[0] & 0xFF:02X}")
+
+    seq = data[1] & 0xFF
+    flags_count = data[2] & 0xFF
+    count = flags_count & 0x1F
+    overrun = bool(flags_count & 0x80)
+
+    cfg = data[3] & 0xFF
+    fs_code = cfg & 0x03
+    if fs_code == 0:
+        fs_g = 2
+        lsb_g = 1.0 / 64.0
+    elif fs_code == 1:
+        fs_g = 4
+        lsb_g = 1.0 / 32.0
+    else:
+        raise ValueError(f"Unsupported page 0xF9 fs_code: {fs_code}")
+
+    axis_code = (cfg >> 2) & 0x03
+    axis = RAW_ACCEL_AXIS_NAMES.get(axis_code)
+    if axis is None:
+        raise ValueError(f"Unsupported page 0xF9 axis_code: {axis_code}")
+
+    odr_code = (cfg >> 4) & 0x0F
+    odr_hz = 100 if odr_code == 1 else 50
+
+    if count > 16:
+        raise ValueError(f"Page 0xF9 count must be 0..16, got {count}")
+    expected_len = 4 + count
+    if len(data) < expected_len:
+        raise ValueError(f"Page 0xF9 requires {expected_len} bytes for count={count}, got {len(data)}")
+
+    samples_raw = tuple(
+        (b - 0x100 if b >= 0x80 else b)
+        for b in (data[4 + i] & 0xFF for i in range(count))
+    )
+    samples_g = tuple(v * lsb_g for v in samples_raw)
+    return IrtRawAccelF9(
+        seq=seq,
+        count=count,
+        overrun=overrun,
+        odr_hz=odr_hz,
+        fs_g=fs_g,
+        axis=axis,
+        samples_raw=samples_raw,
+        samples_g=samples_g,
     )
 
 
@@ -452,6 +731,43 @@ def encode_pause_control(paused: bool) -> list[int]:
         0xFF,
         0xFF,
     ]
+
+
+def encode_ant_erg_diag_cmd(enabled: bool) -> bytes:
+    """Encode IRT ANT+ ERG diagnostics toggle command (page 0xF0, cmd 0x67, subpage 0x26 / 38)."""
+    if not isinstance(enabled, bool):
+        raise TypeError(f"enabled must be bool, got {enabled!r}")
+    return bytes(
+        [
+            PAGE_IRT_SPECIFIC,
+            IRT_CMD_SET_PARAMETER,
+            IRT_MSG_SUBPAGE_ANT_ERG_DIAG,
+            1 if enabled else 0,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+        ]
+    )
+
+
+def encode_raw_stream_cmd(ticks: bool, accel: bool) -> bytes:
+    """Encode IRT raw tick/accel stream control command (page 0xF0, cmd 0x67, subpage 0x25 / 37)."""
+    if not isinstance(ticks, bool) or not isinstance(accel, bool):
+        raise TypeError(f"ticks and accel must be bool, got {ticks!r} and {accel!r}")
+    mask = (1 if ticks else 0) | (2 if accel else 0)
+    return bytes(
+        [
+            PAGE_IRT_SPECIFIC,
+            IRT_CMD_SET_PARAMETER,
+            IRT_MSG_SUBPAGE_RAW_STREAM,
+            mask,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+        ]
+    )
 
 
 def encode_irt_specific_command(command: int, value: int | None = None) -> list[int]:

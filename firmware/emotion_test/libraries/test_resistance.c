@@ -9,6 +9,7 @@
 #include "power.h"
 #include "simulation.h"
 #include "magnet.h"
+#include "erg_diag.h"
 #include "resistance.h"
 
 // ---------------------------------------------------------------------------
@@ -1928,6 +1929,194 @@ static void test_resistance_step_all_modes_and_erg_bugfixes(CuTest* tc)
     CuAssertIntEquals(tc, 0, (int)resistance_state_get()->level);
 }
 
+static void test_standing_gate_observe_only_reports_f7_bit4_without_freezing_offset(CuTest* tc)
+{
+    uint8_t f6[8];
+    uint8_t f7[8];
+
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+    magnet_set_drum_delta_t(10.0f);
+
+    /* Start ERG at 220 W (initial feed-forward sets servo position) */
+    resistance_erg_set(220);
+    CuAssertTrue(tc, resistance_diag_consume_dirty());
+    CuAssertTrue(tc, !resistance_diag_consume_dirty());
+    /* Let post-step servo ramp settle so PM feedback gate opens */
+    resistance_poll();
+
+    /* Seated baseline: feed steady 4-Hz speed, then simulate +16 W PM residual so offset learns */
+    for (int i = 0; i < 8; i++)
+    {
+        resistance_on_speed_sample(9.0f, 0.25f);
+    }
+    CuAssertTrue(tc, !resistance_standing_freeze_is_active());
+
+    float model_seated = power_magoff(9.0f) + magnet_watts(9.0f, resistance_servo_position());
+    s_pm_avg_watts = model_seated + 16.0f;
+    s_pm_samples = 12;
+    s_timer_cb(NULL);
+
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    int8_t seated_offset_2w = (int8_t)f6[5];
+    /* PM_OFFSET_GAIN=0.5 -> +8 W -> +4 in 2W/LSB */
+    CuAssertIntEquals(tc, 4, (int)seated_offset_2w);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_PM_PAIRED) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_PM_VALID) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_OFFSET_UPDATED) != 0u);
+    CuAssertTrue(tc, (f7[6] & ERG_DIAG_FLAG_STANDING_FREEZE) == 0u);
+    CuAssertTrue(tc, resistance_diag_consume_dirty());
+
+    /* Stand up: feed 4-Hz standing oscillation (+/- 0.12 m/s -> d2v = +/- 0.48 m/s) */
+    for (int i = 0; i < 8; i++)
+    {
+        float v = (i & 1) ? 9.12f : 8.88f;
+        resistance_on_speed_sample(v, 0.25f);
+    }
+    CuAssertTrue(tc, resistance_standing_freeze_is_active());
+
+    /* Observe-only: +24 W PM residual STILL updates m_pm_offset_watts (100% identical to v2.9.6)
+     * while Page 0xF7 byte 6 bit4 reports live standing detection (0x10). */
+    resistance_poll();
+    float model_now = power_magoff(9.0f) + 8.0f + magnet_watts(9.0f, resistance_servo_position());
+    s_pm_avg_watts = model_now + 24.0f;
+    s_pm_samples = 12;
+    s_timer_cb(NULL);
+
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    /* Offset updates from +8 W by +12 W -> +20 W (+10 in 2W/LSB) */
+    CuAssertIntEquals(tc, 10, (int)(int8_t)f6[5]);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_PM_VALID) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_OFFSET_UPDATED) != 0u);
+    CuAssertTrue(tc, (f7[6] & ERG_DIAG_FLAG_STANDING_FREEZE) != 0u);
+    CuAssertIntEquals(tc, (int)f6[7], (int)f7[7]);
+
+    /* Sit back down: feed smooth seated speed until hysteresis releases */
+    for (int i = 0; i < 20; i++)
+    {
+        resistance_on_speed_sample(9.0f, 0.25f);
+    }
+    CuAssertTrue(tc, !resistance_standing_freeze_is_active());
+
+    /* Next seated adjust clears 0xF7 byte 6 bit4 cleanly */
+    resistance_poll();
+    model_now = power_magoff(9.0f) + 20.0f + magnet_watts(9.0f, resistance_servo_position());
+    s_pm_avg_watts = model_now + 12.0f;
+    s_pm_samples = 12;
+    s_timer_cb(NULL);
+
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertTrue(tc, (int)(int8_t)f6[5] > 10);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_OFFSET_UPDATED) != 0u);
+    CuAssertTrue(tc, (f7[6] & ERG_DIAG_FLAG_STANDING_FREEZE) == 0u);
+}
+
+static void test_erg_diag_f6_f7_gates_paths_and_seq_wrap(CuTest* tc)
+{
+    uint8_t f6[8];
+    uint8_t f7[8];
+
+    /* 1. Initial boot snapshot before any adjust */
+    setup_fixture(0, false);
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertIntEquals(tc, 0xF6, (int)f6[0]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[3]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[4]);
+    CuAssertIntEquals(tc, 0, (int)f6[7]);
+    CuAssertIntEquals(tc, 0xF7, (int)f7[0]);
+    CuAssertIntEquals(tc, 0, (int)f7[7]);
+    CuAssertTrue(tc, !resistance_diag_consume_dirty());
+
+    /* 2. Model FF path (unpaired) */
+    s_speed_mps = 8.45f;
+    magnet_set_drum_delta_t(18.5f);
+    resistance_erg_set(200);
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertIntEquals(tc, 1, (int)f6[7]);
+    CuAssertIntEquals(tc, 1, (int)f7[7]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[3]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[4]);
+    CuAssertIntEquals(tc, ERG_DIAG_PATH_MODEL_FF, (int)(f7[6] & 0x03u));
+    CuAssertIntEquals(tc, 37, (int)f7[3]); /* 18.5 * 2 = 37 */
+    uint16_t spd_mmps = (uint16_t)f7[4] | ((uint16_t)f7[5] << 8u);
+    CuAssertIntEquals(tc, 8450, (int)spd_mmps);
+
+    /* 3. Deadband hold (PM paired, avg_pm within +/-2W of target) */
+    setup_fixture(0, true);
+    s_speed_mps = 9.0f;
+    s_accel_mps2 = 0.0f;
+    resistance_erg_set(220);
+    resistance_poll(); /* settle post-step ramp */
+    s_pm_avg_watts = 220.5f;
+    s_pm_samples = 12;
+    s_timer_cb(NULL);
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_DEADBAND_HOLD) != 0u);
+    CuAssertIntEquals(tc, ERG_DIAG_PATH_DEADBAND_HOLD, (int)(f7[6] & 0x03u));
+    uint16_t avg_pm = (uint16_t)f6[3] | ((uint16_t)f6[4] << 8u);
+    CuAssertIntEquals(tc, 221, (int)avg_pm);
+
+    /* 4. Accel reject gate */
+    s_accel_mps2 = 1.2f; /* > MAX_PM_UPDATE_ACCEL_MPS2 (0.6) */
+    s_pm_avg_watts = 250.0f;
+    s_pm_samples = 12;
+    s_timer_cb(NULL);
+    resistance_fill_page_f6(f6);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_ACCEL_REJECT) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_PM_VALID) == 0u);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[3]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[4]);
+
+    /* 5. Servo moving gate */
+    s_accel_mps2 = 0.0f;
+    s_pwm_moving = true;
+    s_timer_cb(NULL);
+    resistance_fill_page_f6(f6);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_SERVO_MOVING) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_PM_VALID) == 0u);
+    s_pwm_moving = false;
+
+    /* 6. Speed low + power limited */
+    s_speed_mps = 3.2f;
+    s_timer_cb(NULL);
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_SPEED_LOW) != 0u);
+    CuAssertTrue(tc, (f6[6] & ERG_DIAG_GATE_POWER_LIMITED) != 0u);
+    CuAssertIntEquals(tc, (int)TARGET_SPEED_TOO_LOW, (int)((f7[6] >> 2u) & 0x03u));
+
+    /* 7. Paused path */
+    s_ctx.fe_state = FE_FINISHED_PAUSED;
+    s_timer_cb(NULL);
+    resistance_fill_page_f6(f6);
+    resistance_fill_page_f7(f7);
+    CuAssertIntEquals(tc, ERG_DIAG_PATH_PAUSED, (int)(f7[6] & 0x03u));
+    CuAssertIntEquals(tc, 0xFF, (int)f6[3]);
+    CuAssertIntEquals(tc, 0xFF, (int)f6[4]);
+
+    /* 8. Sequence counter wraps cleanly 255 -> 0 -> 1 in both 0xF6 and 0xF7 */
+    s_ctx.fe_state = FE_IN_USE;
+    s_speed_mps = 9.0f;
+    uint8_t prev_seq = f6[7];
+    for (int i = 0; i < 260; i++)
+    {
+        s_timer_cb(NULL);
+        resistance_fill_page_f6(f6);
+        resistance_fill_page_f7(f7);
+        uint8_t expected = (uint8_t)(prev_seq + 1u);
+        CuAssertIntEquals(tc, (int)expected, (int)f6[7]);
+        CuAssertIntEquals(tc, (int)expected, (int)f7[7]);
+        prev_seq = expected;
+    }
+}
+
 CuSuite* cu_getsuite_resistance(void)
 {
     CuSuite* suite = CuSuiteNew();
@@ -1972,5 +2161,7 @@ CuSuite* cu_getsuite_resistance(void)
     SUITE_ADD_TEST(suite, test_pause_speed_drop_stays_at_2000_vs_autopause_1600);
     SUITE_ADD_TEST(suite, test_pause_idempotent_and_cleared_by_level_set_and_cal_hold);
     SUITE_ADD_TEST(suite, test_resistance_step_all_modes_and_erg_bugfixes);
+    SUITE_ADD_TEST(suite, test_standing_gate_observe_only_reports_f7_bit4_without_freezing_offset);
+    SUITE_ADD_TEST(suite, test_erg_diag_f6_f7_gates_paths_and_seq_wrap);
     return suite;
 }

@@ -83,6 +83,7 @@ static fec_req_queue_t m_request_queue;
 
 static ant_ble_evt_handlers_t* mp_evt_handlers;
 static user_profile_t* mp_user_profile;
+static uint8_t m_p17_subslot = 0u;
 
 #define FEC_PAGE50_DEFAULT_INIT {                      \
     .DataPageNumber = WIND_RESISTANCE_PAGE,            \
@@ -493,6 +494,24 @@ static uint32_t IRTMagCalPage_Send(void)
     return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
 }
 
+/**@brief	Sends manufacturer specific ERG diagnostics page 0xF6 (ERG/PM loop state).
+ */
+static uint32_t IRTErgDiagF6Page_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    resistance_fill_page_f6(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
+/**@brief	Sends manufacturer specific ERG diagnostics page 0xF7 (actuation & thermal context).
+ */
+static uint32_t IRTErgDiagF7Page_Send(void)
+{
+    uint8_t tx_buffer[TX_BUFFER_SIZE];
+    resistance_fill_page_f7(tx_buffer);
+    return sd_ant_broadcast_message_tx(ANT_FEC_TX_CHANNEL, TX_BUFFER_SIZE, tx_buffer);
+}
+
 static void encode_battery_status_page(irt_battery_status_t status, uint8_t tx_buffer[TX_BUFFER_SIZE])
 {
     tx_buffer[PAGE_NUMBER_INDEX]        = ANT_PAGE_BATTERY_STATUS;
@@ -556,6 +575,14 @@ bool ant_fec_encode_page(uint8_t page_id, const irt_context_t * p_ctx, uint8_t o
 
         case ANT_IRT_PAGE_MAG_CAL:
             magnet_fill_page_f5(out);
+            return true;
+
+        case ANT_IRT_PAGE_ERG_DIAG_F6:
+            resistance_fill_page_f6(out);
+            return true;
+
+        case ANT_IRT_PAGE_ERG_DIAG_F7:
+            resistance_fill_page_f7(out);
             return true;
 
         default:
@@ -1005,6 +1032,14 @@ static bool dequeue_request(const irt_context_t * p_power_meas)
             err_code = IRTMagCalPage_Send();
             break;
 
+        case ANT_IRT_PAGE_ERG_DIAG_F6:
+            err_code = IRTErgDiagF6Page_Send();
+            break;
+
+        case ANT_IRT_PAGE_ERG_DIAG_F7:
+            err_code = IRTErgDiagF7Page_Send();
+            break;
+
         default:
             FE_LOG("[FE] dequeue_request, unrecognized page:%i.\r\n",
                 page_number);
@@ -1035,6 +1070,7 @@ void ant_fec_tx_init(ant_ble_evt_handlers_t * evt_handlers)
     m_page50 = m_page50_default;
     m_page51 = m_page51_default;
     m_last_command = m_last_command_default;
+    m_p17_subslot = 0u;
 
     // Initialize the request queue and enqueue 2 immediate boot diagnostic broadcasts.
     fec_req_queue_init(&m_request_queue);
@@ -1201,8 +1237,29 @@ void ant_fec_tx_send(irt_context_t * p_power_meas)
     }       
     else if (  (~(0b11 ^ count) & 3) == 3  )
     {
-        // Message sequence 3: Page 17.
-        GeneralSettingsPage_Send(p_power_meas);
+        // Message sequence 3: Page 17, or shared 17 / F6 / 17 / F7 when ERG diag is enabled.
+        if (mp_user_profile != NULL &&
+            SETTING_IS_SET(mp_user_profile->settings, SETTING_ANT_ERG_DIAG_ENABLED))
+        {
+            uint8_t slot = m_p17_subslot;
+            m_p17_subslot = (uint8_t)((m_p17_subslot + 1u) & 0x03u);
+            if (slot == 1u)
+            {
+                IRTErgDiagF6Page_Send();
+            }
+            else if (slot == 3u)
+            {
+                IRTErgDiagF7Page_Send();
+            }
+            else
+            {
+                GeneralSettingsPage_Send(p_power_meas);
+            }
+        }
+        else
+        {
+            GeneralSettingsPage_Send(p_power_meas);
+        }
     }     
     else 
     {

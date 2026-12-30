@@ -79,4 +79,22 @@ uint16_t seconds_2048_get(void);
  */
 uint8_t speed_distance_get(void);
 
+/**@brief	Starts/stops opt-in Phase 19B/20.3 per-tick RTC1 capture stream (0xF8).
+ */
+void    speed_tick_stream_start(void);
+void    speed_tick_stream_stop(void);
+bool    speed_tick_stream_is_enabled(void);
+
+/**@brief	Pops up to 8 intervals into a 0xF8 BLE Admin raw packet (4..20 B).
+ * @return	Encoded byte length (0 if not ready).
+ */
+uint8_t speed_tick_stream_pop_packet(bool      allow_partial,
+                                     uint8_t   out_pkt[20],
+                                     uint8_t * p_sample_count,
+                                     uint8_t * p_ovr_reported);
+
+/**@brief	Accounts for ticks dropped by BLE TX backpressure (no APP_ERROR_CHECK).
+ */
+void    speed_tick_stream_record_drop(uint8_t dropped_samples, uint8_t prev_ovr);
+
 #endif

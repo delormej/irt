@@ -36,6 +36,8 @@ bool fec_req_page_is_supported(uint8_t page_number)
         case 0xF3u:
         case 0xF4u:
         case 0xF5u:
+        case 0xF6u:
+        case 0xF7u:
             return true;
         default:
             return false;

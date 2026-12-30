@@ -247,6 +247,13 @@ static uint32_t user_profile_init()
             m_user_profile.settings &= (uint16_t)~SETTING_BLE_CPS_ENABLED;
         }
 
+        // Default ANT+ FE-C ERG diagnostics (0xF6/0xF7) Page 17 slot sharing OFF
+        // when upgrading from PROFILE_VERSION < 22 or initializing fresh flash (0xFF).
+        if (prev_version < 22u || prev_version == 0xFF)
+        {
+            m_user_profile.settings &= (uint16_t)~SETTING_ANT_ERG_DIAG_ENABLED;
+        }
+
         // Schedule an update.
         UP_LOG("[UP]:profile_init: scheduling update\r\n");
         profile_update_sched();

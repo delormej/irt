@@ -1,15 +1,24 @@
-import type { ReactNode, RefObject } from 'react';
-import { useRef, useState } from 'react';
+import type { ReactNode, RefObject, TouchEvent } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   BikePowerTelemetry,
+  ErgDiagContext,
+  ErgDiagState,
   IrtExtraInfo,
   RESISTANCE_MODE_LABELS,
+  RawStreamConfig,
   SERVO_CALIBRATION_PRESETS,
   TargetPowerLimit,
   TrainerMode,
   TrainerTelemetry,
   getErgOnTargetToleranceW,
 } from '../ant/irtProtocol';
+import {
+  QUICK_RIDE_MARKERS,
+  QuickMarkerKind,
+  buildQuickMarkerPayload,
+} from '../ant/rideMarkers';
+import { RideMetadata } from '../ant/rideMetadata';
 import {
   validateCrr,
   validateDraftingFactor,
@@ -62,6 +71,14 @@ export function toggleAeroBikeWindCoeff(currentInput: string, nextAeroBike: bool
 }
 import { LiveRideChart } from './LiveRideChart';
 import { GearInsightsCard } from './GearInsightsCard';
+import { ErgDiagnosticsCard } from './ErgDiagnosticsCard';
+import { RideMetadataCard } from './RideMetadataCard';
+import { StandingValidationPill } from './StandingValidationPill';
+import { MdSwitch } from './m3/MdSwitch';
+import type {
+  StandingValidationMarkerDetails,
+  StandingValidatorSnapshot,
+} from '../model/standingValidator';
 import {
   GearConfig,
   GearEstimate,
@@ -96,11 +113,13 @@ import {
   InfoIcon,
   PauseIcon,
   PlayIcon,
+  RecordDotIcon,
   ReplayIcon,
   ScreenLockLandscapeIcon,
   ScreenLockPortraitIcon,
   ScreenRotationIcon,
   SpeedIcon,
+  StopIcon,
   SunIcon,
   TuneIcon,
   WarningIcon,
@@ -109,6 +128,16 @@ import {
   getOrientationLockLabel,
   useFullscreenOrientation,
 } from '../hooks/useFullscreenOrientation';
+import {
+  FULLSCREEN_VIEW_MODES,
+  FULLSCREEN_VIEW_MODE_LABELS,
+  type FullscreenViewMode,
+  detectFullscreenSwipe,
+  loadFullscreenViewMode,
+  saveFullscreenViewMode,
+  shouldIgnoreSwipeTarget,
+  stepFullscreenViewMode,
+} from './fullscreenLayout';
 
 const MPS_TO_MPH = 2.23693629;
 const METERS_TO_MILES = 0.000621371;
@@ -404,6 +433,26 @@ export interface RideViewProps {
   gearCanExportCsv?: boolean;
   onExportGearCsv?: () => void;
   onSwapGearRing?: () => void;
+  recording?: boolean;
+  canRecord?: boolean;
+  autoRecordEnabled?: boolean;
+  onAutoRecordChange?: (enabled: boolean) => void;
+  onStartRecording?: () => void;
+  onStopRecording?: () => void;
+  onRecordMarker?: (label: string, details?: Record<string, unknown>) => void;
+  savedRideMetadata?: RideMetadata;
+  effectiveRideMetadata?: RideMetadata;
+  onRideMetadataChange?: (next: RideMetadata) => void;
+  ergDiagF6?: ErgDiagState | null;
+  ergDiagF7?: ErgDiagContext | null;
+  standingSnapshot?: StandingValidatorSnapshot;
+  recentStandingConfirmation?: StandingValidationMarkerDetails | null;
+  onRejectStanding?: () => void;
+  canStreamRaw?: boolean;
+  rawStreamConfig?: RawStreamConfig;
+  onSetRawStream?: (next: RawStreamConfig) => void;
+  autoStreamAccel?: boolean;
+  onAutoStreamAccelChange?: (enabled: boolean) => void;
 }
 
 export function RideView({
@@ -468,6 +517,26 @@ export function RideView({
   gearCanExportCsv = false,
   onExportGearCsv,
   onSwapGearRing,
+  recording = false,
+  canRecord = false,
+  autoRecordEnabled = false,
+  onAutoRecordChange,
+  onStartRecording,
+  onStopRecording,
+  onRecordMarker,
+  savedRideMetadata,
+  effectiveRideMetadata,
+  onRideMetadataChange,
+  ergDiagF6 = null,
+  ergDiagF7 = null,
+  standingSnapshot,
+  recentStandingConfirmation = null,
+  onRejectStanding,
+  canStreamRaw = false,
+  rawStreamConfig = { ticks: false, accel: false },
+  onSetRawStream,
+  autoStreamAccel = true,
+  onAutoStreamAccelChange,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showPower, setShowPower] = useState(true);
@@ -476,6 +545,12 @@ export function RideView({
   const [showServo, setShowServo] = useState(true);
   const [showTarget, setShowTarget] = useState(true);
   const [showPmPower, setShowPmPower] = useState(true);
+  const [noteInput, setNoteInput] = useState('');
+  const [lastMarkerStatus, setLastMarkerStatus] = useState<string | null>(null);
+  const [fsViewMode, setFsViewMode] = useState<FullscreenViewMode>(() =>
+    loadFullscreenViewMode(),
+  );
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const rideCardRef = useRef<HTMLElement | null>(null);
   const {
     isFullscreen,
@@ -485,6 +560,55 @@ export function RideView({
     toggleFullscreen: handleToggleFullscreen,
     cycleOrientationLock: handleCycleOrientationLock,
   } = useFullscreenOrientation(rideCardRef);
+
+  const setAndPersistFsViewMode = useCallback((next: FullscreenViewMode) => {
+    setFsViewMode(next);
+    saveFullscreenViewMode(next);
+  }, []);
+
+  const handleCockpitTouchStart = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      if (!isFullscreen || e.touches.length !== 1) {
+        swipeStartRef.current = null;
+        return;
+      }
+      if (shouldIgnoreSwipeTarget(e.target)) {
+        swipeStartRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+    },
+    [isFullscreen],
+  );
+
+  const handleCockpitTouchCancel = useCallback(() => {
+    swipeStartRef.current = null;
+  }, []);
+
+  const handleCockpitTouchEnd = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      const start = swipeStartRef.current;
+      swipeStartRef.current = null;
+      if (!isFullscreen || !start || e.changedTouches.length === 0) return;
+      const touch = e.changedTouches[0];
+      const dir = detectFullscreenSwipe({
+        startX: start.x,
+        startY: start.y,
+        endX: touch.clientX,
+        endY: touch.clientY,
+      });
+      if (!dir) return;
+      setFsViewMode((prev) => {
+        const next = stepFullscreenViewMode(prev, dir);
+        if (next !== prev) {
+          saveFullscreenViewMode(next);
+        }
+        return next;
+      });
+    },
+    [isFullscreen],
+  );
 
   const speedMph = telemetry.speedMps !== undefined ? telemetry.speedMps * MPS_TO_MPH : null;
   const speedKph = telemetry.speedMps !== undefined ? telemetry.speedMps * 3.6 : null;
@@ -643,13 +767,214 @@ export function RideView({
   const quickDownLabel = showQuickSim ? '−1%' : showQuickBasic ? '−5%' : '−10W';
   const quickUpLabel = showQuickSim ? '+1%' : showQuickBasic ? '+5%' : '+10W';
 
+  const handleEmitQuickMarker = (kind: QuickMarkerKind, customNote?: string) => {
+    const payload = buildQuickMarkerPayload(kind, {
+      noteText: customNote,
+      context: {
+        rollerPowerW: telemetry.instantPowerW ?? null,
+        pmPowerW: powerMeterTelemetry?.instantPowerW ?? null,
+        speedMps: telemetry.speedMps ?? null,
+        cadenceRpm: cadence.cadenceRpm,
+        servoPosition: extraInfo?.servoPosition ?? null,
+        ergTargetW: resolvedErgTargetW,
+      },
+    });
+    if (!payload) return;
+    onRecordMarker?.(payload.label, payload.details);
+    const stamp = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const displayLabel =
+      kind === 'note'
+        ? `Note: "${String(payload.details.text)}"`
+        : QUICK_RIDE_MARKERS.find((m) => m.id === kind)?.label ?? payload.label;
+    setLastMarkerStatus(`${displayLabel} · ${stamp}`);
+    if (kind === 'note') {
+      setNoteInput('');
+    }
+  };
+
+  const fsPowerDisplay =
+    usingPmPower && powerMeterTelemetry?.instantPowerW !== undefined
+      ? powerMeterTelemetry.instantPowerW
+      : telemetry.instantPowerW !== undefined
+        ? telemetry.instantPowerW
+        : null;
+  const fsTargetDisplay = ergTracking ? ergTracking.targetW : null;
+
   return (
     <div className="md-stack">
       <div
         ref={rideCardRef as RefObject<HTMLDivElement>}
         className={`md-ride-cockpit${isFullscreen ? ' is-fullscreen' : ''}`}
+        data-fs-view={fsViewMode}
+        onTouchStart={handleCockpitTouchStart}
+        onTouchEnd={handleCockpitTouchEnd}
+        onTouchCancel={handleCockpitTouchCancel}
       >
       {headerBanner}
+      {isFullscreen && (
+        <header className="md-ride-fs-topbar" data-no-swipe="">
+          <div className="md-ride-fs-topbar-left">
+            {fsViewMode === 'chart' ? (
+              <div className="md-ride-fs-hud" aria-label="Live telemetry summary">
+                <span className="md-ride-fs-hud-item primary">
+                  <span className="md-ride-fs-hud-val">
+                    {fsPowerDisplay !== null ? `${fsPowerDisplay}` : '—'}
+                  </span>
+                  <span className="md-ride-fs-hud-unit">W</span>
+                </span>
+                {fsTargetDisplay !== null && (
+                  <>
+                    <span className="md-ride-fs-hud-sep" aria-hidden="true">·</span>
+                    <span className="md-ride-fs-hud-item secondary">
+                      <span className="md-ride-fs-hud-lbl">TGT</span>
+                      <span className="md-ride-fs-hud-val">{fsTargetDisplay}</span>
+                      <span className="md-ride-fs-hud-unit">W</span>
+                    </span>
+                  </>
+                )}
+                <span className="md-ride-fs-hud-sep" aria-hidden="true">·</span>
+                <span className="md-ride-fs-hud-item">
+                  <span className="md-ride-fs-hud-val">
+                    {cadence.cadenceRpm !== null ? cadence.cadenceRpm : '—'}
+                  </span>
+                  <span className="md-ride-fs-hud-unit">rpm</span>
+                </span>
+                <span className="md-ride-fs-hud-sep" aria-hidden="true">·</span>
+                <span className="md-ride-fs-hud-item success">
+                  <span className="md-ride-fs-hud-val">
+                    {speedMph !== null ? speedMph.toFixed(1) : '—'}
+                  </span>
+                  <span className="md-ride-fs-hud-unit">mph</span>
+                </span>
+              </div>
+            ) : (
+              <div className="md-ride-fs-title">
+                <BikeIcon size={18} />
+                <span>Live Ride</span>
+                {connectionState === 'searching' && (
+                  <span className="md-chip warn sm">Searching…</span>
+                )}
+                {connectionState === 'lost' && (
+                  <span className="md-chip danger sm">No signal</span>
+                )}
+                {trainerPaused && <span className="md-chip warn sm">Paused</span>}
+                {screenAwake && (
+                  <span
+                    className="md-wake-badge"
+                    title="Screen awake"
+                    aria-label="Screen awake"
+                    role="img"
+                  >
+                    <SunIcon size={12} />
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="md-ride-fs-topbar-right">
+            <div
+              className="md-segmented md-ride-fs-switcher"
+              role="group"
+              aria-label="Fullscreen view mode"
+              data-no-swipe=""
+            >
+              {FULLSCREEN_VIEW_MODES.map((mode) => {
+                const selected = fsViewMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`md-segmented-btn${selected ? ' selected' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => setAndPersistFsViewMode(mode)}
+                  >
+                    {FULLSCREEN_VIEW_MODE_LABELS[mode]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {canControlPauseResume &&
+              (trainerPaused ? (
+                <button
+                  type="button"
+                  className="md-btn md-btn-filled sm md-ride-icon-btn"
+                  disabled={controlsDisabled}
+                  onClick={() => void Promise.resolve(onResumeTrainer?.()).catch(() => {})}
+                  aria-label="Resume trainer"
+                  title="Resume trainer"
+                >
+                  <PlayIcon size={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="md-btn md-btn-tonal sm md-ride-icon-btn"
+                  disabled={controlsDisabled}
+                  onClick={() => void Promise.resolve(onPauseTrainer?.()).catch(() => {})}
+                  aria-label="Pause trainer"
+                  title="Pause trainer"
+                >
+                  <PauseIcon size={15} />
+                </button>
+              ))}
+
+            {orientationLockAvailable && (
+              <button
+                type="button"
+                className={`md-btn ${orientationLock !== 'unlocked' ? 'md-btn-tonal' : 'md-btn-outlined'} sm md-ride-icon-btn`}
+                onClick={() => void handleCycleOrientationLock()}
+                aria-pressed={orientationLock !== 'unlocked'}
+                aria-label={`Orientation lock: ${getOrientationLockLabel(orientationLock)}`}
+                title={
+                  orientationNotice ??
+                  `Orientation: ${getOrientationLockLabel(orientationLock)}`
+                }
+              >
+                {orientationLock === 'landscape' ? (
+                  <ScreenLockLandscapeIcon size={15} />
+                ) : orientationLock === 'portrait' ? (
+                  <ScreenLockPortraitIcon size={15} />
+                ) : (
+                  <ScreenRotationIcon size={15} />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="md-btn md-btn-tonal sm md-ride-icon-btn"
+              onClick={() => void handleToggleFullscreen()}
+              aria-pressed={true}
+              aria-label="Exit Fullscreen"
+              title="Exit fullscreen ride display (Esc)"
+            >
+              <FullscreenExitIcon size={16} />
+            </button>
+          </div>
+        </header>
+      )}
+      {/* Ergonomic Live Standing Validation Pill & Accel Status Strip */}
+      {standingSnapshot && onRejectStanding && (
+        <StandingValidationPill
+          snapshot={standingSnapshot}
+          cadenceRpm={cadence.cadenceRpm}
+          recentConfirmation={recentStandingConfirmation}
+          onRejectNotStanding={onRejectStanding}
+          canStreamRaw={canStreamRaw && Boolean(activeDevice)}
+          rawStreamConfig={rawStreamConfig}
+          rawStreamBusy={busy}
+          onSetRawStream={onSetRawStream}
+          autoStreamAccel={autoStreamAccel}
+          onAutoStreamAccelChange={onAutoStreamAccelChange}
+        />
+      )}
+      <div className="md-ride-fs-main">
       {/* Hero Ride Metrics */}
       <section className="md-card md-ride-hero-section">
         <div className="md-card-header">
@@ -1032,7 +1357,7 @@ export function RideView({
             <h2>Realtime Chart (5 min window)</h2>
           </div>
 
-          <div className="md-row">
+          <div className="md-row md-ride-chart-chips" data-no-swipe="">
             <button
               type="button"
               className={`md-filter-chip primary ${showPower ? 'selected' : ''}`}
@@ -1112,11 +1437,16 @@ export function RideView({
           showServo={hasExtraInfo && showServo}
           showTarget={showTarget}
           showPmPower={showPmSeries && showPmPower}
+          fillContainer={isFullscreen}
         />
       </section>
 
       {/* Compact Fullscreen Quick Resistance Bar (visible only in fullscreen) */}
-      <div className="md-ride-fs-quickbar" aria-label="Fullscreen quick resistance controls">
+      <div
+        className="md-ride-fs-quickbar"
+        aria-label="Fullscreen quick resistance controls"
+        data-no-swipe=""
+      >
         <div className="md-ride-fs-quick-group">
           <span className="md-chip sm primary">{quickModeLabel}</span>
           <button
@@ -1140,9 +1470,34 @@ export function RideView({
           </button>
         </div>
 
-        {canControlPauseResume && (
-          <div className="md-ride-fs-quick-group">
-            {trainerPaused ? (
+        <div className="md-ride-fs-quick-group md-ride-fs-quick-actions">
+          <div className="md-segmented md-ride-fs-avg" role="group" aria-label="Power average window">
+            {([3, 10, 30] as const).map((sec) => {
+              const selected = avgWindow === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  className={`md-segmented-btn${selected ? ' selected' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() => setAvgWindow(sec)}
+                >
+                  {sec}s
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="md-btn md-btn-outlined sm md-ride-icon-btn"
+            onClick={onResetRide}
+            aria-label="Reset ride"
+            title="Reset ride stats and chart"
+          >
+            <ReplayIcon size={15} />
+          </button>
+          {canControlPauseResume &&
+            (trainerPaused ? (
               <button
                 type="button"
                 className="md-btn md-btn-filled sm"
@@ -1150,7 +1505,7 @@ export function RideView({
                 onClick={() => void Promise.resolve(onResumeTrainer?.()).catch(() => {})}
               >
                 <PlayIcon size={15} />
-                Resume
+                <span className="md-ride-fs-btn-text">Resume</span>
               </button>
             ) : (
               <button
@@ -1160,12 +1515,31 @@ export function RideView({
                 onClick={() => void Promise.resolve(onPauseTrainer?.()).catch(() => {})}
               >
                 <PauseIcon size={15} />
-                Pause
+                <span className="md-ride-fs-btn-text">Pause</span>
               </button>
-            )}
-          </div>
-        )}
+            ))}
+        </div>
       </div>
+      </div>
+
+      {isFullscreen && (
+        <div
+          className="md-ride-fs-dots"
+          aria-label="Fullscreen view swipe indicator"
+          data-no-swipe=""
+        >
+          {FULLSCREEN_VIEW_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={`md-ride-fs-dot${fsViewMode === mode ? ' active' : ''}`}
+              aria-label={`Switch to ${FULLSCREEN_VIEW_MODE_LABELS[mode]} view`}
+              aria-pressed={fsViewMode === mode}
+              onClick={() => setAndPersistFsViewMode(mode)}
+            />
+          ))}
+        </div>
+      )}
       </div>
 
       {/* Quick In-Ride Resistance Controls */}
@@ -1623,6 +1997,129 @@ export function RideView({
           canExportCsv={gearCanExportCsv}
         />
       )}
+
+      {/* Unified Quick Markers & Auto-Record (Phase 20.1 + Phase 19 §4) */}
+      <section className="md-card" aria-label="Quick Markers and Ride Logging">
+        <div className="md-card-header">
+          <div className="md-card-title-group">
+            <span className="md-card-icon">
+              <RecordDotIcon size={18} />
+            </span>
+            <div>
+              <h2>Quick Markers &amp; Ride Log</h2>
+              <p className="md-muted" style={{ margin: 0, fontSize: '0.78rem' }}>
+                Stamp posture &amp; event markers into the active {isBle ? 'BLE' : 'ANT+'} .jsonl
+                log (automatic shift markers remain active)
+              </p>
+            </div>
+          </div>
+          <div className="md-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+            {onAutoRecordChange && (
+              <MdSwitch
+                checked={autoRecordEnabled}
+                label="Always record rides"
+                onChange={onAutoRecordChange}
+              />
+            )}
+            {recording ? (
+              <button
+                type="button"
+                className="md-btn md-btn-tonal sm"
+                onClick={onStopRecording}
+              >
+                <StopIcon size={14} />
+                Stop Log
+              </button>
+            ) : (
+              canRecord &&
+              onStartRecording && (
+                <button
+                  type="button"
+                  className="md-btn md-btn-outlined sm"
+                  onClick={onStartRecording}
+                >
+                  <RecordDotIcon size={12} />
+                  Start Log
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        <div className="md-stack" style={{ gap: 10 }}>
+          {!recording && (
+            <span className="md-muted" style={{ fontSize: '0.78rem' }}>
+              Start recording (or enable <strong>Always record rides</strong>) to capture quick
+              markers into a .jsonl session file.
+            </span>
+          )}
+
+          <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }} role="group" aria-label="Quick marker buttons">
+            {QUICK_RIDE_MARKERS.map((marker) => (
+              <button
+                key={marker.id}
+                type="button"
+                className={`md-btn sm ${
+                  marker.category === 'posture' ? 'md-btn-tonal' : 'md-btn-outlined'
+                }`}
+                disabled={!recording || !onRecordMarker}
+                onClick={() => handleEmitQuickMarker(marker.id)}
+              >
+                {marker.label}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="md-row"
+            style={{ flexWrap: 'wrap', gap: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!recording || !onRecordMarker) return;
+              handleEmitQuickMarker('note', noteInput);
+            }}
+          >
+            <input
+              type="text"
+              className="md-input"
+              aria-label="Ride marker note"
+              placeholder="Note (e.g. felt slip, stood for 30s, tire check)…"
+              disabled={!recording || !onRecordMarker}
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              style={{ flex: '1 1 220px', minWidth: 180 }}
+            />
+            <button
+              type="submit"
+              className="md-btn md-btn-filled sm"
+              disabled={!recording || !onRecordMarker || !noteInput.trim()}
+            >
+              Note
+            </button>
+            {lastMarkerStatus && (
+              <span className="md-chip ok sm" role="status" aria-live="polite">
+                Logged: {lastMarkerStatus}
+              </span>
+            )}
+          </form>
+        </div>
+      </section>
+
+      {/* Collapsible Ride Metadata Card (Phase 20.1) */}
+      {savedRideMetadata && effectiveRideMetadata && onRideMetadataChange && (
+        <RideMetadataCard
+          savedMetadata={savedRideMetadata}
+          effectiveMetadata={effectiveRideMetadata}
+          onChange={onRideMetadataChange}
+        />
+      )}
+
+      {/* Live ERG Diagnostics Panel (Phase 20.2: Pages 0xF6 & 0xF7) */}
+      <ErgDiagnosticsCard
+        ergDiagF6={ergDiagF6}
+        ergDiagF7={ergDiagF7}
+        speedUnit={speedUnit}
+      />
     </div>
   );
 }

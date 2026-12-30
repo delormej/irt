@@ -1,9 +1,100 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.6 down to 1.15.6 (newest first)
+Releases covered: 2.10.0 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.10.0  (2026-12-30)  [Observe-Only ERG Diagnostics 0xF6/0xF7, Raw Capture 0xF8/0xF9 & Pixel 10 Fullscreen UI]
+--------------------------------------------------------------------------------
+Added
+  - Observe-only ERG diagnostics pages `0xF6` & `0xF7` (Phase 20.2):
+      * Page `0xF6` (model steady W, PM avg W with `0xFFFF` invalid sentinel,
+        PM offset at `2 W/LSB`, 8-bit `gate_flags`, `adjust_seq`).
+      * Page `0xF7` (target servo µs, drum ΔT at `0.5 °C/LSB`, adjust speed in
+        mm/s, `erg_path`, `power_limit`, observe-only `standing_flag` on bit 4,
+        matching `adjust_seq`).
+      * BLE Admin (`e8990001`): event-driven notify after each adjust +
+        staggered 1 Hz notify (+500 ms offset from `0xF1`/CPS/FTMS burst);
+        silently drops on transient TX errors (no `APP_ERROR_CHECK`).
+      * Opt-in ANT+ FE-C shared Page-17 slot (`17, F6, 17, F7`) via
+        `SETTING_ANT_ERG_DIAG_ENABLED` (reclaimed retired bit 5 / `0x0020`,
+        exposed natively in Page `0xF2` byte 7; `PROFILE_VERSION 21 -> 22`
+        clears bit 5 on migration while preserving the `108 B` flash ABI) and
+        new OTA toggle command `0xF0:0x67:0x26` (`IRT_MSG_SUBPAGE_ANT_ERG_DIAG`).
+  - Strictly observe-only 4-Hz standing detector (`erg_diag.c/.h`):
+      * `12 B` EMA `(d2v)^2` detector (`alpha = 0.20f`, assert `> 0.04f`,
+        release `< 0.0225f`, zero `sqrtf`, zero `double`).
+      * Control behavior in `resistance.c` is 100% identical to `v2.9.6` —
+        `m_pm_offset_watts` is NOT frozen; flag is observe-only on `0xF7` bit 4
+        pending live ride validation.
+  - Opt-in raw dynamics capture stream `0xF8`/`0xF9` (Phase 19B + 20.3):
+      * Command `0xF0:0x67:0x25` (`IRT_MSG_SUBPAGE_RAW_STREAM`, `bit0` = ticks
+        `0xF8`, `bit1` = accel `0xF9`, `0` = stop; gated on active BLE Admin
+        notification subscription) over raised `max_len = 20` raw EVT notify.
+      * Packet `0xF8`: 48-entry lock-free SPSC RTC1 (32,768 Hz) tick ring
+        (`raw_stream.c/.h`), `have_prev` tick-#0 guard, 24-bit wrap with
+        `0xFFFF` saturation at `>= 2.0 s`, drained from `main()` loop (`>= 8`
+        ticks) and partial-flushed at 4 Hz.
+      * Packet `0xF9`: MMA8652FC 50 Hz `F_READ=1` (`±2 g`, X-axis on
+        `IRT_REV_2A1_H`, circular FIFO watermark 16) drained into stack-allocated
+        buffers with non-fatal TWI helpers and datasheet-compliant
+        `FMODE=00` / `STANDBY` sequencing before changing `F_READ`.
+      * Two-layer sleep safety: 120 s zero-speed idle auto-stop plus
+        SoftDevice-free bare-metal `accelerometer_restore_wakeup_for_sleep()`
+        before `SYSTEMOFF` on WDT/rapid-fault reset, plus auto-stop on BLE
+        disconnect, CCCD disable, calibration start, and power-down.
+  - PWA (Phase 20.1, 19B UI & Pixel 10 Fullscreen):
+      * Ride Metadata card & `localStorage`/backup persistence, non-blocking
+        "Always record rides" auto-record toggle, unified quick markers
+        (Seated, Standing, Seated Grind, Cadence change, Shift, Sprint, Note),
+        and 45-min `erg_characterization.json` workout.
+      * Live ERG Diagnostics card (`0xF6`/`0xF7` + `0xF0:0x67:0x26` toggle),
+        silent auto-stream `0xF9` connect probe, live surge sparkline strip,
+        and giant Live Ride `"Standing? — Tap if NOT Standing"` validation pill
+        (no tap = `confirmed_no_tap`, tap = `rejected_not_standing`).
+      * Pixel 10 fullscreen swipeable `Data | Both | Chart` layout (landscape
+        side-by-side split, portrait generous chart height, `ResizeObserver`
+        chart fill, Standing pill pinned across all 3 views).
+  - CLI (`irt_cli.erg`, Phase 20.4a + 19B ingest):
+      * Added `0xF6`/`0xF7`/`0xF8`/`0xF9` codecs, ANT/BLE/CSV ingest (incl.
+        FTMS `0x2AD9`/`0x2ADA`, `rideMetadata`, `standing_validation` markers),
+        exact `v2.9.6` physics replay (`< 0.001 W` parity vs C `float32`,
+        observe-only standing default), and `irt erg baseline` reporting.
+  - Plans reorganized into 5-stage Observe-First sequence (`master_plan.md`,
+    `phase-19`, `phase-20`).
+
+Fixed
+  - Fixed MMA8652FC `F_SETUP` / `F_READ` register sequencing in
+    `accelerometer.c` (caught by live `v2.10.0` silicon test before tagging):
+    enabling circular FIFO before writing `CTRL_REG1 = 0xA3` locked out
+    `F_READ=1` per datasheet, causing 6-byte/sample reads with alternating
+    `Y_LSB` spikes and `F_OVR`; disabling FIFO (`FMODE=00`) in `STANDBY`
+    before toggling `F_READ` restored clean `50 Hz` 8-bit samples with
+    `any_ovr = False`.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_10_0`):
+      * `.bin`: `56,068 B` (`+3,596 B` vs `2.9.6`'s `52,472 B`; `65,788 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `56,571 B` (`+3,596 B` vs `2.9.6`'s `52,975 B`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `584 B` (`-152 B` vs `2.9.6`'s
+        `736 B`; `__HeapLimit=0x20003538`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`; `sqrtf` symbols: `0`.
+  - Automated tests: `227/227` firmware CuTest passing; clean debug build
+    passing, clean release restored in `_build/`. PWA: `36/36` files,
+    `502/502` Vitest passing, `npm run build` green. CLI: `105/105` pytest
+    passing.
+  - Live hardware smoke test on `#5680` (`CE:77:86:CE:D0:FD`):
+      * Full ANT+ FE-C, BLE FTMS (10A/10C), and IRT Admin (10D) smoke suite
+        PASSED (`boot=4 reason=0x04 last_err=0x0000`, buttonless Admin DFU
+        `0xF0:0x64` verified at `dt=419 ms` on initial `v2.10.0` flash).
+      * Live `0xF6`/`0xF7`/`0xF9` silicon check PASSED: `F6`/`F7` streaming
+        cleanly; `F9` `9` packets / `126` samples in `2.5 s` (`~50.4 Hz`),
+        `any_ovr = False`, `meta = 0x00` (`50 Hz`, `±2 g`, X-axis), resting
+        readings `mean_g = 0.0085` (`min = 0.0000`, `max = 0.0156 g`),
+        final `0xF4 last_err = 0x0000`.
 
 --------------------------------------------------------------------------------
 Version 2.9.6  (2026-12-30)  [Fix S310 Duplicate-Name Boot Fault, PWA Temp-Unpair & Gear Lock]

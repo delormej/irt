@@ -32,6 +32,7 @@
 #define BLE_IRT_ADMIN_CMD_LEN                   8u
 #define BLE_IRT_ADMIN_EVT_LEN                   10u
 #define BLE_IRT_ADMIN_MAX_ATTR_LEN              10u
+#define BLE_IRT_ADMIN_STREAM_MAX_LEN            20u
 
 /* TX envelope status codes (byte 0 of 10 B notification) */
 #define BLE_IRT_ADMIN_STATUS_DATA_PAGE          0x00u
@@ -47,6 +48,8 @@
 #define BLE_IRT_ADMIN_PAGE_VENDOR_CMD           0xF0u
 #define BLE_IRT_ADMIN_PAGE_SETTINGS             0xF2u
 #define BLE_IRT_ADMIN_PAGE_POWER_ADJUST         0xF3u
+#define BLE_IRT_ADMIN_PAGE_ERG_DIAG_F6          0xF6u
+#define BLE_IRT_ADMIN_PAGE_ERG_DIAG_F7          0xF7u
 
 /* Page 0xF0 vendor sub-commands (byte 1) */
 #define BLE_IRT_ADMIN_CMD_MOVE_SERVO            0x61u
@@ -64,6 +67,8 @@
 #define BLE_IRT_ADMIN_SUBPAGE_ANT_CHANNELS      0x22u
 #define BLE_IRT_ADMIN_SUBPAGE_BLE_CPS           0x23u
 #define BLE_IRT_ADMIN_SUBPAGE_PAUSE             0x24u
+#define BLE_IRT_ADMIN_SUBPAGE_RAW_STREAM        0x25u
+#define BLE_IRT_ADMIN_SUBPAGE_ANT_ERG_DIAG      0x26u
 
 /* Page 0x46 request command_type (byte 7) */
 #define BLE_IRT_ADMIN_REQ_CMD_DATA_PAGE         0x01u
@@ -86,6 +91,8 @@ typedef enum
     BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_CHANNELS,
     BLE_IRT_ADMIN_ACTION_SET_PARAM_BLE_CPS,
     BLE_IRT_ADMIN_ACTION_SET_PARAM_PAUSE,
+    BLE_IRT_ADMIN_ACTION_SET_PARAM_RAW_STREAM,
+    BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_ERG_DIAG,
     BLE_IRT_ADMIN_ACTION_CAL_IRT,
     BLE_IRT_ADMIN_ACTION_IRT_SETTINGS,
     BLE_IRT_ADMIN_ACTION_POWER_ADJUST
@@ -100,7 +107,7 @@ typedef struct
 } ble_irt_admin_decoded_t;
 
 /**@brief Returns true iff page_id is in the Page 0x46 Admin allowlist:
- *        {0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5}.
+ *        {0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7}.
  */
 bool ble_irt_admin_page46_is_allowed(uint8_t page_id);
 
