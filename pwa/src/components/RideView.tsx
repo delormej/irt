@@ -470,6 +470,7 @@ export function RideView({
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showPower, setShowPower] = useState(true);
   const [showSpeed, setShowSpeed] = useState(true);
+  const [showCadence, setShowCadence] = useState(true);
   const [showServo, setShowServo] = useState(true);
   const [showTarget, setShowTarget] = useState(true);
   const [showPmPower, setShowPmPower] = useState(true);
@@ -511,6 +512,7 @@ export function RideView({
   const hasPmSamples = rideSamples.some(
     (s) => s.pmPowerW !== undefined && s.pmPowerW !== null,
   );
+  const hasCadenceSamples = rideSamples.some((s) => s.cadenceRpm !== null);
   const showPmSeries = !effectivePmPairedToRoller && hasPmSamples;
   const resolvedAvgPower = resolveRideAvgPower({
     avgWindow,
@@ -1027,6 +1029,18 @@ export function RideView({
               <span className="md-legend-swatch" aria-hidden="true" />
               Speed (mph)
             </button>
+            {hasCadenceSamples && (
+              <button
+                type="button"
+                className={`md-filter-chip cadence ${showCadence ? 'selected' : ''}`}
+                aria-pressed={showCadence}
+                onClick={() => setShowCadence((prev) => !prev)}
+              >
+                {showCadence && <CheckIcon size={16} />}
+                <span className="md-legend-swatch" aria-hidden="true" />
+                Cadence (rpm)
+              </button>
+            )}
             {hasExtraInfo && (
               <button
                 type="button"
@@ -1058,6 +1072,7 @@ export function RideView({
           samples={rideSamples}
           showPower={showPower}
           showSpeed={showSpeed}
+          showCadence={hasCadenceSamples && showCadence}
           showServo={hasExtraInfo && showServo}
           showTarget={showTarget}
           showPmPower={showPmSeries && showPmPower}

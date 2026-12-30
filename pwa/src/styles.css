@@ -1776,6 +1776,12 @@ a:hover {
   border-color: transparent;
 }
 
+.md-filter-chip.cadence.selected {
+  background: var(--md-ext-color-cadence-container);
+  color: var(--md-ext-color-on-cadence-container);
+  border-color: transparent;
+}
+
 .md-legend-swatch {
   display: inline-block;
   width: 14px;
@@ -1803,6 +1809,10 @@ a:hover {
 
 .md-filter-chip.warn {
   --swatch-color: var(--md-ext-color-warning);
+}
+
+.md-filter-chip.cadence {
+  --swatch-color: var(--md-ext-color-cadence);
 }
 
 .md-filter-chip.secondary {

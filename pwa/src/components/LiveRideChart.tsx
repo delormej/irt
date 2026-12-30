@@ -66,13 +66,14 @@ export interface SeriesPathData {
 }
 
 /**
- * Build a polyline-style SVG path for external power meter watts, breaking the
- * path whenever a sample has no PM reading so dropouts never draw misleading lines.
+ * Build a polyline-style SVG path from a nullable sample accessor, breaking the
+ * path whenever a sample has no reading so dropouts never draw misleading lines.
  */
-export function buildPmPowerPath(
+export function buildLineSeriesPath(
   samples: RideSample[],
+  getValue: (sample: RideSample) => number | null | undefined,
   xAt: (index: number) => number,
-  yPower: (watts: number) => number,
+  yAt: (value: number) => number,
 ): SeriesPathData {
   const pathParts: string[] = [];
   const singlePoints: Array<{ x: number; y: number }> = [];
@@ -92,9 +93,9 @@ export function buildPmPowerPath(
   };
 
   for (let i = 0; i < samples.length; i++) {
-    const pm = samples[i].pmPowerW;
-    if (pm !== undefined && pm !== null) {
-      runPoints.push({ x: xAt(i), y: yPower(pm) });
+    const val = getValue(samples[i]);
+    if (val !== undefined && val !== null) {
+      runPoints.push({ x: xAt(i), y: yAt(val) });
     } else {
       flushRun();
     }
@@ -107,10 +108,35 @@ export function buildPmPowerPath(
   };
 }
 
+/**
+ * Build a polyline-style SVG path for external power meter watts, breaking the
+ * path whenever a sample has no PM reading so dropouts never draw misleading lines.
+ */
+export function buildPmPowerPath(
+  samples: RideSample[],
+  xAt: (index: number) => number,
+  yPower: (watts: number) => number,
+): SeriesPathData {
+  return buildLineSeriesPath(samples, (s) => s.pmPowerW, xAt, yPower);
+}
+
+/**
+ * Build a polyline-style SVG path for cadence (rpm), breaking the path whenever
+ * a sample has no cadence reading.
+ */
+export function buildCadencePath(
+  samples: RideSample[],
+  xAt: (index: number) => number,
+  yCadence: (rpm: number) => number,
+): SeriesPathData {
+  return buildLineSeriesPath(samples, (s) => s.cadenceRpm, xAt, yCadence);
+}
+
 interface LiveRideChartProps {
   samples: RideSample[];
   showPower?: boolean;
   showSpeed: boolean;
+  showCadence?: boolean;
   showServo: boolean;
   showTarget?: boolean;
   showPmPower?: boolean;
@@ -120,6 +146,7 @@ export function LiveRideChart({
   samples,
   showPower = true,
   showSpeed,
+  showCadence = false,
   showServo,
   showTarget = true,
   showPmPower = false,
@@ -127,7 +154,7 @@ export function LiveRideChart({
   const width = 800;
   const height = 240;
   const padL = 48;
-  const padR = 44;
+  const padR = showSpeed && showCadence ? 68 : 44;
   const padT = 16;
   const padB = 26;
   const plotW = width - padL - padR;
@@ -163,10 +190,17 @@ export function LiveRideChart({
     25,
     Math.ceil((Math.max(...samples.map((s) => s.speedMph)) + 5) / 5) * 5,
   );
+  const maxSampleCadence = Math.max(
+    0,
+    ...samples.map((s) => (s.cadenceRpm !== null ? s.cadenceRpm : 0)),
+  );
+  const maxCadence = Math.max(120, Math.ceil((maxSampleCadence + 10) / 20) * 20);
 
   const xAt = (i: number) => padL + (i / (samples.length - 1)) * plotW;
   const yPower = (w: number) => padT + plotH - (Math.min(w, maxPower) / maxPower) * plotH;
   const ySpeed = (mph: number) => padT + plotH - (Math.min(mph, maxSpeed) / maxSpeed) * plotH;
+  const yCadence = (rpm: number) =>
+    padT + plotH - (Math.min(Math.max(0, rpm), maxCadence) / maxCadence) * plotH;
   // Servo range 800..2000 (inverted: 800 = max resistance = top, 2000 = off = bottom)
   const yServo = (pos: number) => {
     const clamped = Math.min(2000, Math.max(800, pos));
@@ -180,6 +214,7 @@ export function LiveRideChart({
   const powerArea = `${padL},${padT + plotH} ${powerPoints} ${(padL + plotW).toFixed(1)},${padT + plotH}`;
 
   const pmPowerChart = showPmPower ? buildPmPowerPath(samples, xAt, yPower) : null;
+  const cadenceChart = showCadence ? buildCadencePath(samples, xAt, yCadence) : null;
 
   const speedPoints = samples
     .map((s, i) => `${xAt(i).toFixed(1)},${ySpeed(s.speedMph).toFixed(1)}`)
@@ -218,6 +253,7 @@ export function LiveRideChart({
           const y = padT + plotH - frac * plotH;
           const pLabel = Math.round(maxPower * frac);
           const sLabel = Math.round(maxSpeed * frac);
+          const cLabel = Math.round(maxCadence * frac);
           return (
             <g key={frac}>
               <line
@@ -249,6 +285,18 @@ export function LiveRideChart({
                   fontFamily="var(--md-ref-typeface-mono)"
                 >
                   {sLabel}
+                </text>
+              )}
+              {showCadence && (
+                <text
+                  x={showSpeed ? padL + plotW + 34 : padL + plotW + 8}
+                  y={y + 4}
+                  textAnchor="start"
+                  fill="var(--md-ext-color-cadence)"
+                  fontSize="11"
+                  fontFamily="var(--md-ref-typeface-mono)"
+                >
+                  {cLabel}
                 </text>
               )}
             </g>
@@ -321,6 +369,27 @@ export function LiveRideChart({
             strokeLinejoin="round"
           />
         )}
+
+        {/* Cadence line */}
+        {cadenceChart && cadenceChart.pathD && (
+          <path
+            d={cadenceChart.pathD}
+            fill="none"
+            stroke="var(--md-ext-color-cadence)"
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
+        {cadenceChart?.singlePoints.map((pt, idx) => (
+          <circle
+            key={`cad-${idx}`}
+            cx={pt.x}
+            cy={pt.y}
+            r="2.5"
+            fill="var(--md-ext-color-cadence)"
+          />
+        ))}
 
         {/* Servo resistance line */}
         {showServo && servoPoints && (

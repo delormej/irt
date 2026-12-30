@@ -10,7 +10,7 @@ import {
   resolveNoServoAutoSwitch,
 } from './CalibrationLabView';
 import { EMPTY_RIDE_STATS } from '../hooks/rideStats';
-import { buildErgTargetPath, buildPmPowerPath } from './LiveRideChart';
+import { buildCadencePath, buildErgTargetPath, buildPmPowerPath } from './LiveRideChart';
 import {
   RIDER_SIZE_PRESETS,
   clampRideBasicPct,
@@ -872,5 +872,34 @@ describe('resolveRideAvgPower', () => {
       rollerAvgPowerW: 170,
       source: 'roller',
     });
+  });
+});
+
+describe('buildCadencePath', () => {
+  const xAt = (i: number) => i * 10;
+  const yCadence = (rpm: number) => 120 - rpm;
+
+  it('returns empty output when no samples have cadence', () => {
+    expect(
+      buildCadencePath([makeSample({ cadenceRpm: null }), makeSample({})], xAt, yCadence),
+    ).toEqual({ pathD: '', singlePoints: [] });
+  });
+
+  it('splits segments across null cadence gaps and preserves single points and 0 rpm', () => {
+    const result = buildCadencePath(
+      [
+        makeSample({ cadenceRpm: 85 }),
+        makeSample({ cadenceRpm: 90 }),
+        makeSample({ cadenceRpm: null }),
+        makeSample({ cadenceRpm: 95 }),
+        makeSample({ cadenceRpm: null }),
+        makeSample({ cadenceRpm: 0 }),
+        makeSample({ cadenceRpm: 70 }),
+      ],
+      xAt,
+      yCadence,
+    );
+    expect(result.pathD).toBe('M 0.0,35.0 L 10.0,30.0 M 50.0,120.0 L 60.0,50.0');
+    expect(result.singlePoints).toEqual([{ x: 30, y: 25 }]);
   });
 });
