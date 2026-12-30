@@ -403,6 +403,7 @@ export interface RideViewProps {
   gearEstimate?: GearEstimate | null;
   gearCanExportCsv?: boolean;
   onExportGearCsv?: () => void;
+  onSwapGearRing?: () => void;
 }
 
 export function RideView({
@@ -466,6 +467,7 @@ export function RideView({
   gearEstimate = null,
   gearCanExportCsv = false,
   onExportGearCsv,
+  onSwapGearRing,
 }: RideViewProps) {
   const [avgWindow, setAvgWindow] = useState<3 | 10 | 30>(3);
   const [showPower, setShowPower] = useState(true);
@@ -909,42 +911,76 @@ export function RideView({
             <div className="md-metric-sub">{cadenceSub}</div>
           </div>
 
-          <div className="md-metric">
-            <div className="md-metric-header-row">
-              <div className="md-metric-label">Gear</div>
-              {cadence.source !== null && gearEstimate?.crossChained && (
-                <span
-                  className="md-chip warn sm"
-                  title="Cross-chained (big-big or small-small)"
+          {(() => {
+            const hasMultipleRings =
+              new Set(gearConfig?.chainrings ?? []).size >= 2;
+            const canSwapGearRing = Boolean(
+              onSwapGearRing &&
+                cadence.source !== null &&
+                hasMultipleRings &&
+                gearEstimate?.gearFront !== null &&
+                gearEstimate?.gearFront !== undefined &&
+                gearEstimate?.gearRear !== null &&
+                gearEstimate?.gearRear !== undefined,
+            );
+            const gearContent = (
+              <>
+                <div className="md-metric-header-row">
+                  <div className="md-metric-label">Gear</div>
+                  {cadence.source !== null && gearEstimate?.crossChained ? (
+                    <span
+                      className="md-chip warn sm"
+                      title="Cross-chained (big-big or small-small)"
+                    >
+                      <WarningIcon size={12} /> Cross
+                    </span>
+                  ) : (
+                    canSwapGearRing && (
+                      <span className="md-metric-tap-hint" aria-hidden="true">
+                        ⇄ Ring
+                      </span>
+                    )
+                  )}
+                </div>
+                <div
+                  className={`md-metric-value ${cadence.source !== null && gearEstimate?.crossChained ? 'tone-warning' : ''}`}
                 >
-                  <WarningIcon size={12} /> Cross
-                </span>
-              )}
-            </div>
-            <div
-              className={`md-metric-value ${cadence.source !== null && gearEstimate?.crossChained ? 'tone-warning' : ''}`}
-            >
-              {cadence.source !== null && gearEstimate?.gearLabel
-                ? gearEstimate.gearLabel
-                : cadence.source !== null &&
-                    gearEstimate?.gearRatio !== null &&
-                    gearEstimate?.gearRatio !== undefined
-                  ? gearEstimate.gearRatio.toFixed(2)
-                  : '—'}
-            </div>
-            <div className="md-metric-sub">
-              {cadence.source === null
-                ? 'No cadence sensor'
-                : gearEstimate?.gearRatio !== null &&
-                    gearEstimate?.gearRatio !== undefined &&
-                    gearEstimate?.developmentM !== null &&
-                    gearEstimate?.developmentM !== undefined
-                  ? gearEstimate.gearLabel
-                    ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
-                    : `${gearEstimate.developmentM.toFixed(1)} m/rev`
-                  : formatGearGateHint(gearEstimate?.gateReason)}
-            </div>
-          </div>
+                  {cadence.source !== null && gearEstimate?.gearLabel
+                    ? gearEstimate.gearLabel
+                    : cadence.source !== null &&
+                        gearEstimate?.gearRatio !== null &&
+                        gearEstimate?.gearRatio !== undefined
+                      ? gearEstimate.gearRatio.toFixed(2)
+                      : '—'}
+                </div>
+                <div className="md-metric-sub">
+                  {cadence.source === null
+                    ? 'No cadence sensor'
+                    : gearEstimate?.gearRatio !== null &&
+                        gearEstimate?.gearRatio !== undefined &&
+                        gearEstimate?.developmentM !== null &&
+                        gearEstimate?.developmentM !== undefined
+                      ? gearEstimate.gearLabel
+                        ? `${gearEstimate.gearRatio.toFixed(2)} · ${gearEstimate.developmentM.toFixed(1)} m/rev`
+                        : `${gearEstimate.developmentM.toFixed(1)} m/rev`
+                      : formatGearGateHint(gearEstimate?.gateReason)}
+                </div>
+              </>
+            );
+            return canSwapGearRing ? (
+              <button
+                type="button"
+                className="md-metric md-metric-btn"
+                onClick={onSwapGearRing}
+                aria-label={`Gear ${gearEstimate?.gearLabel ?? ''}. Tap to swap chainring to closest match on opposite ring.`}
+                title="Tap to swap chainring (match closest gear on opposite ring)"
+              >
+                {gearContent}
+              </button>
+            ) : (
+              <div className="md-metric">{gearContent}</div>
+            );
+          })()}
 
           <div className="md-metric">
             <div className="md-metric-label">Elapsed Time</div>

@@ -3,6 +3,7 @@ import {
   GearConfig,
   GearEstimate,
   GearEstimator,
+  GearOverrideEvent,
 } from '../model/gearEstimator';
 import {
   GearCsvSample,
@@ -22,6 +23,7 @@ export interface UseGearEstimatorInput {
   /** Monotonic sample trigger (e.g. rideSamples.length or timestampMs) so we update cleanly at ~1 Hz. */
   sampleKey: number;
   onShiftEvent?: (estimate: GearEstimate) => void;
+  onGearOverride?: (override: GearOverrideEvent) => void;
 }
 
 export function useGearEstimator(input: UseGearEstimatorInput) {
@@ -35,10 +37,15 @@ export function useGearEstimator(input: UseGearEstimatorInput) {
   const [csvSampleCount, setCsvSampleCount] = useState(0);
   const [gearEstimate, setGearEstimate] = useState<GearEstimate | null>(null);
   const onShiftEventRef = useRef(input.onShiftEvent);
+  const onGearOverrideRef = useRef(input.onGearOverride);
 
   useEffect(() => {
     onShiftEventRef.current = input.onShiftEvent;
   }, [input.onShiftEvent]);
+
+  useEffect(() => {
+    onGearOverrideRef.current = input.onGearOverride;
+  }, [input.onGearOverride]);
 
   const setGearConfig = useCallback((next: GearConfig) => {
     setGearConfigState(next);
@@ -61,6 +68,34 @@ export function useGearEstimator(input: UseGearEstimatorInput) {
     csvSamplesRef.current = [];
     setCsvSampleCount(0);
     setGearEstimate(null);
+  }, []);
+
+  const swapFrontRing = useCallback(() => {
+    const estimator = estimatorRef.current;
+    if (!estimator) return;
+    const result = estimator.swapFrontRing(Date.now());
+    if (!result) return;
+
+    setGearEstimate(result.estimate);
+    onGearOverrideRef.current?.(result.override);
+
+    const row: GearCsvSample = {
+      timestampMs: result.override.timestampMs,
+      powerW: result.override.powerW ?? 0,
+      speedMps: result.override.speedMps,
+      cadenceRpm: result.override.cadenceRpm,
+      developmentM: result.override.developmentM,
+      gearRatio: result.override.calibratedRatio ?? result.override.newRatio,
+      gearFront: result.override.newFront,
+      gearRear: result.override.newRear,
+      shiftEvent: 'ring_swap',
+    };
+    const buf = csvSamplesRef.current;
+    buf.push(row);
+    if (buf.length > MAX_GEAR_CSV_SAMPLES) {
+      buf.shift();
+    }
+    setCsvSampleCount(buf.length);
   }, []);
 
   const exportGearCsv = useCallback(() => {
@@ -117,6 +152,7 @@ export function useGearEstimator(input: UseGearEstimatorInput) {
     setGearConfig,
     gearEstimate,
     csvSampleCount,
+    swapFrontRing,
     resetGearStats,
     exportGearCsv,
   };

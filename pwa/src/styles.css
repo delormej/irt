@@ -2361,6 +2361,39 @@ fieldset.md-field-group:disabled {
   min-width: 0;
 }
 
+.md-metric-btn {
+  appearance: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  transition: background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard),
+    transform var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+.md-metric-btn:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.md-metric-btn:active {
+  transform: scale(0.985);
+}
+
+.md-metric-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.md-metric-tap-hint {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
 .md-metric.hero-card {
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);

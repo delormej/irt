@@ -104,6 +104,27 @@ export interface GearEstimate {
   stats: GearStats;
 }
 
+export interface GearOverrideEvent {
+  timestampMs: number;
+  previousFront: number;
+  previousRear: number;
+  previousLabel: string;
+  previousRatio: number;
+  newFront: number;
+  newRear: number;
+  newLabel: string;
+  newRatio: number;
+  rawRatio: number | null;
+  calibratedRatio: number | null;
+  developmentM: number | null;
+  speedMps: number | null;
+  cadenceRpm: number | null;
+  powerW: number | null;
+  scaleFactor: number;
+  measuredWheelCircumferenceMm: number;
+  reason: 'ring_swap';
+}
+
 export interface GearEstimatorOptions {
   /** Minimum power (W) for valid drivetrain-engaged samples. Default 50. */
   minPowerW?: number;
@@ -282,6 +303,14 @@ export class GearEstimator {
 
   private calRatios: number[] = [];
   private scaleFactor = 1.0;
+  private lastSample: {
+    speedMps: number | null;
+    cadenceRpm: number | null;
+    powerW: number | null;
+    developmentM: number | null;
+    rawRatio: number | null;
+    calibratedRatio: number | null;
+  } | null = null;
 
   private totalGatedSeconds = 0;
   private timeInGearSec: Record<string, number> = {};
@@ -303,6 +332,7 @@ export class GearEstimator {
     this.pendingShift = null;
     this.calRatios = [];
     this.scaleFactor = 1.0;
+    this.lastSample = null;
   }
 
   reset(): void {
@@ -316,11 +346,90 @@ export class GearEstimator {
     this.pendingShift = null;
     this.calRatios = [];
     this.scaleFactor = 1.0;
+    this.lastSample = null;
     this.totalGatedSeconds = 0;
     this.timeInGearSec = {};
     this.crossChainSeconds = 0;
     this.frontShiftCount = 0;
     this.rearShiftCount = 0;
+  }
+
+  /**
+   * Manually swap the active front chainring (e.g. little <-> big ring) to the
+   * closest matching ratio on a different chainring and lock ring continuity
+   * onto it. Does not increment frontShiftCount.
+   */
+  swapFrontRing(
+    timestampMs = Date.now(),
+  ): { estimate: GearEstimate; override: GearOverrideEvent } | null {
+    const previous = this.currentCombo;
+    if (!previous || this.combos.length === 0) {
+      return null;
+    }
+
+    const lastCal = this.lastSample?.calibratedRatio ?? null;
+    const targetLogRatio =
+      lastCal !== null && Number.isFinite(lastCal) && lastCal > 0
+        ? Math.log(lastCal)
+        : previous.logRatio;
+
+    let best: GearCombo | null = null;
+    let bestDist = Infinity;
+    for (const combo of this.combos) {
+      if (combo.front === previous.front) continue;
+      const dist = Math.abs(targetLogRatio - combo.logRatio);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = combo;
+      }
+    }
+    if (!best) {
+      return null;
+    }
+
+    this.currentCombo = best;
+    this.activeFrontRing = best.front;
+    this.pendingShift = null;
+
+    const wheelMm = this.getWheelCircumferenceMm();
+    const measuredWheelCircumferenceMm = Math.round(wheelMm * this.scaleFactor);
+    const override: GearOverrideEvent = {
+      timestampMs,
+      previousFront: previous.front,
+      previousRear: previous.rear,
+      previousLabel: previous.label,
+      previousRatio: previous.ratio,
+      newFront: best.front,
+      newRear: best.rear,
+      newLabel: best.label,
+      newRatio: best.ratio,
+      rawRatio: this.lastSample?.rawRatio ?? null,
+      calibratedRatio: lastCal,
+      developmentM: this.lastSample?.developmentM ?? null,
+      speedMps: this.lastSample?.speedMps ?? null,
+      cadenceRpm: this.lastSample?.cadenceRpm ?? null,
+      powerW: this.lastSample?.powerW ?? null,
+      scaleFactor: this.scaleFactor,
+      measuredWheelCircumferenceMm,
+      reason: 'ring_swap',
+    };
+
+    const estimate: GearEstimate = {
+      valid: lastCal !== null,
+      gateReason: 'ok',
+      developmentM: this.lastSample?.developmentM ?? null,
+      gearRatio: lastCal ?? best.ratio,
+      gearFront: best.front,
+      gearRear: best.rear,
+      gearLabel: best.label,
+      crossChained: best.crossChained,
+      shiftEvent: null,
+      scaleFactor: this.scaleFactor,
+      measuredWheelCircumferenceMm,
+      stats: this.getStats(),
+    };
+
+    return { estimate, override };
   }
 
   getWheelCircumferenceMm(): number {
@@ -401,6 +510,14 @@ export class GearEstimator {
     const rawRatio = developmentM / wheelM;
     const calibratedRatio = rawRatio / this.scaleFactor;
     const logCalRatio = Math.log(calibratedRatio);
+    this.lastSample = {
+      speedMps,
+      cadenceRpm,
+      powerW,
+      developmentM,
+      rawRatio,
+      calibratedRatio,
+    };
 
     // Check for shift candidate via cadence step with near-continuous speed
     let shiftEvent: ShiftEventType | null = null;

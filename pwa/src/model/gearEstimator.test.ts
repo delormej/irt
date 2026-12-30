@@ -245,4 +245,65 @@ describe('GearEstimator', () => {
     expect(matchedGated / totalGated).toBeGreaterThanOrEqual(0.95);
     expect(detectedShifts / totalShifts).toBeGreaterThanOrEqual(0.9);
   });
+
+  it('swaps between opposite chainrings to closest ratio, stays locked, and emits override metadata', () => {
+    const est = new GearEstimator(CONFIG_50_34_11_32);
+    // 50x16 = 3.125 vs 34x11 = 3.091 (very close overlapping ratios!)
+    const speed = speedForGear(50, 16, 90, 2105);
+
+    for (let i = 0; i < 6; i++) {
+      est.update({ timestampMs: i * 1000, speedMps: speed, cadenceRpm: 90, powerW: 200 });
+    }
+
+    const swapped = est.swapFrontRing(7000);
+    expect(swapped).not.toBeNull();
+    expect(swapped!.estimate.gearFront).toBe(34);
+    expect(swapped!.estimate.gearRear).toBe(11);
+    expect(swapped!.estimate.gearLabel).toBe('34×11');
+    expect(swapped!.estimate.crossChained).toBe(true);
+    expect(swapped!.estimate.stats.frontShiftCount).toBe(0);
+    expect(swapped!.estimate.stats.rearShiftCount).toBe(0);
+    expect(swapped!.override).toMatchObject({
+      timestampMs: 7000,
+      previousFront: 50,
+      previousRear: 16,
+      previousLabel: '50×16',
+      newFront: 34,
+      newRear: 11,
+      newLabel: '34×11',
+      reason: 'ring_swap',
+      cadenceRpm: 90,
+      powerW: 200,
+    });
+    expect(swapped!.override.rawRatio).toBeCloseTo(50 / 16, 2);
+
+    // Next steady sample at the exact same ambiguous ratio should stay locked on 34x11
+    const next = est.update({ timestampMs: 8000, speedMps: speed, cadenceRpm: 90, powerW: 200 });
+    expect(next.gearFront).toBe(34);
+    expect(next.gearRear).toBe(11);
+
+    // Tapping again swaps right back to 50x16
+    const swappedBack = est.swapFrontRing(9000);
+    expect(swappedBack).not.toBeNull();
+    expect(swappedBack!.estimate.gearFront).toBe(50);
+    expect(swappedBack!.estimate.gearRear).toBe(16);
+    expect(swappedBack!.estimate.gearLabel).toBe('50×16');
+    expect(swappedBack!.estimate.stats.frontShiftCount).toBe(0);
+  });
+
+  it('returns null from swapFrontRing when no gear is locked or drivetrain is 1x', () => {
+    const fresh = new GearEstimator(CONFIG_50_34_11_32);
+    expect(fresh.swapFrontRing(1000)).toBeNull();
+
+    const oneBy = new GearEstimator({
+      chainrings: [42],
+      cassette: [11, 13, 15, 17, 19, 21, 24, 28, 32, 36],
+      wheelCircumferenceMm: 2105,
+    });
+    const speed = speedForGear(42, 17, 85, 2105);
+    for (let i = 0; i < 4; i++) {
+      oneBy.update({ timestampMs: i * 1000, speedMps: speed, cadenceRpm: 85, powerW: 180 });
+    }
+    expect(oneBy.swapFrontRing(5000)).toBeNull();
+  });
 });

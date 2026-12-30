@@ -335,6 +335,31 @@ export function App() {
         });
       }
     },
+    onGearOverride: (override) => {
+      if (trainer.recording) {
+        trainer.recordMarker('gear_ring_swap', {
+          reason: override.reason,
+          previous_front: override.previousFront,
+          previous_rear: override.previousRear,
+          previous_label: override.previousLabel,
+          previous_ratio: Number(override.previousRatio.toFixed(4)),
+          gear_front: override.newFront,
+          gear_rear: override.newRear,
+          gear_label: override.newLabel,
+          gear_ratio: Number(override.newRatio.toFixed(4)),
+          raw_ratio: override.rawRatio !== null ? Number(override.rawRatio.toFixed(4)) : null,
+          calibrated_ratio:
+            override.calibratedRatio !== null ? Number(override.calibratedRatio.toFixed(4)) : null,
+          development_m:
+            override.developmentM !== null ? Number(override.developmentM.toFixed(3)) : null,
+          speed_mps: override.speedMps !== null ? Number(override.speedMps.toFixed(3)) : null,
+          cadence_rpm: override.cadenceRpm,
+          power_w: override.powerW,
+          scale_factor: Number(override.scaleFactor.toFixed(5)),
+          measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
+        });
+      }
+    },
   });
   const [activeTab, setActiveTab] = useState<NavTab>('bench');
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
@@ -1441,6 +1466,7 @@ export function App() {
     gearEstimate: gear.gearEstimate,
     gearCanExportCsv: gear.csvSampleCount > 0,
     onExportGearCsv: gear.exportGearCsv,
+    onSwapGearRing: gear.swapFrontRing,
   };
 
   const isCalibrationLabAlwaysShown = isBleMode && !caps.canMoveServo && !caps.canSkipWarmup;
