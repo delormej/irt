@@ -1,9 +1,51 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.4 down to 1.15.6 (newest first)
+Releases covered: 2.9.5 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.9.5  (2026-12-30)  [BLE Scan-Response Device ID & PWA DIS Refresh]
+--------------------------------------------------------------------------------
+Added
+  - Unique BLE advertising name using `ANT_DEVICE_NUMBER` so multiple rollers
+    in range can be distinguished in BLE pickers:
+      * `ble_ant.c` (`gap_params_init`): formats GAP device name as
+        `"E-Motion <ANT_DEVICE_NUMBER>"` (e.g., `E-Motion 12345`, max 14 chars /
+        15 B with NUL) using `sprintf` (already linked in
+        `ble_dis_service_init`, saving 100 B flash vs `snprintf`).
+      * `ble_ant.c` (`advertising_set_data`): keeps primary `advdata` at
+        `24/31 B` (FTMS-only) or `26/31 B` (with CPS) using
+        `BLE_ADVDATA_SHORT_NAME` (`"E-Motion"`) for single-packet passive
+        discovery, and places `BLE_ADVDATA_FULL_NAME`
+        (`"E-Motion <ANT_DEVICE_NUMBER>"`, `<= 16/31 B`) in `SCAN_RSP` whenever
+        `BLE_NUS_ENABLED` is not set. Existing Web Bluetooth
+        `namePrefix: 'E-Motion'` filter matches both.
+  - PWA BLE "Read All from Device" now refreshes Device Information Service
+    (`0x180A`, including serial number):
+      * `webBluetoothFtms.ts`: added `refreshDisInfo()` to re-read DIS on demand
+        when connected.
+      * `useBleFtmsDevice.ts`: `readAllCalibration()` now calls
+        `refreshDisInfo()` before requesting Admin BLE pages and updates
+        `disInfo`, `productInfo`, and `manufacturerInfo`.
+      * `App.tsx`: guarded both Serial metric readouts so a missing/`0`
+        `serialNumber` displays `—` instead of `0`.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_5`):
+      * `.bin`: `52,492 B` (`+140 B` vs `2.9.4`'s `52,352 B`; `69,364 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,995 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_5.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `736 B` in container
+        toolchain (`0 B` delta vs `2.9.4` baseline; `__HeapLimit=0x200034a0`,
+        `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `209/209` firmware CuTest passing; clean debug build
+    passing, clean release restored in `_build/`. PWA: `28/28` test files
+    (`439/439` tests) passing and production build clean.
+  - Live hardware smoke test: skipped (no physical roller hardware attached in
+    this environment).
 
 --------------------------------------------------------------------------------
 Version 2.9.4  (2026-12-30)  [ROM-Only v_pk0 Cleanup & Page 0xF5 Simplification]

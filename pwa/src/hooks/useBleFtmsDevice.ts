@@ -1698,8 +1698,26 @@ export function useBleFtmsDevice() {
     inFlightCommandsRef.current += 1;
     setError(null);
     setBusy(true);
-    setStatusMessage('Reading calibration & settings via IRT Admin BLE…');
+    setStatusMessage('Reading device info & calibration via BLE…');
     try {
+      try {
+        const refreshed = await client.refreshDisInfo();
+        if (clientRef.current !== client || !client.connected) return;
+        disInfoRef.current = refreshed;
+        setDisInfo(refreshed);
+        const prod = mapDisToProductInfo(refreshed);
+        const mfg = mapDisToManufacturerInfo(refreshed);
+        if (prod) {
+          productInfoRef.current = prod;
+          setProductInfo(prod);
+        }
+        if (mfg) {
+          manufacturerInfoRef.current = mfg;
+          setManufacturerInfo(mfg);
+        }
+      } catch {
+        // DIS refresh failures are non-fatal
+      }
       const pages = [
         AntPage.BATTERY_STATUS,
         AntPage.IRT_SETTINGS,

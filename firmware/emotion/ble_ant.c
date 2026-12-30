@@ -41,9 +41,10 @@
 #include "app_util.h"
 #include "debug.h"
 
-/* Ensure DEVICE_NAME fits in 31-byte advdata alongside Flags (3 B),
- * up to 2x 16-bit Complete UUIDs (FTMS + optional CPS, 6 B), and 7-byte FTMS
- * Service Data (24/31 B FTMS-only, 26/31 B with CPS for 8-char name). */
+/* Ensure DEVICE_NAME fits as Short Local Name in 31-byte advdata alongside
+ * Flags (3 B), up to 2x 16-bit Complete UUIDs (FTMS + optional CPS, 6 B), and
+ * 7-byte FTMS Service Data (24/31 B FTMS-only, 26/31 B with CPS for 8-char
+ * prefix). Full name ("E-Motion <ANT_DEVICE_NUMBER>") goes in SCAN_RSP. */
 STATIC_ASSERT(sizeof(DEVICE_NAME) - 1u <= 13u);
 STATIC_ASSERT(BLE_FTMS_SPIN_DOWN_TARGET_MMPS == CALIBRATION_TARGET_SPEED_MMPS);
 
@@ -194,11 +195,14 @@ static void gap_params_init(void) {
 	uint32_t err_code;
 	ble_gap_conn_params_t gap_conn_params;
 	ble_gap_conn_sec_mode_t sec_mode;
+	char device_name[16]; /* "E-Motion 65535" + NUL = 15 bytes max */
 
 	BLE_GAP_CONN_SEC_MODE_SET_OPEN(&sec_mode);
 
+	sprintf(device_name, "%s %u",
+			DEVICE_NAME, (unsigned int)ANT_DEVICE_NUMBER);
 	err_code = sd_ble_gap_device_name_set(&sec_mode,
-			(uint8_t const*) DEVICE_NAME, strlen(DEVICE_NAME));
+			(uint8_t const*) device_name, strlen(device_name));
 	APP_ERROR_CHECK(err_code);
 
 	err_code = sd_ble_gap_appearance_set(BLE_APPEARANCE_GENERIC_CYCLING);
@@ -218,17 +222,21 @@ static void gap_params_init(void) {
 	APP_ERROR_CHECK(err_code);
 }
 
-/**@brief Encode and install BLE advertising (and optional NUS scan response) data.
+/**@brief Encode and install BLE advertising and scan response data.
  *
- * @details Advertises Complete Local Name, Flags, Complete 16-bit Service UUIDs
- *          (FTMS 0x1826 first, optional CPS 0x1818 second when enabled & registered),
- *          and FTMS Indoor Bike Service Data (24 B FTMS-only / 26 B with CPS) so
- *          passive scanners discover the roller in a single advertisement without
- *          requiring a SCAN_REQ/SCAN_RSP round-trip.
+ * @details Primary advdata carries Short Local Name ("E-Motion"), Flags,
+ *          Complete 16-bit Service UUIDs (FTMS 0x1826 first, optional CPS
+ *          0x1818 second when enabled & registered), and FTMS Indoor Bike
+ *          Service Data (24 B FTMS-only / 26 B with CPS) so passive scanners
+ *          still discover the roller in a single packet.
+ *          When BLE_NUS_ENABLED is not set, SCAN_RSP carries the Complete
+ *          Local Name ("E-Motion <ANT_DEVICE_NUMBER>", <= 16/31 B) so active
+ *          scanners/pickers can distinguish multiple rollers in range.
  */
 static void advertising_set_data(bool check_err) {
 	uint32_t err_code;
 	ble_advdata_t advdata;
+	ble_advdata_t scanrsp;
 	ble_advdata_t * p_scanrsp = NULL;
 	uint8_t flags = BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE;
 	uint8_t ftms_service_data[BLE_FTMS_ADV_SERVICE_DATA_LEN] = {
@@ -249,7 +257,8 @@ static void advertising_set_data(bool check_err) {
 	ftms_sd.data.p_data  = ftms_service_data;
 
 	memset(&advdata, 0, sizeof(advdata));
-	advdata.name_type = BLE_ADVDATA_FULL_NAME;
+	advdata.name_type = BLE_ADVDATA_SHORT_NAME;
+	advdata.short_name_len = sizeof(DEVICE_NAME) - 1u;
 	advdata.include_appearance = false;
 	advdata.flags.size = sizeof(flags);
 	advdata.flags.p_data = &flags;
@@ -258,12 +267,14 @@ static void advertising_set_data(bool check_err) {
 	advdata.service_data_count = 1;
 	advdata.p_service_data_array = &ftms_sd;
 
-#if defined(BLE_NUS_ENABLED)
-	ble_advdata_t scanrsp;
-	ble_uuid_t nus_uuid = { BLE_UUID_NUS_SERVICE, m_nus.uuid_type };
 	memset(&scanrsp, 0, sizeof(scanrsp));
+#if defined(BLE_NUS_ENABLED)
+	ble_uuid_t nus_uuid = { BLE_UUID_NUS_SERVICE, m_nus.uuid_type };
 	scanrsp.uuids_complete.uuid_cnt = 1;
 	scanrsp.uuids_complete.p_uuids  = &nus_uuid;
+	p_scanrsp = &scanrsp;
+#else
+	scanrsp.name_type = BLE_ADVDATA_FULL_NAME;
 	p_scanrsp = &scanrsp;
 #endif
 

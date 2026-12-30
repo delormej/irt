@@ -3150,7 +3150,7 @@ export function App() {
                   <div className="md-metric">
                     <div className="md-metric-label">Serial</div>
                     <div className="md-metric-value">
-                      {trainer.productInfo ? trainer.productInfo.serialNumber : '—'}
+                      {trainer.productInfo?.serialNumber ? trainer.productInfo.serialNumber : '—'}
                     </div>
                   </div>
                   <div className="md-metric">
@@ -4300,7 +4300,7 @@ export function App() {
                   <div className="md-metric">
                     <div className="md-metric-label">Serial</div>
                     <div className="md-metric-value">
-                      {trainer.productInfo ? trainer.productInfo.serialNumber : '—'}
+                      {trainer.productInfo?.serialNumber ? trainer.productInfo.serialNumber : '—'}
                     </div>
                   </div>
                   <div className="md-metric">
