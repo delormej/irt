@@ -1,12 +1,75 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.5 down to 1.15.6 (newest first)
+Releases covered: 2.9.6 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
 
 --------------------------------------------------------------------------------
-Version 2.9.5  (2026-12-30)  [BLE Scan-Response Device ID & PWA DIS Refresh]
+Version 2.9.6  (2026-12-30)  [Fix S310 Duplicate-Name Boot Fault, PWA Temp-Unpair & Gear Lock]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed critical S310 v2.0.1 boot-fault in `v2.9.5` (unpublished; caught by
+    live hardware smoke test before GitHub Release):
+      * `ble_ant.c` (`advertising_set_data()`): `v2.9.5` set both
+        `advdata.name_type = BLE_ADVDATA_SHORT_NAME` and
+        `scanrsp.name_type = BLE_ADVDATA_FULL_NAME`. S310
+        `sd_ble_gap_adv_data_set()` forbids duplicating Local Name across
+        advertising data and scan response and returns `NRF_ERROR_INVALID_DATA`,
+        triggering `APP_ERROR_CHECK` on boot (3 rapid faults -> `v2.9.3` loop
+        breaker `SYSTEMOFF`).
+      * Standard builds (`BLE_NUS_ENABLED` unset) now set
+        `advdata.name_type = BLE_ADVDATA_NO_NAME` (`14/31 B` FTMS-only,
+        `16/31 B` with CPS) and `scanrsp.name_type = BLE_ADVDATA_FULL_NAME`
+        (`"E-Motion <ANT_DEVICE_NUMBER>"`, `<= 16/31 B`). `BLE_NUS_ENABLED`
+        builds keep `BLE_ADVDATA_SHORT_NAME` in `advdata` and `NUS` UUID only
+        in `SCAN_RSP`.
+  - PWA temporary PM unpair UX & Page `0xF3` safety (`App.tsx`,
+    `settingsValidation.ts`):
+      * Moved & renamed `Unpair (RAM)` to **Unpair temporarily** beside the
+        `Roller ANT+ PM` status chip with a 1-click **Re-pair / Restore**
+        button; preserves current roller adjust/smoothing values on click.
+      * Added `resolvePowerAdjustWrite()` so editing adjust/average/smoothing
+        and clicking **Write 0xF3 (Keep Unpaired)** while temporarily unpaired
+        forces `0xFFFF` + `persist: false` (never re-pairs or overwrites saved
+        flash PM ID), plus a warning when writing a target ID while disconnected.
+  - PWA Phase 19A `GearEstimator` ring-lock & shift accuracy
+    (`gearEstimator.ts`):
+      * Raised `frontSwitchLogPenalty` (`0.025 -> 0.06`), scaled
+        `frontJumpLogThreshold` to `72%` of the configured chainring ratio step
+        (`0.278` for `50/34`, preventing 2-cog rear shifts from flipping rings),
+        added cross-chain tie-breaking on large jumps, suppressed same-gear
+        false `shift_event` triggers, cleared stale shift baselines on
+        dropouts/gaps, and added 2-sample post-coast resume confirmation
+        (verified `6,042/6,042` gated seconds on `50T` across Dec 30 104-min
+        ride replay).
+  - Updated `smoke_test_roller.py` with explicit ANT+ tracking-lock waits and
+    documented Dec 30 ride analysis, Phase 22 RF link budget spike, and
+    Phase 23 deferred `C3` kernel in `plans/`.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_6`):
+      * `.bin`: `52,472 B` (`-20 B` vs `2.9.5`'s `52,492 B`; `69,384 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,975 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_6.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `736 B` (`0 B` delta vs
+        `2.9.5` container build; `__HeapLimit=0x200034a0`,
+        `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `209/209` firmware CuTest passing; clean debug build
+    passing, clean release restored in `_build/`. CLI: `79/79` pytest passing.
+    PWA: `28/28` test files (`443/443` tests) passing and production build
+    clean.
+  - Live hardware smoke test: PASS on roller `#5680` (`CE:77:86:CE:D0:FD`) —
+    flashed `IRT_V2_REV_A1_C_2_9_6.zip` (`CRC16=0xD2AC`), ANT+ `0x51 = 2.9.6`,
+    `0xF4` clean (`boot=1 reason=0x10 err=0x0000`), BLE advertising
+    `name='E-Motion 5680'` (`SCAN_RSP`) + `0x1826` (`svc_data=01 20 00`), BLE
+    DIS `0x2A26 = 2.9.6`, FTMS 10A/10C, Admin 10D, buttonless `0xF0:0x64` DFU
+    (`dt=179 ms`) + clean re-flash, simultaneous ANT+ coexistence, and
+    post-reflash `0xF4` clean (`boot=2 reason=0x04 err=0x0000 up=9s`).
+
+--------------------------------------------------------------------------------
+Version 2.9.5  (2026-12-30)  [BLE Scan-Response Device ID & PWA DIS Refresh]  (UNPUBLISHED — superseded by 2.9.6)
 --------------------------------------------------------------------------------
 Added
   - Unique BLE advertising name using `ANT_DEVICE_NUMBER` so multiple rollers

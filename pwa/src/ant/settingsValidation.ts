@@ -276,3 +276,44 @@ export function validateDraftingFactor(raw: string): string | null {
     max: 1,
   });
 }
+
+export type PmPairingMode = 'auto' | 'specific' | 'disabled';
+
+export interface PowerAdjustWriteResolution {
+  powerMeterId: number;
+  persist: boolean;
+  keptTemporarilyUnpaired: boolean;
+}
+
+/**
+ * Resolves the Page 0xF3 powerMeterId and persist flag when saving adjust/smoothing settings.
+ *
+ * While the roller's external PM is temporarily unpaired (`tempUnpairedPmId !== null`) and
+ * the mode stays `disabled`, keep `powerMeterId = 0xFFFF` and force `persist = false` so
+ * editing adjust/average/smoothing never silently re-pairs the saved PM and never overwrites
+ * the saved pairing in flash when "Persist to Flash" is checked.
+ *
+ * Switching explicitly to `specific` or `auto` exits temporary-unpair mode and honors `persistSettings`.
+ */
+export function resolvePowerAdjustWrite(params: {
+  pmMode: PmPairingMode;
+  pmIdInput: string;
+  persistSettings: boolean;
+  tempUnpairedPmId: number | null;
+}): PowerAdjustWriteResolution {
+  const { pmMode, pmIdInput, persistSettings, tempUnpairedPmId } = params;
+  if (tempUnpairedPmId !== null && pmMode === 'disabled') {
+    return {
+      powerMeterId: 0xffff,
+      persist: false,
+      keptTemporarilyUnpaired: true,
+    };
+  }
+  const powerMeterId =
+    pmMode === 'auto' ? 0 : pmMode === 'disabled' ? 0xffff : Number(pmIdInput);
+  return {
+    powerMeterId,
+    persist: persistSettings,
+    keptTemporarilyUnpaired: false,
+  };
+}

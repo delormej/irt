@@ -18,6 +18,7 @@ import asyncio
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -63,6 +64,11 @@ ADMIN_ALLOWLIST_PAGES = (0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5)
 def ok(label: str, detail: str = "") -> None:
     suffix = f" ({detail})" if detail else ""
     print(f"  [PASS] {label}{suffix}")
+
+
+def wait_for_event(event: threading.Event, timeout_s: float, description: str) -> None:
+    if not event.wait(timeout=timeout_s):
+        raise TimeoutError(f"Timed out after {timeout_s:.1f}s waiting for {description}")
 
 
 def clear_bluez_cache(address: str, skip: bool) -> None:
@@ -121,8 +127,9 @@ async def flash_firmware(
     pkg = load_dfu_package(pkg_path)
     if use_ant_reboot:
         print(f"Rebooting roller (device_id={device_id}) into DFU via ANT+...")
-        with IrtFecClient(device_id=device_id) as client:
-            time.sleep(0.8)
+        ant_locked = threading.Event()
+        with IrtFecClient(device_id=device_id, on_page=lambda _: ant_locked.set()) as client:
+            wait_for_event(ant_locked, 6.0, "ANT+ FE-C tracking lock before DFU reboot")
             client.send_acknowledged(encode_irt_specific_command(IRT_CMD_SET_DFU))
         time.sleep(2.0)
     if address:
@@ -418,19 +425,27 @@ def main() -> int:
         try:
             if not args.no_ant:
                 print(f"\n=== ANT+ Baseline & Coexistence (device_id={args.device_id}) ===")
-                ant_client = IrtFecClient(
-                    device_id=args.device_id,
-                    on_page=lambda d: (
-                        ant_counts.__setitem__(d[0], ant_counts.get(d[0], 0) + 1),
-                        ant_pages.__setitem__(d[0], d),
-                    ),
-                )
+                ant_locked = threading.Event()
+                ant_got_51 = threading.Event()
+                ant_got_f4 = threading.Event()
+
+                def _on_ant_page(d: list[int]) -> None:
+                    ant_locked.set()
+                    ant_counts[d[0]] = ant_counts.get(d[0], 0) + 1
+                    ant_pages[d[0]] = d
+                    if d[0] == PAGE_PRODUCT_INFO:
+                        ant_got_51.set()
+                    elif d[0] == PAGE_IRT_DIAGNOSTICS:
+                        ant_got_f4.set()
+
+                ant_client = IrtFecClient(device_id=args.device_id, on_page=_on_ant_page)
                 ant_client.open()
-                time.sleep(1.5)
+                wait_for_event(ant_locked, 6.0, "ANT+ FE-C tracking lock")
                 for pg in (PAGE_IRT_DIAGNOSTICS, PAGE_PRODUCT_INFO):
                     ant_client.send_acknowledged([0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, pg, 0x01])
                     time.sleep(0.6)
-                time.sleep(0.5)
+                wait_for_event(ant_got_f4, 3.0, "ANT+ 0xF4 boot diagnostics")
+                wait_for_event(ant_got_51, 3.0, "ANT+ 0x51 product info")
                 assert PAGE_PRODUCT_INFO in ant_pages, "No ANT+ 0x51 product info received"
                 assert PAGE_IRT_DIAGNOSTICS in ant_pages, "No ANT+ 0xF4 boot diagnostics received"
                 ant_fw = decode_51_fw(ant_pages[PAGE_PRODUCT_INFO])
@@ -463,10 +478,20 @@ def main() -> int:
             ok("ANT+ stayed active throughout BLE suite", str({f"0x{k:02X}": v for k, v in sorted(ant_counts.items())}))
 
         if args.test_dfu_trigger and not args.no_ant:
-            with IrtFecClient(device_id=args.device_id, on_page=lambda d: ant_pages.__setitem__(d[0], d)) as c:
-                time.sleep(1.2)
+            ant_pages.pop(PAGE_IRT_DIAGNOSTICS, None)
+            post_locked = threading.Event()
+            post_got_f4 = threading.Event()
+
+            def _on_post_page(d: list[int]) -> None:
+                post_locked.set()
+                ant_pages[d[0]] = d
+                if d[0] == PAGE_IRT_DIAGNOSTICS:
+                    post_got_f4.set()
+
+            with IrtFecClient(device_id=args.device_id, on_page=_on_post_page) as c:
+                wait_for_event(post_locked, 6.0, "post-DFU ANT+ FE-C tracking lock")
                 c.send_acknowledged([0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, PAGE_IRT_DIAGNOSTICS, 0x01])
-                time.sleep(0.8)
+                wait_for_event(post_got_f4, 3.0, "post-DFU ANT+ 0xF4 boot diagnostics")
             bc, reason, err, line, up = decode_f4(ant_pages[PAGE_IRT_DIAGNOSTICS])
             assert err == 0, f"Post-DFU 0xF4 last_err=0x{err:04X} line={line}"
             ok("Post-reflash ANT+ 0xF4 clean", f"boot={bc} reason=0x{reason:02X} err=0x0000 up={up}s")

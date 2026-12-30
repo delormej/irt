@@ -306,4 +306,106 @@ describe('GearEstimator', () => {
     }
     expect(oneBy.swapFrontRing(5000)).toBeNull();
   });
+
+  it('does not falsely flip chainrings on overlapping ratios (50x18 vs 34x12, 50x16 vs 34x11) or 2-cog rear shifts', () => {
+    const est = new GearEstimator(CONFIG_50_34_11_32);
+    // Lock onto 50x16 (3.125)
+    const s5016 = speedForGear(50, 16, 88, 2105);
+    for (let i = 0; i < 6; i++) {
+      est.update({ timestampMs: i * 1000, speedMps: s5016, cadenceRpm: 88, powerW: 240 });
+    }
+
+    // Wobble ratio slightly toward 34x11 (3.091) — must remain 50x16 with zero shifts
+    const wobbleNear3411 = speedForGear(34, 11, 88, 2105);
+    for (let i = 6; i < 12; i++) {
+      const r = est.update({
+        timestampMs: i * 1000,
+        speedMps: wobbleNear3411,
+        cadenceRpm: 88,
+        powerW: 240,
+      });
+      expect(r.gearLabel).toBe('50×16');
+      expect(r.shiftEvent).toBeNull();
+    }
+
+    // 2-cog rear shift from 50x16 (3.125) -> 50x20 (2.500, dLog = 0.223) with slight -2% ratio drift
+    // near 34x14 (2.429): must stay on the 50T ring as a rear shift, NOT flip to 34x14
+    const cad20 = (s5016 * 60) / (2.46 * 2.105); // slightly below 2.500, closer to 34x14 without ring continuity
+    const t1 = est.update({ timestampMs: 13000, speedMps: s5016, cadenceRpm: cad20, powerW: 230 });
+    const t2 = est.update({ timestampMs: 14000, speedMps: s5016, cadenceRpm: cad20, powerW: 230 });
+    expect(t1.shiftEvent ?? t2.shiftEvent).toBe('rear');
+    expect(t2.gearFront).toBe(50);
+    expect(t2.gearRear).toBe(20);
+
+    // Shift to 50x18 (2.778) and wobble ratio near 34x12 (2.833): must stay 50x18
+    const s5018 = speedForGear(50, 18, 90, 2105);
+    for (let i = 15; i < 20; i++) {
+      est.update({ timestampMs: i * 1000, speedMps: s5018, cadenceRpm: 90, powerW: 200 });
+    }
+    const near3412 = speedForGear(34, 12, 90, 2105);
+    for (let i = 20; i < 25; i++) {
+      const r = est.update({ timestampMs: i * 1000, speedMps: near3412, cadenceRpm: 90, powerW: 200 });
+      expect(r.gearFront).toBe(50);
+      expect(r.gearRear).toBe(18);
+    }
+    expect(est.getStats().frontShiftCount).toBe(0);
+  });
+
+  it('suppresses false shift events on same-gear cadence wobble and after dropouts or long gaps', () => {
+    const est = new GearEstimator(CONFIG_50_34_11_32);
+    const speed90 = speedForGear(50, 16, 90, 2105);
+    for (let i = 0; i < 6; i++) {
+      est.update({ timestampMs: i * 1000, speedMps: speed90, cadenceRpm: 90, powerW: 220 });
+    }
+
+    // 5.5% cadence dip with matching ~4% speed drop (still clearly 50x16 -> ratio unchanged!)
+    const speed85 = speedForGear(50, 16, 85, 2105);
+    const w1 = est.update({ timestampMs: 7000, speedMps: speed85, cadenceRpm: 85, powerW: 220 });
+    const w2 = est.update({ timestampMs: 8000, speedMps: speed85, cadenceRpm: 85, powerW: 220 });
+    expect(w1.shiftEvent).toBeNull();
+    expect(w2.shiftEvent).toBeNull();
+    expect(w2.gearLabel).toBe('50×16');
+
+    // Cadence dropout followed by resume at different cadence -> baseline was cleared, zero false shift
+    est.update({ timestampMs: 9000, speedMps: speed85, cadenceRpm: null, powerW: 220 });
+    const r1 = est.update({ timestampMs: 10000, speedMps: speed85, cadenceRpm: 75, powerW: 220 });
+    const r2 = est.update({ timestampMs: 11000, speedMps: speed85, cadenceRpm: 75, powerW: 220 });
+    expect(r1.shiftEvent).toBeNull();
+    expect(r2.shiftEvent).toBeNull();
+
+    // Long >= 5s timestamp gap -> baseline cleared, zero false shift on resume
+    const g1 = est.update({ timestampMs: 20000, speedMps: speed85, cadenceRpm: 95, powerW: 220 });
+    const g2 = est.update({ timestampMs: 21000, speedMps: speed85, cadenceRpm: 95, powerW: 220 });
+    expect(g1.shiftEvent).toBeNull();
+    expect(g2.shiftEvent).toBeNull();
+    expect(est.getStats().rearShiftCount).toBe(0);
+    expect(est.getStats().frontShiftCount).toBe(0);
+  });
+
+  it('requires cadence stability confirmation after coasting so a single transient resume sample cannot poison ring lock', () => {
+    const est = new GearEstimator(CONFIG_50_34_11_32);
+    const s5018 = speedForGear(50, 18, 85, 2105);
+    for (let i = 0; i < 6; i++) {
+      est.update({ timestampMs: i * 1000, speedMps: s5018, cadenceRpm: 85, powerW: 180 });
+    }
+    expect(est.update({ timestampMs: 6000, speedMps: s5018, cadenceRpm: 85, powerW: 180 }).gearLabel).toBe('50×18');
+
+    // Brief coasting dip
+    est.update({ timestampMs: 7000, speedMps: s5018 - 1.0, cadenceRpm: 80, powerW: 120 });
+    est.update({ timestampMs: 8000, speedMps: s5018 - 2.4, cadenceRpm: 60, powerW: 70 });
+
+    // Single transient low-cadence resume sample (ratio ~4.3) must NOT overwrite currentCombo
+    const transient = est.update({ timestampMs: 9000, speedMps: 7.34, cadenceRpm: 48, powerW: 80 });
+    expect(transient.valid).toBe(false);
+    expect(transient.gearLabel).toBe('50×18');
+
+    // Cadence ramps back up and settles near 50x18 / 34x12 overlap -> stays locked on 50x18!
+    est.update({ timestampMs: 10000, speedMps: 8.17, cadenceRpm: 72, powerW: 140 });
+    est.update({ timestampMs: 11000, speedMps: 8.40, cadenceRpm: 84, powerW: 180 });
+    est.update({ timestampMs: 12000, speedMps: 8.45, cadenceRpm: 85, powerW: 180 });
+    const resumed = est.update({ timestampMs: 13000, speedMps: 8.45, cadenceRpm: 85, powerW: 180 });
+    expect(resumed.valid).toBe(true);
+    expect(resumed.gearFront).toBe(50);
+    expect(resumed.gearRear).toBe(18);
+  });
 });

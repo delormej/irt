@@ -2,7 +2,7 @@
 
 **Status:** 💡 Idea / Optional *(nice-to-have; not scheduled)*  
 **Target:** `irt_pwa` first; firmware only for later sub-phases  
-**Research:** [Cycling Dynamics, Gear Detection & Shift Signals](../research/cycling-dynamics-and-gear-detection.md)
+**Research:** [Cycling Dynamics, Gear Detection & Shift Signals](../research/cycling-dynamics-and-gear-detection.md) · [Dec 30 Standing Loss (`+24 W`) & 4-Hz Ripple Validation](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)
 
 ---
 
@@ -97,7 +97,8 @@ flowchart LR
 
 ## 6. Sub-Phase 19D — Seated vs Standing
 
-- Features: low-frequency surge/rock energy, cadence drop, power-per-stroke ripple change.
+- Features: low-frequency surge/rock energy (`a_y,rms`), cadence drop, 4-Hz speed jitter (`rms(d2v)`), power-per-stroke ripple change.
+- **Power-modeling & ERG payoff (validated Dec 30):** Standing at `58–69 rpm` (`36–45 Nm`) adds **`+24.0 W` (`+9.6%`)** physical loss upstream of the flywheel (floating-sled damping + lateral tire scrub + forward weight shift) at matched `(speed, servo)` where seated error is `-0.60 W`, and poisons `m_pm_offset_watts` (causing `-13 to -34 W` ERG undershoot for 16–25 s after sitting). Existing 4-Hz `rms(d2v) > 0.20 m/s` already flags standing with `92%` recall / `1.8%` FPR; `19B` Y-axis accel adds direct sled-surge separation from seated low-cadence grinding, Phase 20 RLS `θ` gating, and potential `P_surge(a_y,rms)` modeling ([Dec 30 report](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)).
 - Outputs: live position indicator, time standing, stand count; FIT `rider_position_change` / `time_standing` / `stand_count` mapping.
 - Requires labeled rides from 19B to set thresholds (and validate across riders).
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SERVO_OFFSET_MAX,
   SERVO_OFFSET_MIN_FEC,
+  resolvePowerAdjustWrite,
   validateAdjustSeconds,
   validateAverageSeconds,
   validateBasicPercent,
@@ -174,5 +175,63 @@ describe('settingsValidation', () => {
     expect(validateDraftingFactor('1')).toBeNull();
     expect(validateDraftingFactor('-0.01')).not.toBeNull();
     expect(validateDraftingFactor('1.01')).not.toBeNull();
+  });
+
+  it('keeps Page 0xF3 writes temporarily unpaired (0xFFFF, persist=false) without overwriting flash', () => {
+    // While temporarily unpaired, editing adjust/avg and clicking Write 0xF3 keeps 0xFFFF & persist=false
+    expect(
+      resolvePowerAdjustWrite({
+        pmMode: 'disabled',
+        pmIdInput: '40894',
+        persistSettings: true,
+        tempUnpairedPmId: 40894,
+      }),
+    ).toEqual({
+      powerMeterId: 0xffff,
+      persist: false,
+      keptTemporarilyUnpaired: true,
+    });
+
+    // Explicitly re-selecting Specific ID exits temporary-unpair mode and honors persistSettings
+    expect(
+      resolvePowerAdjustWrite({
+        pmMode: 'specific',
+        pmIdInput: '40894',
+        persistSettings: true,
+        tempUnpairedPmId: 40894,
+      }),
+    ).toEqual({
+      powerMeterId: 40894,
+      persist: true,
+      keptTemporarilyUnpaired: false,
+    });
+
+    // Explicitly choosing Auto-connect exits temporary-unpair mode
+    expect(
+      resolvePowerAdjustWrite({
+        pmMode: 'auto',
+        pmIdInput: '40894',
+        persistSettings: false,
+        tempUnpairedPmId: 40894,
+      }),
+    ).toEqual({
+      powerMeterId: 0,
+      persist: false,
+      keptTemporarilyUnpaired: false,
+    });
+
+    // Permanent disable when NOT in temporary-unpair mode still honors persistSettings=true
+    expect(
+      resolvePowerAdjustWrite({
+        pmMode: 'disabled',
+        pmIdInput: '40894',
+        persistSettings: true,
+        tempUnpairedPmId: null,
+      }),
+    ).toEqual({
+      powerMeterId: 0xffff,
+      persist: true,
+      keptTemporarilyUnpaired: false,
+    });
   });
 });

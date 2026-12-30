@@ -1,7 +1,7 @@
 # Phase 20 — ERG ↔ Power-Meter Model Convergence & Fast Flywheel ERG
 
 **Status:** 📝 Planned · **20.0 logging can start today (no code)** · **Baseline:** `v2.9.0`
-**Research:** [ERG ↔ PM Model Convergence — Research Report](../research/erg-pm-model-convergence.md)
+**Research:** [ERG ↔ PM Model Convergence — Research Report](../research/erg-pm-model-convergence.md) · [Dec 30 `v2.9.2` Validation, `2s` vs `3s` ERG & Standing Loss (`+24 W`)](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)
 **Related:** [Phase 19 (Optional) Cycling Dynamics](phase-19-optional-cycling-dynamics-enhancements.md) (19B capture stream shared with 20.3) · [Flywheel tick HIL simulator assessment](../research/flywheel-tick-hil-simulator-assessment.md)
 
 > [!IMPORTANT]
@@ -221,7 +221,7 @@ Hypotheses and criteria: [research §12](../research/erg-pm-model-convergence.md
 ### 8.1 20.6 — Structured RLS θ + persistence (P2, gate: H3 + H5 pass)
 
 - Replace scalar `m_pm_offset_watts` with θ = `[c0, δF, κ]` (or the φ chosen by A3) in `resistance.c` (new `pm_model.c/.h` module for testability).
-- Same update gates as today, plus lag alignment (τ_PM from A2 as a constant or setting), Huber weighting, directional forgetting, trace clamp, θ bounds, freeze on saturation.
+- Same update gates as today, plus lag alignment (τ_PM from A2 as a constant or setting), **standing/high-surge gate** (Dec 30 data showed `+24 W` standing loss poisons `m_pm_offset_watts` and causes 16–25 s post-standing ERG undershoot; gate via 4-Hz speed jitter `rms(d2v)` and/or `19B` accel `a_y,rms`), Huber weighting, directional forgetting, trace clamp, θ bounds, freeze on saturation.
 - **Use θ in all model paths:** ERG step feed-forward, model path, SIM path, standalone fallback on PM dropout.
 - **Quick win (if H8 passes):** in the PM error path, invert at the current speed `v_now` (or a shorter window) instead of the lagged `v_pm`.
 - **Persistence per PM ID:** store `{pm_id, θ, P-diagonal, n_updates, crc}` for up to 2–4 PMs. **Open decision:** a new pstorage block vs reserved bytes (the user_profile 108 B ABI is fixed). Write rate-limited (e.g. on ride end/pause or every ≥ 10 min while changed > threshold) to protect flash wear.
