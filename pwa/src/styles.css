@@ -5508,7 +5508,7 @@ fieldset.md-field-group:disabled {
 
 
 /* ==========================================================================
-   Cloud Sync & Phase 20 Live Feedback Cards
+   Cloud Console, Sync & Live ERG Feedback Cards
    ========================================================================== */
 
 .md-cloud-form-grid {
@@ -5534,6 +5534,22 @@ fieldset.md-field-group:disabled {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
+}
+
+.md-cloud-compact-val {
+  font-size: 1.05rem;
+}
+
+.md-cloud-tone-ok {
+  color: var(--md-ext-color-on-success-container);
+}
+
+.md-cloud-tone-warn {
+  color: var(--md-ext-color-on-warning-container);
+}
+
+.md-cloud-tone-danger {
+  color: var(--md-sys-color-error);
 }
 
 .md-cloud-rls-strip {
@@ -5617,6 +5633,12 @@ fieldset.md-field-group:disabled {
   border-radius: var(--md-sys-shape-corner-small);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.md-cloud-ride-row.is-selected {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 45%, transparent);
+  border-color: var(--md-sys-color-primary);
 }
 
 .md-cloud-ride-info {
@@ -5645,4 +5667,222 @@ fieldset.md-field-group:disabled {
 .md-cloud-meta-wrap {
   padding-top: 4px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.md-cloud-marker-bar {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.md-cloud-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.md-cloud-chart-wrap {
+  margin-top: 12px;
+  padding: 10px 12px 6px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.md-cloud-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.md-cloud-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.md-cloud-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.md-cloud-legend-swatch.primary {
+  background: var(--md-sys-color-primary);
+}
+
+.md-cloud-legend-swatch.secondary {
+  background: var(--md-sys-color-tertiary);
+}
+
+.md-cloud-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.md-cloud-chart-grid {
+  stroke: var(--md-sys-color-outline-variant);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+
+.md-cloud-chart-axis {
+  font-family: var(--md-ref-typeface-mono);
+  font-size: 11px;
+  fill: var(--md-sys-color-on-surface-variant);
+}
+
+.md-cloud-chart-axis.primary {
+  fill: var(--md-sys-color-primary);
+}
+
+.md-cloud-chart-axis.secondary {
+  fill: var(--md-sys-color-tertiary);
+}
+
+.md-cloud-chart-line {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.md-cloud-chart-line.primary {
+  stroke: var(--md-sys-color-primary);
+}
+
+.md-cloud-chart-line.secondary {
+  stroke: var(--md-sys-color-tertiary);
+  stroke-dasharray: 5 3;
+}
+
+.md-cloud-chart-dot {
+  cursor: pointer;
+  stroke: var(--md-sys-color-surface);
+  stroke-width: 1.5;
+}
+
+.md-cloud-chart-dot.primary {
+  fill: var(--md-sys-color-primary);
+}
+
+.md-cloud-chart-dot.secondary {
+  fill: var(--md-sys-color-tertiary);
+}
+
+.md-cloud-chart-dot.selected {
+  stroke-width: 2.5;
+}
+
+.md-cloud-inspector {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.md-cloud-inspector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.md-cloud-inspector-header h3 {
+  margin: 0;
+  font-size: 1.02rem;
+}
+
+.md-cloud-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.md-cloud-zone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.md-cloud-zone-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 70px;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.84rem;
+}
+
+.md-cloud-zone-label {
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+}
+
+.md-cloud-zone-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-highest);
+  overflow: hidden;
+}
+
+.md-cloud-zone-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary);
+}
+
+.md-cloud-zone-fill.tone-ok {
+  background: var(--md-ext-color-success, var(--md-sys-color-primary));
+}
+
+.md-cloud-zone-fill.tone-warn {
+  background: var(--md-ext-color-warning, var(--md-sys-color-tertiary));
+}
+
+.md-cloud-zone-fill.tone-danger {
+  background: var(--md-sys-color-error);
+}
+
+.md-cloud-zone-val {
+  text-align: right;
+  font-size: 0.82rem;
+}
+
+.md-cloud-table-wrap {
+  overflow-x: auto;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.md-cloud-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+}
+
+.md-cloud-table th,
+.md-cloud-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  white-space: nowrap;
+}
+
+.md-cloud-table thead th {
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  background: var(--md-sys-color-surface-container);
+}
+
+.md-cloud-table tbody tr:last-child td {
+  border-bottom: none;
 }

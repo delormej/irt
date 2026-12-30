@@ -1,7 +1,7 @@
 /**
  * React hook orchestrating Shared Bearer API Token config, verification,
- * automatic ride streaming, live Phase 20 feedback snapshots, recent rides,
- * and Phase 12 calibration analysis.
+ * automatic ride streaming, live ERG feedback snapshots, recent rides,
+ * fleet analytics, and hosted calibration analysis.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +20,7 @@ import type {
   CalibrationMode,
   CloudConfig,
   CloudStreamStatus,
+  FleetAnalyticsResponse,
   LiveAnalysisSnapshot,
   MagnetTypeLiteral,
   RideManifest,
@@ -71,6 +72,13 @@ export function useCloudStream({
   const [lastSummary, setLastSummary] = useState<RideSummaryReport | null>(null);
   const [recentRides, setRecentRides] = useState<RideManifest[]>([]);
   const [loadingRides, setLoadingRides] = useState(false);
+  const [fleetAnalytics, setFleetAnalytics] = useState<FleetAnalyticsResponse | null>(null);
+  const [loadingFleet, setLoadingFleet] = useState(false);
+  const [selectedRideId, setSelectedRideId] = useState<string | null>(null);
+  const [selectedRideSummary, setSelectedRideSummary] = useState<RideSummaryReport | null>(null);
+  const [selectedRideLive, setSelectedRideLive] = useState<LiveAnalysisSnapshot | null>(null);
+  const [loadingRideDetail, setLoadingRideDetail] = useState(false);
+  const [rideDetailError, setRideDetailError] = useState<string | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [calBusy, setCalBusy] = useState(false);
   const [calResult, setCalResult] = useState<CalibrationAnalyzeResponse | null>(null);
@@ -172,13 +180,36 @@ export function useCloudStream({
     [updateConfig],
   );
 
+  const refreshFleetAnalytics = useCallback(async () => {
+    if (!configRef.current.apiUrl.trim() || !configRef.current.apiToken.trim()) return;
+    setLoadingFleet(true);
+    try {
+      const res = await getClient().getFleetAnalytics(25);
+      setFleetAnalytics(res);
+    } catch {
+      // Keep existing fleet snapshot on transient errors; surface errors via ride refresh
+    } finally {
+      setLoadingFleet(false);
+    }
+  }, [getClient]);
+
   const refreshRides = useCallback(async () => {
     if (!configRef.current.apiUrl.trim() || !configRef.current.apiToken.trim()) return;
     setLoadingRides(true);
     setCloudError(null);
     try {
-      const res = await getClient().listRides(20);
-      setRecentRides(res.rides ?? []);
+      const [ridesRes, fleetRes] = await Promise.allSettled([
+        getClient().listRides(30),
+        getClient().getFleetAnalytics(25),
+      ]);
+      if (ridesRes.status === 'fulfilled') {
+        setRecentRides(ridesRes.value.rides ?? []);
+      } else {
+        throw ridesRes.reason;
+      }
+      if (fleetRes.status === 'fulfilled') {
+        setFleetAnalytics(fleetRes.value);
+      }
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -186,11 +217,53 @@ export function useCloudStream({
     }
   }, [getClient]);
 
+  const selectRide = useCallback(
+    async (rideId: string | null, manifestHint?: RideManifest) => {
+      if (!rideId) {
+        setSelectedRideId(null);
+        setSelectedRideSummary(null);
+        setSelectedRideLive(null);
+        setRideDetailError(null);
+        return;
+      }
+      setSelectedRideId(rideId);
+      setSelectedRideSummary(null);
+      setSelectedRideLive(null);
+      setRideDetailError(null);
+      setLoadingRideDetail(true);
+
+      try {
+        const client = getClient();
+        const preferSummary = manifestHint ? manifestHint.summary_available : true;
+        if (preferSummary) {
+          try {
+            const summary = await client.getRideSummary(rideId);
+            setSelectedRideSummary(summary);
+            return;
+          } catch {
+            // Fall back to live analysis snapshot if summary isn't available yet
+          }
+        }
+        const live = await client.getRideAnalysis(rideId);
+        setSelectedRideLive(live);
+      } catch (err) {
+        setRideDetailError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingRideDetail(false);
+      }
+    },
+    [getClient],
+  );
+
   useEffect(() => {
     if (isConfigured) {
       void refreshRides();
     } else {
       setRecentRides([]);
+      setFleetAnalytics(null);
+      setSelectedRideId(null);
+      setSelectedRideSummary(null);
+      setSelectedRideLive(null);
     }
   }, [isConfigured, refreshRides]);
 
@@ -349,6 +422,11 @@ export function useCloudStream({
     setConfig((prev) => ({ ...fresh, apiUrl: prev.apiUrl }));
     clientRef.current?.setConfig('', '');
     setRecentRides([]);
+    setFleetAnalytics(null);
+    setSelectedRideId(null);
+    setSelectedRideSummary(null);
+    setSelectedRideLive(null);
+    setRideDetailError(null);
     setLatestSnapshot(null);
     setLastSummary(null);
     setCalResult(null);
@@ -455,6 +533,13 @@ export function useCloudStream({
     lastSummary,
     recentRides,
     loadingRides,
+    fleetAnalytics,
+    loadingFleet,
+    selectedRideId,
+    selectedRideSummary,
+    selectedRideLive,
+    loadingRideDetail,
+    rideDetailError,
     calBusy,
     calResult,
     calError,
@@ -468,6 +553,8 @@ export function useCloudStream({
     stopStream,
     sendMarker,
     refreshRides,
+    refreshFleetAnalytics,
+    selectRide,
     downloadRide,
     analyzeRide,
     analyzeCsv,

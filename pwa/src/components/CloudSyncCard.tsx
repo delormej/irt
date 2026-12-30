@@ -1,22 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { CloudStreamStateSnapshot } from '../cloud/cloudStreamManager';
 import {
-  CalibrationAnalyzeResponse,
   CloudConfig,
   CloudStreamStatus,
   LiveAnalysisSnapshot,
-  QUICK_MARKER_PRESETS,
-  RideManifest,
   RideUserMetadata,
 } from '../cloud/cloudTypes';
 import {
-  CheckIcon,
-  DownloadIcon,
   InfoIcon,
   LinkIcon,
   RecordDotIcon,
-  ReplayIcon,
-  ScienceIcon,
   SensorsIcon,
   StopIcon,
   WarningIcon,
@@ -32,11 +25,6 @@ export interface CloudSyncCardProps {
   verifyBusy: boolean;
   verifyNotice: string | null;
   cloudError: string | null;
-  recentRides: RideManifest[];
-  loadingRides: boolean;
-  calBusy: boolean;
-  calResult: CalibrationAnalyzeResponse | null;
-  calError: string | null;
   latestSnapshot: LiveAnalysisSnapshot | null;
   onSaveAndVerify: (apiUrl: string, apiToken: string, clientName: string) => Promise<boolean>;
   onClearCredentials: () => void;
@@ -44,10 +32,6 @@ export interface CloudSyncCardProps {
   onMetadataChange: (patch: Partial<RideUserMetadata>) => void;
   onStartStream: () => Promise<unknown>;
   onStopStream: () => Promise<unknown>;
-  onSendMarker: (label: string, details?: Record<string, unknown>) => void;
-  onRefreshRides: () => Promise<void>;
-  onDownloadRide: (rideId: string) => Promise<void>;
-  onAnalyzeRide: (rideId: string) => Promise<unknown>;
   onClearError: () => void;
 }
 
@@ -75,13 +59,6 @@ function parseOptionalNumber(raw: string): number | undefined {
   return Number.isFinite(num) ? num : undefined;
 }
 
-function formatBytesShort(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export function CloudSyncCard({
   config,
   isConfigured,
@@ -91,11 +68,6 @@ export function CloudSyncCard({
   verifyBusy,
   verifyNotice,
   cloudError,
-  recentRides,
-  loadingRides,
-  calBusy,
-  calResult,
-  calError,
   latestSnapshot,
   onSaveAndVerify,
   onClearCredentials,
@@ -103,10 +75,6 @@ export function CloudSyncCard({
   onMetadataChange,
   onStartStream,
   onStopStream,
-  onSendMarker,
-  onRefreshRides,
-  onDownloadRide,
-  onAnalyzeRide,
   onClearError,
 }: CloudSyncCardProps) {
   const [urlInput, setUrlInput] = useState(config.apiUrl);
@@ -114,7 +82,6 @@ export function CloudSyncCard({
   const [clientNameInput, setClientNameInput] = useState(config.clientName);
   const [showToken, setShowToken] = useState(false);
   const [editingCreds, setEditingCreds] = useState(!isConfigured);
-  const [markerNote, setMarkerNote] = useState('');
   const [showMeta, setShowMeta] = useState(false);
 
   useEffect(() => {
@@ -137,16 +104,6 @@ export function CloudSyncCard({
     }
   };
 
-  const handleMarkerClick = (presetId: string, markerLabel: string) => {
-    if (presetId === 'note') {
-      const text = markerNote.trim();
-      onSendMarker(markerLabel, text ? { note: text } : undefined);
-      setMarkerNote('');
-      return;
-    }
-    onSendMarker(markerLabel);
-  };
-
   return (
     <section className="md-card" id="cloud-sync-card">
       <div className="md-card-header">
@@ -155,9 +112,9 @@ export function CloudSyncCard({
             <SensorsIcon size={22} />
           </span>
           <div>
-            <h2>Cloud Sync &amp; Live Analysis</h2>
+            <h2>Cloud Connection &amp; Streaming Settings</h2>
             <span className="md-muted">
-              Shared Bearer API Token · Phase 12 calibration &amp; Phase 20 live telemetry
+              Shared Bearer API Token · Hosted calibration fitting &amp; live ERG telemetry
             </span>
           </div>
         </div>
@@ -189,7 +146,6 @@ export function CloudSyncCard({
           </div>
         )}
 
-        {/* Shared Bearer API Token Form */}
         {!isConfigured || editingCreds ? (
           <div className="md-stack" style={{ gap: 12 }}>
             <div className="md-cloud-form-grid">
@@ -201,7 +157,7 @@ export function CloudSyncCard({
                   id="cloud-api-url"
                   type="url"
                   className="md-input"
-                  placeholder="https://irt-api-xxxx.run.app"
+                  placeholder="https://irt-emotion.cloud.run"
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                 />
@@ -282,7 +238,10 @@ export function CloudSyncCard({
           </div>
         ) : (
           <div className="md-stack" style={{ gap: 12 }}>
-            <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div
+              className="md-row"
+              style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+            >
               <div className="md-muted">
                 Connected as <strong>{config.clientName}</strong> ·{' '}
                 <span className="mono">{config.apiUrl}</span>
@@ -293,7 +252,7 @@ export function CloudSyncCard({
                   className="md-btn md-btn-text sm"
                   onClick={() => setEditingCreds(true)}
                 >
-                  Edit Token
+                  Edit Connection
                 </button>
                 <button
                   type="button"
@@ -305,7 +264,10 @@ export function CloudSyncCard({
               </div>
             </div>
 
-            <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <div
+              className="md-row"
+              style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}
+            >
               <MdSwitch
                 checked={config.autoStreamEnabled}
                 onChange={onAutoStreamChange}
@@ -355,49 +317,13 @@ export function CloudSyncCard({
               </div>
             )}
 
-            {/* Quick Markers */}
-            <div className="md-stack" style={{ gap: 6 }}>
-              <span className="md-field-label">Quick Ride Markers</span>
-              <div className="md-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                {QUICK_MARKER_PRESETS.filter((p) => p.id !== 'note').map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="md-btn md-btn-tonal sm"
-                    disabled={!isStreaming}
-                    onClick={() => handleMarkerClick(preset.id, preset.markerLabel)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-                <input
-                  type="text"
-                  className="md-input"
-                  placeholder="Marker note…"
-                  value={markerNote}
-                  disabled={!isStreaming}
-                  onChange={(e) => setMarkerNote(e.target.value)}
-                  style={{ width: 150, padding: '6px 10px' }}
-                />
-                <button
-                  type="button"
-                  className="md-btn md-btn-outlined sm"
-                  disabled={!isStreaming}
-                  onClick={() => handleMarkerClick('note', 'note')}
-                >
-                  Note
-                </button>
-              </div>
-            </div>
-
-            {/* Phase 20.1 Ride Metadata */}
             <div className="md-cloud-meta-wrap">
               <button
                 type="button"
                 className="md-btn md-btn-text sm"
                 onClick={() => setShowMeta((v) => !v)}
               >
-                {showMeta ? 'Hide Phase 20.1 Ride Metadata' : 'Edit Phase 20.1 Ride Metadata'}
+                {showMeta ? 'Hide Ride Metadata' : 'Edit Ride Metadata'}
               </button>
 
               {showMeta && (
@@ -514,95 +440,6 @@ export function CloudSyncCard({
                       label="PM zero-offset done"
                     />
                   </div>
-                </div>
-              )}
-            </div>
-
-            {/* Recent Cloud Rides */}
-            <div className="md-stack" style={{ gap: 8 }}>
-              <div className="md-row" style={{ justifyContent: 'space-between' }}>
-                <span className="md-field-label">Recent Cloud Rides ({recentRides.length})</span>
-                <button
-                  type="button"
-                  className="md-btn md-btn-text sm"
-                  disabled={loadingRides}
-                  onClick={() => void onRefreshRides()}
-                >
-                  <ReplayIcon size={15} />
-                  {loadingRides ? 'Refreshing…' : 'Refresh'}
-                </button>
-              </div>
-
-              {recentRides.length === 0 ? (
-                <div className="md-muted">No cloud rides uploaded yet.</div>
-              ) : (
-                <div className="md-cloud-rides-list">
-                  {recentRides.slice(0, 8).map((ride) => (
-                    <div key={ride.ride_id} className="md-cloud-ride-row">
-                      <div className="md-cloud-ride-info">
-                        <span className="mono">
-                          <strong>{ride.ride_id.slice(0, 12)}</strong>
-                        </span>
-                        <span className={`md-chip sm ${ride.status === 'streaming' ? 'ok' : ''}`}>
-                          {ride.status}
-                        </span>
-                        <span className="md-muted">
-                          {ride.transport.toUpperCase()} · {ride.line_count.toLocaleString()} lines
-                          · {formatBytesShort(ride.compressed_bytes || ride.raw_bytes)}
-                        </span>
-                      </div>
-                      <div className="md-row" style={{ gap: 6 }}>
-                        <button
-                          type="button"
-                          className="md-btn md-btn-outlined sm"
-                          onClick={() => void onDownloadRide(ride.ride_id)}
-                          title="Download raw JSONL"
-                        >
-                          <DownloadIcon size={14} />
-                          JSONL
-                        </button>
-                        <button
-                          type="button"
-                          className="md-btn md-btn-tonal sm"
-                          disabled={calBusy}
-                          onClick={() => void onAnalyzeRide(ride.ride_id)}
-                          title="Run Phase 12 calibration analysis"
-                        >
-                          <ScienceIcon size={14} />
-                          Analyze
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {calError && (
-                <div className="md-banner error" role="alert">
-                  <span className="md-banner-icon">
-                    <WarningIcon size={16} />
-                  </span>
-                  <span>{calError}</span>
-                </div>
-              )}
-
-              {calResult && (
-                <div className="md-cloud-cal-result">
-                  <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                    <strong>
-                      <CheckIcon size={14} /> Phase 12 Result ({calResult.mode})
-                    </strong>
-                    <span className="md-muted mono">{calResult.cal_id.slice(0, 12)}</span>
-                  </div>
-                  <div className="mono md-cloud-cal-values">
-                    drag={calResult.recommended_settings.drag ?? '—'} · rr=
-                    {calResult.recommended_settings.rr ?? '—'} · gap_offset=
-                    {calResult.recommended_settings.gap_offset ?? '—'} · k_gap=
-                    {calResult.recommended_settings.k_gap ?? '—'}
-                  </div>
-                  {calResult.warnings.length > 0 && (
-                    <div className="md-muted">Warnings: {calResult.warnings.join(' · ')}</div>
-                  )}
                 </div>
               )}
             </div>

@@ -1,5 +1,5 @@
 /**
- * REST client for the IRT Cloud Backend (Phase 12 & Phase 20).
+ * REST client for the IRT Cloud Backend (hosted calibration & live telemetry).
  *
  * Authenticates via a user-configured Shared Bearer API Token (`Authorization: Bearer <token>`).
  * No static secrets are embedded in the bundle.
@@ -15,6 +15,8 @@ import type {
   CreateRideResponse,
   FinalizeRideRequest,
   FinalizeRideResponse,
+  FleetAnalyticsResponse,
+  LiveAnalysisSnapshot,
   MagnetTypeLiteral,
   RideListResponse,
   RideSummaryReport,
@@ -180,9 +182,23 @@ export class CloudClient {
     });
   }
 
+  async getRideAnalysis(rideId: string): Promise<LiveAnalysisSnapshot> {
+    return this.authedJson<LiveAnalysisSnapshot>(
+      `/api/v1/rides/${encodeURIComponent(rideId)}/analysis`,
+      { method: 'GET' },
+    );
+  }
+
   async getRideSummary(rideId: string): Promise<RideSummaryReport> {
     return this.authedJson<RideSummaryReport>(
       `/api/v1/rides/${encodeURIComponent(rideId)}/summary`,
+      { method: 'GET' },
+    );
+  }
+
+  async getFleetAnalytics(limit = 25): Promise<FleetAnalyticsResponse> {
+    return this.authedJson<FleetAnalyticsResponse>(
+      `/api/v1/analytics/fleet?limit=${encodeURIComponent(limit)}`,
       { method: 'GET' },
     );
   }
@@ -201,7 +217,7 @@ export class CloudClient {
     return { filename, content };
   }
 
-  /** Run Phase 12 calibration analysis on an existing cloud ride (`POST /api/v1/calibration/analyze` JSON). */
+  /** Run hosted calibration fitting on an existing cloud ride (`POST /api/v1/calibration/analyze` JSON). */
   async analyzeRideCalibration(
     rideId: string,
     opts?: { magnetType?: MagnetTypeLiteral; mode?: CalibrationMode },
@@ -217,7 +233,7 @@ export class CloudClient {
     });
   }
 
-  /** Upload a Calibration Lab CSV for Phase 12 analysis (`POST /api/v1/calibration/analyze` multipart). */
+  /** Upload a Calibration Lab CSV for hosted fitting (`POST /api/v1/calibration/analyze` multipart). */
   async uploadCalibrationCsv(
     fileName: string,
     csvContent: string,

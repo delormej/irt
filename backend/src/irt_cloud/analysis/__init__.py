@@ -1,4 +1,4 @@
-"""Phase 20 live analysis engine and Phase 12 hosted calibration API wrappers."""
+"""Live ERG/power-meter analysis engine and hosted calibration fitting wrappers."""
 
 from __future__ import annotations
 
@@ -77,12 +77,12 @@ def load_eddy_model(magnet_type: str = "large") -> "EddyCurrentModel":
 
 
 from .calibration_api import analyze_calibration_bytes  # noqa: E402
-from .live_phase20 import LivePhase20Analyzer, analyze_ride_jsonl_summary  # noqa: E402
+from .live_erg import LiveErgAnalyzer, analyze_ride_jsonl_summary  # noqa: E402
 
 __all__ = [
     "ensure_irt_cli_on_path",
     "load_eddy_model",
-    "LivePhase20Analyzer",
+    "LiveErgAnalyzer",
     "analyze_ride_jsonl_summary",
     "analyze_calibration_bytes",
 ]

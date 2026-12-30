@@ -1,4 +1,4 @@
-"""Phase 20 live streaming ERG/PM analysis engine."""
+"""Live streaming ERG/PM analysis engine."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ _PAGE_BIKE_POWER_ONLY = 0x10
 _ZONE_MAG_OFF_MIN = 1600.0
 _ZONE_LIGHT_MIN = 1180.0
 
-# Phase 20 §10 thresholds
+# ERG tracking thresholds
 _STEP_MIN_DELTA_W = 20.0
 _STEP_SETTLE_BAND_W = 5.0
 _STEP_SETTLE_HOLD_S = 5.0
@@ -264,8 +264,8 @@ class _ActiveDisturbance:
     summary: DisturbanceEventSummary
 
 
-class LivePhase20Analyzer:
-    """Streaming Phase 20 ERG/PM telemetry analyzer with physics replay and RLS θ estimation."""
+class LiveErgAnalyzer:
+    """Streaming ERG/PM telemetry analyzer with physics replay and RLS θ estimation."""
 
     def __init__(
         self,
@@ -1298,7 +1298,7 @@ class LivePhase20Analyzer:
         )
 
     def snapshot(self) -> LiveAnalysisSnapshot:
-        """Build a point-in-time Phase 20 live telemetry and metrics snapshot."""
+        """Build a point-in-time live ERG telemetry and metrics snapshot."""
         if (
             self._has_pm_data
             and (self._last_lag_compute_t is None or (self._elapsed_s - self._last_lag_compute_t) >= 2.0)
@@ -1325,7 +1325,7 @@ class LivePhase20Analyzer:
         )
 
     def summary(self) -> RideSummaryReport:
-        """Build the finalized Phase 20 ride summary report."""
+        """Build the finalized ride summary report."""
         metrics = self._compute_metrics()
         rls = self._compute_rls_theta()
         lag_s, lag_corr = self._estimate_pm_lag(window_s=None)
@@ -1360,7 +1360,7 @@ def analyze_ride_jsonl_summary(
     metadata: RideUserMetadata | None = None,
 ) -> RideSummaryReport:
     """Replay a complete JSONL ride log and return its :class:`RideSummaryReport`."""
-    analyzer = LivePhase20Analyzer(ride_id=ride_id, magnet_type=magnet_type, metadata=metadata)
+    analyzer = LiveErgAnalyzer(ride_id=ride_id, magnet_type=magnet_type, metadata=metadata)
     for line in raw_jsonl.splitlines():
         analyzer.process_line(line)
     return analyzer.summary()

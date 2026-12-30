@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from irt_cloud.analysis import load_eddy_model
-from irt_cloud.analysis.live_phase20 import (
-    LivePhase20Analyzer,
+from irt_cloud.analysis.live_erg import (
+    LiveErgAnalyzer,
     analyze_ride_jsonl_summary,
 )
 from irt_cloud.schemas import RideUserMetadata
@@ -82,7 +82,7 @@ def test_no_hardware_deps_imported() -> None:
 
 
 def test_malformed_lines_and_empty_summary() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="empty-ride")
+    analyzer = LiveErgAnalyzer(ride_id="empty-ride")
     assert analyzer.process_line("") is False
     assert analyzer.process_line("   \n") is False
     assert analyzer.process_line("{bad json") is False
@@ -106,7 +106,7 @@ def test_malformed_lines_and_empty_summary() -> None:
 
 
 def test_single_sample_and_non_finite_guards() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="single")
+    analyzer = LiveErgAnalyzer(ride_id="single")
     assert analyzer.process_record(
         _pkt(1000, "trainer", 0x10, {"speedMps": float("nan")})
     )
@@ -125,7 +125,7 @@ def test_single_sample_and_non_finite_guards() -> None:
 
 
 def test_session_auto_detects_small_magnet() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="small-auto", magnet_type="large")
+    analyzer = LiveErgAnalyzer(ride_id="small-auto", magnet_type="large")
     analyzer.process_record(
         {
             "v": 1,
@@ -149,7 +149,7 @@ def test_session_auto_detects_small_magnet() -> None:
 
 
 def test_hex_fallback_and_non_erg_mode_safety() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="hex-only")
+    analyzer = LiveErgAnalyzer(ride_id="hex-only")
     # Standard mode (mode=1) with target=5 must NOT set erg_target_w to 5 W
     analyzer.process_record(
         _pkt(0, "trainer", 0x10, None, hex_str=_encode_page_10_trainer(8.5))
@@ -180,7 +180,7 @@ def test_hex_fallback_and_non_erg_mode_safety() -> None:
 
 
 def test_ble_event_parsing() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="ble-ride")
+    analyzer = LiveErgAnalyzer(ride_id="ble-ride")
     # FTMS 0x2AD2: flags = 0x0044 (bit 2 cadence + bit 6 power, bit 0 = 0 => speed present)
     # speed = 3240 (32.40 km/h = 9.0 m/s), cadence = 180 (90 rpm), power = 210 W
     ftms_hex = (
@@ -237,7 +237,7 @@ def test_ble_event_parsing() -> None:
 
 def test_steady_tracking_and_cross_zone_spread() -> None:
     meta = RideUserMetadata(pmZeroOffsetDone=True, magnetType="large")
-    analyzer = LivePhase20Analyzer(ride_id="steady-zones", metadata=meta)
+    analyzer = LiveErgAnalyzer(ride_id="steady-zones", metadata=meta)
 
     # First 60 s: mag_off zone (servo 1700), target 150 W, PM steady at 152 W (+2 W bias)
     for t_s in range(0, 60):
@@ -274,7 +274,7 @@ def test_steady_tracking_and_cross_zone_spread() -> None:
 
 
 def test_erg_step_overshoot_and_settle_t5() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="step-test")
+    analyzer = LiveErgAnalyzer(ride_id="step-test")
     # Warm-up at 150 W
     for t_s in range(0, 20):
         ms = t_s * 1000
@@ -312,7 +312,7 @@ def test_erg_step_overshoot_and_settle_t5() -> None:
 
 
 def test_disturbance_detection_and_recovery() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="dist-test")
+    analyzer = LiveErgAnalyzer(ride_id="dist-test")
     for t_s in range(0, 25):
         ms = t_s * 1000
         analyzer.process_record(_pkt(ms, "trainer", 0x10, {"speedMps": 8.5}))
@@ -351,7 +351,7 @@ def test_rls_theta_convergence_with_outliers() -> None:
     true_kappa = 0.08
     rng = np.random.default_rng(42)
 
-    analyzer = LivePhase20Analyzer(ride_id="rls-conv", magnet_type="large")
+    analyzer = LiveErgAnalyzer(ride_id="rls-conv", magnet_type="large")
     dt_drum = 0.0
     dt = 0.5
     # Excitation across speeds and servo positions so [1, v, P_mag] is well-conditioned
@@ -399,7 +399,7 @@ def test_rls_theta_convergence_with_outliers() -> None:
 
 def test_pm_lag_estimation_a2() -> None:
     model = load_eddy_model("large")
-    analyzer = LivePhase20Analyzer(ride_id="lag-a2", magnet_type="large")
+    analyzer = LiveErgAnalyzer(ride_id="lag-a2", magnet_type="large")
     true_lag_s = 1.5
     dt = 0.5
     n_steps = 160  # 80 s
@@ -429,7 +429,7 @@ def test_pm_lag_estimation_a2() -> None:
 
 
 def test_thermal_ode_missing_pm_and_servo_chatter_feedback() -> None:
-    analyzer = LivePhase20Analyzer(ride_id="thermal-alerts")
+    analyzer = LiveErgAnalyzer(ride_id="thermal-alerts")
     # High resistance at 11 m/s with no PM packets for 200 s and oscillating servo (>30 moves/min)
     for t_s in range(0, 200):
         ms = t_s * 1000

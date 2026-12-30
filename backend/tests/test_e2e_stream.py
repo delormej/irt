@@ -444,3 +444,16 @@ def test_e2e_bearer_auth_ws_stream_fallback_and_calibration(tmp_path: Path) -> N
     cal_ride_prefix = cal_ride_data["storage_prefix"]
     assert store.exists(f"{cal_ride_prefix}/input/{ride1_id}.jsonl")
     assert store.exists(f"{cal_ride_prefix}/result.json")
+
+    # 10. Cross-ride fleet analytics endpoint
+    assert client.get("/api/v1/analytics/fleet").status_code == 401
+    fleet_resp = client.get("/api/v1/analytics/fleet?limit=10", headers=auth_primary)
+    assert fleet_resp.status_code == 200
+    fleet = fleet_resp.json()
+    assert fleet["total_rides"] == 2
+    assert fleet["finalized_rides"] == 2
+    assert len(fleet["rides"]) == 2
+    assert fleet["rides"][0]["ride_id"] == ride1_id
+    assert fleet["rides"][1]["ride_id"] == ride2_id
+    assert fleet["rides"][0]["created_at"] <= fleet["rides"][1]["created_at"]
+    assert fleet["total_duration_s"] > 0

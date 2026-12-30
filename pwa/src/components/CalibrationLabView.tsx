@@ -971,7 +971,7 @@ export function CalibrationLabView({
           <div className="md-cloud-cal-lab-bar">
             <div className="md-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <div className="md-muted">
-                <strong>Cloud Phase 12 Calibration</strong> — run coastdown/eddy fit on the backend
+                <strong>Cloud Calibration Fit</strong> — run coastdown/eddy fit on the backend
               </div>
               <button
                 type="button"
@@ -980,7 +980,7 @@ export function CalibrationLabView({
                 onClick={() => void onAnalyzeCloud()}
               >
                 <ScienceIcon size={16} />
-                {cloudBusy ? 'Analyzing…' : 'Analyze on Cloud (Phase 12)'}
+                {cloudBusy ? 'Analyzing…' : 'Analyze on Cloud'}
               </button>
             </div>
             {cloudCalError && (

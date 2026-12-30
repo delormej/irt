@@ -1,6 +1,6 @@
 /**
  * Shared TypeScript types matching backend/src/irt_cloud/schemas.py
- * for Phase 12 (Hosted Calibration) & Phase 20 (Live Telemetry Analysis).
+ * for hosted calibration fitting & live ERG telemetry analysis.
  *
  * Uses a shared Bearer API token stored locally by the user.
  */
@@ -224,6 +224,44 @@ export interface CalibrationAnalyzeResponse {
   coastdown: Record<string, unknown>;
   eddy_fit?: Record<string, unknown> | null;
   warnings: string[];
+}
+
+export interface FleetRidePoint {
+  ride_id: string;
+  created_at: string;
+  client_name: string;
+  transport: RideTransportLiteral;
+  magnet_type: MagnetTypeLiteral;
+  duration_s: number;
+  has_pm_data: boolean;
+  steady_bias_w?: number | null;
+  steady_rmse_3s_w?: number | null;
+  within_5w_pct?: number | null;
+  within_10w_pct?: number | null;
+  cross_zone_spread_w?: number | null;
+  mean_step_settle_t5_s?: number | null;
+  pm_lag_s?: number | null;
+  rls_c0_w?: number | null;
+  rls_delta_f_n?: number | null;
+  rls_kappa?: number | null;
+  rls_updates: number;
+  rider_floor_3s_std_w?: number | null;
+}
+
+export interface FleetAnalyticsResponse {
+  total_rides: number;
+  finalized_rides: number;
+  pm_rides: number;
+  total_duration_s: number;
+  mean_steady_bias_w?: number | null;
+  mean_steady_rmse_3s_w?: number | null;
+  mean_within_5w_pct?: number | null;
+  mean_step_settle_t5_s?: number | null;
+  mean_pm_lag_s?: number | null;
+  latest_rls_theta?: LiveRlsTheta | null;
+  theta_drift_c0_std_w?: number | null;
+  theta_drift_kappa_std?: number | null;
+  rides: FleetRidePoint[];
 }
 
 export type CloudWsServerMessage =

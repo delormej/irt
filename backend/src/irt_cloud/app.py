@@ -1,4 +1,4 @@
-"""FastAPI application factory for the IRT Cloud Run backend (Phase 12 & Phase 20)."""
+"""FastAPI application factory for the IRT Cloud Run backend."""
 
 from __future__ import annotations
 
@@ -36,6 +36,8 @@ from irt_cloud.schemas import (
     CreateRideResponse,
     FinalizeRideRequest,
     FinalizeRideResponse,
+    FleetAnalyticsResponse,
+    FleetRidePoint,
     HealthResponse,
     LiveAnalysisSnapshot,
     RideListResponse,
@@ -134,9 +136,9 @@ def _is_marker_line(line: str) -> bool:
 
 
 def _load_live_analyzer_factory() -> Any:
-    from irt_cloud.analysis.live_phase20 import LivePhase20Analyzer
+    from irt_cloud.analysis.live_erg import LiveErgAnalyzer
 
-    return LivePhase20Analyzer
+    return LiveErgAnalyzer
 
 
 def _run_ride_summary_analysis(
@@ -146,7 +148,7 @@ def _run_ride_summary_analysis(
     magnet_type: Literal["large", "small"],
     metadata: Any,
 ) -> RideSummaryReport:
-    from irt_cloud.analysis.live_phase20 import analyze_ride_jsonl_summary
+    from irt_cloud.analysis.live_erg import analyze_ride_jsonl_summary
 
     return analyze_ride_jsonl_summary(
         ride_id=ride_id,
@@ -509,7 +511,7 @@ def create_app(
                     snapshot.model_dump(),
                 )
             except ImportError:
-                logger.debug("LivePhase20Analyzer unavailable; skipping incremental REST analysis.")
+                logger.debug("LiveErgAnalyzer unavailable; skipping incremental REST analysis.")
 
         return ChunkUploadResponse(
             ride_id=ride_id,
@@ -778,7 +780,133 @@ def create_app(
                     logger.exception("Failed to flush buffered WebSocket chunk on disconnect for %s", ride_id)
 
     # -------------------------------------------------------------------------
-    # Phase 12 Calibration Analysis API
+    # Cross-Ride Fleet Analytics
+    # -------------------------------------------------------------------------
+
+    def _mean_or_none(values: list[float]) -> Optional[float]:
+        if not values:
+            return None
+        return round(sum(values) / len(values), 4)
+
+    def _std_or_none(values: list[float]) -> Optional[float]:
+        if len(values) < 2:
+            return None
+        mean = sum(values) / len(values)
+        var = sum((v - mean) ** 2 for v in values) / len(values)
+        return round(var ** 0.5, 4)
+
+    @app.get(
+        "/api/v1/analytics/fleet",
+        response_model=FleetAnalyticsResponse,
+        dependencies=[Depends(require_api_token)],
+    )
+    async def get_fleet_analytics(limit: int = Query(default=25, ge=1, le=100)) -> FleetAnalyticsResponse:
+        index_paths = store.list_paths(f"{RIDE_INDEX_PREFIX}/", limit=500)
+        manifests: list[RideManifest] = []
+        for idx_path in index_paths:
+            idx = store.get_json(idx_path)
+            if not idx or not isinstance(idx.get("storage_prefix"), str):
+                continue
+            raw = store.get_json(f"{idx['storage_prefix']}/manifest.json")
+            if not raw:
+                continue
+            manifests.append(RideManifest.model_validate(raw))
+
+        manifests.sort(key=lambda m: m.created_at, reverse=True)
+        selected = list(reversed(manifests[:limit]))  # chronological oldest -> newest
+
+        points: list[FleetRidePoint] = []
+        finalized_count = 0
+        pm_count = 0
+        total_duration_s = 0.0
+        biases: list[float] = []
+        rmses: list[float] = []
+        within5s: list[float] = []
+        settles: list[float] = []
+        lags: list[float] = []
+        c0_vals: list[float] = []
+        kappa_vals: list[float] = []
+        latest_theta = None
+
+        for m in selected:
+            if m.status == "finalized":
+                finalized_count += 1
+            raw_summary = store.get_json(f"{m.storage_prefix}/analysis/summary.json")
+            if not raw_summary:
+                points.append(
+                    FleetRidePoint(
+                        ride_id=m.ride_id,
+                        created_at=m.created_at,
+                        client_name=m.client_name,
+                        transport=m.transport,
+                        magnet_type=m.magnet_type,
+                    )
+                )
+                continue
+
+            summary = RideSummaryReport.model_validate(raw_summary)
+            total_duration_s += summary.duration_s
+            if summary.has_pm_data:
+                pm_count += 1
+            b0 = summary.baseline_a0
+            if b0.steady_bias_w is not None:
+                biases.append(b0.steady_bias_w)
+            if b0.steady_rmse_3s_w is not None:
+                rmses.append(b0.steady_rmse_3s_w)
+            if b0.within_5w_pct is not None:
+                within5s.append(b0.within_5w_pct)
+            if b0.mean_step_settle_t5_s is not None:
+                settles.append(b0.mean_step_settle_t5_s)
+            if summary.pm_lag_a2_s is not None:
+                lags.append(summary.pm_lag_a2_s)
+            theta = summary.rls_theta
+            if theta.update_count > 0:
+                c0_vals.append(theta.c0_w)
+                kappa_vals.append(theta.kappa)
+                latest_theta = theta
+
+            points.append(
+                FleetRidePoint(
+                    ride_id=m.ride_id,
+                    created_at=m.created_at,
+                    client_name=m.client_name,
+                    transport=m.transport,
+                    magnet_type=m.magnet_type,
+                    duration_s=summary.duration_s,
+                    has_pm_data=summary.has_pm_data,
+                    steady_bias_w=b0.steady_bias_w,
+                    steady_rmse_3s_w=b0.steady_rmse_3s_w,
+                    within_5w_pct=b0.within_5w_pct,
+                    within_10w_pct=b0.within_10w_pct,
+                    cross_zone_spread_w=b0.cross_zone_spread_w,
+                    mean_step_settle_t5_s=b0.mean_step_settle_t5_s,
+                    pm_lag_s=summary.pm_lag_a2_s,
+                    rls_c0_w=theta.c0_w if theta.update_count > 0 else None,
+                    rls_delta_f_n=theta.delta_f_n if theta.update_count > 0 else None,
+                    rls_kappa=theta.kappa if theta.update_count > 0 else None,
+                    rls_updates=theta.update_count,
+                    rider_floor_3s_std_w=summary.rider_floor_a9_3s_std_w,
+                )
+            )
+
+        return FleetAnalyticsResponse(
+            total_rides=len(points),
+            finalized_rides=finalized_count,
+            pm_rides=pm_count,
+            total_duration_s=round(total_duration_s, 2),
+            mean_steady_bias_w=_mean_or_none(biases),
+            mean_steady_rmse_3s_w=_mean_or_none(rmses),
+            mean_within_5w_pct=_mean_or_none(within5s),
+            mean_step_settle_t5_s=_mean_or_none(settles),
+            mean_pm_lag_s=_mean_or_none(lags),
+            latest_rls_theta=latest_theta,
+            theta_drift_c0_std_w=_std_or_none(c0_vals),
+            theta_drift_kappa_std=_std_or_none(kappa_vals),
+            rides=points,
+        )
+
+    # -------------------------------------------------------------------------
+    # Hosted Calibration Analysis API
     # -------------------------------------------------------------------------
 
     @app.post(

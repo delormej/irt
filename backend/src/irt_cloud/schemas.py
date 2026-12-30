@@ -1,4 +1,4 @@
-"""Shared Pydantic v2 API & WebSocket schemas for IRT Cloud Backend (Phase 12 & Phase 20)."""
+"""Shared Pydantic v2 API & WebSocket schemas for IRT Cloud Backend."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class AuthVerifyResponse(BaseModel):
 
 
 # =============================================================================
-# Phase 20 Ride Metadata, Telemetry & Live Analysis
+# Ride Metadata, Telemetry & Live Analysis
 # =============================================================================
 
 
@@ -220,7 +220,7 @@ class FinalizeRideResponse(BaseModel):
 
 
 # =============================================================================
-# Phase 12 Hosted Calibration Analysis API
+# Hosted Calibration Analysis API
 # =============================================================================
 
 
@@ -251,3 +251,46 @@ class CalibrationAnalyzeResponse(BaseModel):
     coastdown: Dict[str, Any] = Field(default_factory=dict)
     eddy_fit: Optional[Dict[str, Any]] = None
     warnings: List[str] = Field(default_factory=list)
+
+
+# =============================================================================
+# Cross-Ride Fleet Analytics
+# =============================================================================
+
+
+class FleetRidePoint(BaseModel):
+    ride_id: str
+    created_at: str
+    client_name: str = "pwa"
+    transport: Literal["ant", "ble", "mixed"] = "ant"
+    magnet_type: Literal["large", "small"] = "large"
+    duration_s: float = 0.0
+    has_pm_data: bool = False
+    steady_bias_w: Optional[float] = None
+    steady_rmse_3s_w: Optional[float] = None
+    within_5w_pct: Optional[float] = None
+    within_10w_pct: Optional[float] = None
+    cross_zone_spread_w: Optional[float] = None
+    mean_step_settle_t5_s: Optional[float] = None
+    pm_lag_s: Optional[float] = None
+    rls_c0_w: Optional[float] = None
+    rls_delta_f_n: Optional[float] = None
+    rls_kappa: Optional[float] = None
+    rls_updates: int = 0
+    rider_floor_3s_std_w: Optional[float] = None
+
+
+class FleetAnalyticsResponse(BaseModel):
+    total_rides: int = 0
+    finalized_rides: int = 0
+    pm_rides: int = 0
+    total_duration_s: float = 0.0
+    mean_steady_bias_w: Optional[float] = None
+    mean_steady_rmse_3s_w: Optional[float] = None
+    mean_within_5w_pct: Optional[float] = None
+    mean_step_settle_t5_s: Optional[float] = None
+    mean_pm_lag_s: Optional[float] = None
+    latest_rls_theta: Optional[LiveRlsTheta] = None
+    theta_drift_c0_std_w: Optional[float] = None
+    theta_drift_kappa_std: Optional[float] = None
+    rides: List[FleetRidePoint] = Field(default_factory=list)

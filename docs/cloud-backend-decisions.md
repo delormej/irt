@@ -106,7 +106,7 @@ calibrations/
 **Status:** Accepted  
 **Context:** During ERG validation rides (Phase 20), riders need real-time feedback on tracking accuracy, step settle time, disturbance recovery, servo chatter, drum heating, and residual model bias without waiting for post-ride Python scripts.
 
-**Decision:** Implement [`LivePhase20Analyzer`](file:///home/antigravity/delormej/irt/backend/src/irt_cloud/analysis/live_phase20.py) consuming `antRecorder.ts` JSONL records (decoded fields **and** raw ANT+/BLE hex fallbacks) and maintaining:
+**Decision:** Implement [`LiveErgAnalyzer`](file:///home/antigravity/delormej/irt/backend/src/irt_cloud/analysis/live_erg.py) consuming `antRecorder.ts` JSONL records (decoded fields **and** raw ANT+/BLE hex fallbacks) and maintaining:
 - **Online virtual drum thermal ODE** integrating `ΔT_drum` using `EddyCurrentModel` (`c_drum`, `h0`, `h1`, clamped `dt <= 10 s`, `ΔT <= 120 °C`).
 - **§10 rolling steady-state metrics** (after 15 s post-step settle wait and with no active disturbance): bias, 3 s rolling PM RMSE, `% within ±5 W / ±10 W`, cross-zone spread (`mag_off >= 1600`, `light >= 1180`, `high < 1180`), and servo moves/min (`|Δservo| >= 2`).
 - **Step & disturbance detection:** ERG target steps `|ΔW| >= 20 W` track overshoot and `t5` (first time `|PM_3s - target| <= 5 W` held for 5 s). Disturbances trigger on `cadence` jumps `>= 8 rpm` or `shift`/`cadence`/`stand`/`sit`/`sprint` markers and track recovery back within `±5 W`.
@@ -159,6 +159,9 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
   - **Exponential backoff reconnect** (`1 s` base, capped at `30 s`).
   - **Automatic HTTP chunk fallback** (`POST /api/v1/rides/{ride_id}/chunks`) whenever the WebSocket is unavailable/reconnecting, re-queuing failed batches at the front with restored `chunk_index` ordering.
   - Clean drain + `POST /api/v1/rides/{ride_id}/finalize` on stop or device disconnect.
+- Surface telemetry in two UI locations using domain naming (no phase labels in app code):
+  - [`LiveErgAnalysisCard`](file:///home/antigravity/delormej/irt/pwa/src/components/LiveErgAnalysisCard.tsx) renders live tracking, step settle, RLS `θ`, PM lag, and feedback on both the **Live Ride** screen (and Calibration Lab) and the **Cloud Console** tab.
+  - [`CloudConsoleView`](file:///home/antigravity/delormej/irt/pwa/src/components/CloudConsoleView.tsx) provides a dedicated **Cloud Console** tab with live feedback + quick markers, cross-ride fleet analytics (`GET /api/v1/analytics/fleet`), inline SVG tracking/drift trend charts, interactive ride report inspection, calibration fitting, and connection settings (`CloudSyncCard`).
 
 **Rationale:**
 - Observer decoupling keeps `AntSessionRecorder` unaware of cloud networking; disabling auto-stream or leaving the backend unconfigured imposes zero network overhead.

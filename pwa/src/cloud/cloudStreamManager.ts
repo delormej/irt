@@ -1,5 +1,5 @@
 /**
- * Resilient live telemetry streamer for Phase 20 rides.
+ * Resilient live telemetry streamer for cloud rides.
  *
  * - Authenticates WebSocket using `{ type: 'auth', token }` as the FIRST JSON frame
  *   (never puts tokens in query strings).

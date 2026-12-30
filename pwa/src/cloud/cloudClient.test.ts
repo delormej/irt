@@ -67,6 +67,29 @@ describe('CloudClient (Shared Bearer API Token)', () => {
       if (url.includes('/api/v1/rides?limit=')) {
         return jsonResponse({ rides: [] });
       }
+      if (url.endsWith('/api/v1/rides/ride_1/analysis')) {
+        return jsonResponse({
+          ride_id: 'ride_1',
+          updated_at: '2026-01-01T00:00:00Z',
+          lines_processed: 10,
+          packet_count: 8,
+          marker_count: 1,
+          telemetry: { elapsed_s: 10, drum_delta_t_c: 0 },
+          metrics: { steady_samples: 0, step_count: 0, disturbance_count: 0 },
+          rls_theta: { c0_w: 0, delta_f_n: 0, kappa: 0, trace_p: 0, update_count: 0 },
+          feedback: [],
+        });
+      }
+      if (url.includes('/api/v1/analytics/fleet?limit=')) {
+        return jsonResponse({
+          total_rides: 1,
+          finalized_rides: 1,
+          pm_rides: 1,
+          total_duration_s: 600,
+          mean_steady_rmse_3s_w: 4.5,
+          rides: [],
+        });
+      }
       if (url.endsWith('/api/v1/rides/ride_1/raw')) {
         return new Response('{"type":"session"}\n', {
           status: 200,
@@ -113,6 +136,10 @@ describe('CloudClient (Shared Bearer API Token)', () => {
     expect(ride.ride_id).toBe('ride_1');
 
     await client.listRides(10);
+    const liveSnap = await client.getRideAnalysis('ride_1');
+    expect(liveSnap.packet_count).toBe(8);
+    const fleet = await client.getFleetAnalytics(15);
+    expect(fleet.mean_steady_rmse_3s_w).toBe(4.5);
 
     const raw = await client.downloadRideJsonl('ride_1');
     expect(raw.filename).toBe('ride_1.jsonl');
@@ -132,10 +159,12 @@ describe('CloudClient (Shared Bearer API Token)', () => {
       expect(call.auth).toBe('Bearer my-secret-token');
     }
     expect(seen[0].url).toBe('https://cloud.test/api/v1/auth/verify');
-    expect(seen[4].url).toBe('https://cloud.test/api/v1/calibration/analyze');
-    expect(seen[4].contentType).toBe('application/json');
-    expect(seen[5].url).toBe('https://cloud.test/api/v1/calibration/analyze');
-    expect(seen[5].contentType).toBeNull(); // FormData boundary set by fetch
+    expect(seen[3].url).toBe('https://cloud.test/api/v1/rides/ride_1/analysis');
+    expect(seen[4].url).toBe('https://cloud.test/api/v1/analytics/fleet?limit=15');
+    expect(seen[6].url).toBe('https://cloud.test/api/v1/calibration/analyze');
+    expect(seen[6].contentType).toBe('application/json');
+    expect(seen[7].url).toBe('https://cloud.test/api/v1/calibration/analyze');
+    expect(seen[7].contentType).toBeNull(); // FormData boundary set by fetch
   });
 
   it('throws CloudApiError on HTTP 401 and rejects when token is empty', async () => {

@@ -24,7 +24,7 @@ import {
   RideStats,
 } from '../hooks/useAntDevice';
 import { LiveAnalysisSnapshot, QUICK_MARKER_PRESETS } from '../cloud/cloudTypes';
-import { LivePhase20Card } from './LivePhase20Card';
+import { LiveErgAnalysisCard } from './LiveErgAnalysisCard';
 
 export const SURFACE_PRESETS = [
   { label: 'Road', crr: '0.0040', title: 'Road (Crr 0.0040)' },
@@ -1647,7 +1647,9 @@ export function RideView({
         </section>
       )}
 
-      {cloudAnalysis && <LivePhase20Card snapshot={cloudAnalysis} />}
+      {(cloudStreaming || cloudAnalysis) && (
+        <LiveErgAnalysisCard snapshot={cloudAnalysis} streaming={cloudStreaming} />
+      )}
 
       {cadence.source !== null && gearConfig && gearEstimate && (
         <GearInsightsCard

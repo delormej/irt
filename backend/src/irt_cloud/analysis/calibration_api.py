@@ -1,4 +1,4 @@
-"""Phase 12 hosted calibration API wrappers around ``irt_cli.model``."""
+"""Hosted calibration fitting API wrappers around ``irt_cli.model``."""
 
 from __future__ import annotations
 

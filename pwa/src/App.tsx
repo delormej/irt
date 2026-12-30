@@ -102,7 +102,7 @@ import {
 } from './ant/settingsValidation';
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
-import { CloudSyncCard } from './components/CloudSyncCard';
+import { CloudConsoleView } from './components/CloudConsoleView';
 import { useCloudStream } from './cloud/useCloudStream';
 import type { FirmwareRecommendedSettings } from './cloud/cloudTypes';
 import { LedReferenceModal } from './components/LedReferenceCard';
@@ -134,6 +134,7 @@ import {
   BoltIcon,
   CheckIcon,
   ChevronDownIcon,
+  CloudIcon,
   InfoIcon,
   InsightsIcon,
   LightbulbIcon,
@@ -175,7 +176,7 @@ const DEVICE_TYPE_LABELS: Record<number, string> = {
 
 const getSignalInfo = getAntSignalInfo;
 
-type NavTab = 'ride' | 'calibration' | 'explorer' | 'bench' | 'firmware';
+type NavTab = 'ride' | 'calibration' | 'explorer' | 'cloud' | 'bench' | 'firmware';
 type ThemeMode = 'dark' | 'light';
 
 const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; title: string }[] = [
@@ -191,6 +192,12 @@ const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; title: string 
     label: 'Model Explorer',
     shortLabel: 'Model',
     title: 'Magnet Servo Model Explorer',
+  },
+  {
+    id: 'cloud',
+    label: 'Cloud Console',
+    shortLabel: 'Cloud',
+    title: 'Cloud Telemetry & Analytics',
   },
   { id: 'bench', label: 'Bench & Settings', shortLabel: 'Bench', title: 'Bench & Settings' },
   {
@@ -1104,11 +1111,12 @@ export function App() {
     if (id === 'ride') return <BikeIcon size={22} />;
     if (id === 'calibration') return <ScienceIcon size={22} />;
     if (id === 'explorer') return <InsightsIcon size={22} />;
+    if (id === 'cloud') return <CloudIcon size={22} />;
     if (id === 'firmware') return <MemoryIcon size={22} />;
     return <TuneIcon size={22} />;
   };
 
-  const currentNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[3];
+  const currentNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[4];
 
   const usbWasDisconnected = ant.statusMessage
     .toLowerCase()
@@ -1822,8 +1830,8 @@ export function App() {
                         ? 'tertiary'
                         : ''
               }`}
-              title={`Cloud Sync: ${cloud.status}`}
-              onClick={() => setActiveTab('bench')}
+              title={`Cloud Console: ${cloud.status}`}
+              onClick={() => setActiveTab('cloud')}
             >
               <span
                 className={`md-status-dot ${
@@ -3190,6 +3198,47 @@ export function App() {
               fecMagCal={trainer.fecMagCal}
               weightUnit={weightUnit}
               onWeightUnitChange={handleWeightUnitChange}
+            />
+          ) : activeTab === 'cloud' ? (
+            <CloudConsoleView
+              config={cloud.config}
+              isConfigured={cloud.isConfigured}
+              status={cloud.status}
+              streamState={cloud.streamState}
+              isStreaming={cloud.isStreaming}
+              verifyBusy={cloud.verifyBusy}
+              verifyNotice={cloud.verifyNotice}
+              cloudError={cloud.cloudError}
+              latestSnapshot={cloud.latestSnapshot}
+              recentRides={cloud.recentRides}
+              loadingRides={cloud.loadingRides}
+              fleetAnalytics={cloud.fleetAnalytics}
+              loadingFleet={cloud.loadingFleet}
+              selectedRideId={cloud.selectedRideId}
+              selectedRideSummary={cloud.selectedRideSummary}
+              selectedRideLive={cloud.selectedRideLive}
+              loadingRideDetail={cloud.loadingRideDetail}
+              rideDetailError={cloud.rideDetailError}
+              calBusy={cloud.calBusy}
+              calResult={cloud.calResult}
+              calError={cloud.calError}
+              canApplySettings={caps.canReadWriteSettings}
+              onSaveAndVerify={cloud.saveAndVerify}
+              onClearCredentials={cloud.clearCredentials}
+              onAutoStreamChange={cloud.setAutoStreamEnabled}
+              onMetadataChange={cloud.setRideMetadata}
+              onStartStream={cloud.startStream}
+              onStopStream={() => cloud.stopStream(true)}
+              onSendMarker={(label, details) => {
+                trainer.recordMarker(label, details);
+                cloud.sendMarker(label, details);
+              }}
+              onRefreshRides={cloud.refreshRides}
+              onSelectRide={cloud.selectRide}
+              onDownloadRide={cloud.downloadRide}
+              onAnalyzeRide={(rideId) => cloud.analyzeRide(rideId)}
+              onApplyCloudSettings={handleApplyCloudSettings}
+              onClearError={cloud.clearCloudError}
             />
           ) : activeTab === 'firmware' ? (
             <div className="md-stack">
@@ -5745,37 +5794,6 @@ export function App() {
                   </div>
                 )}
               </section>
-
-              <CloudSyncCard
-                config={cloud.config}
-                isConfigured={cloud.isConfigured}
-                status={cloud.status}
-                streamState={cloud.streamState}
-                isStreaming={cloud.isStreaming}
-                verifyBusy={cloud.verifyBusy}
-                verifyNotice={cloud.verifyNotice}
-                cloudError={cloud.cloudError}
-                recentRides={cloud.recentRides}
-                loadingRides={cloud.loadingRides}
-                calBusy={cloud.calBusy}
-                calResult={cloud.calResult}
-                calError={cloud.calError}
-                latestSnapshot={cloud.latestSnapshot}
-                onSaveAndVerify={cloud.saveAndVerify}
-                onClearCredentials={cloud.clearCredentials}
-                onAutoStreamChange={cloud.setAutoStreamEnabled}
-                onMetadataChange={cloud.setRideMetadata}
-                onStartStream={cloud.startStream}
-                onStopStream={() => cloud.stopStream(true)}
-                onSendMarker={(label, details) => {
-                  trainer.recordMarker(label, details);
-                  cloud.sendMarker(label, details);
-                }}
-                onRefreshRides={cloud.refreshRides}
-                onDownloadRide={cloud.downloadRide}
-                onAnalyzeRide={(rideId) => cloud.analyzeRide(rideId)}
-                onClearError={cloud.clearCloudError}
-              />
             </div>
           )}
 

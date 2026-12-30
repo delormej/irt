@@ -1,8 +1,9 @@
 import type { LiveAnalysisSnapshot } from '../cloud/cloudTypes';
 import { CheckIcon, InfoIcon, InsightsIcon, WarningIcon } from './m3/Icons';
 
-export interface LivePhase20CardProps {
-  snapshot: LiveAnalysisSnapshot;
+export interface LiveErgAnalysisCardProps {
+  snapshot: LiveAnalysisSnapshot | null;
+  streaming?: boolean;
 }
 
 function fmtSignedW(val?: number | null, digits = 1): string {
@@ -16,7 +17,30 @@ function fmtNum(val?: number | null, digits = 1, suffix = ''): string {
   return `${val.toFixed(digits)}${suffix}`;
 }
 
-export function LivePhase20Card({ snapshot }: LivePhase20CardProps) {
+export function LiveErgAnalysisCard({ snapshot, streaming = false }: LiveErgAnalysisCardProps) {
+  if (!snapshot) {
+    return (
+      <section className="md-card md-cloud-live-card" aria-label="Live ERG and model analysis">
+        <div className="md-card-header">
+          <div className="md-card-title-group">
+            <span className="md-card-icon">
+              <InsightsIcon size={22} />
+            </span>
+            <div>
+              <h2>Live ERG &amp; Model Feedback</h2>
+              <span className="md-muted">
+                {streaming
+                  ? 'Streaming — waiting for first telemetry snapshot…'
+                  : 'Start a cloud stream to see live tracking, step settle, RLS θ, and feedback.'}
+              </span>
+            </div>
+          </div>
+          {streaming && <span className="md-chip sm primary">Live</span>}
+        </div>
+      </section>
+    );
+  }
+
   const { telemetry, metrics, rls_theta: rls, pm_lag_s: pmLagS, feedback } = snapshot;
 
   const liveErrW =
@@ -46,14 +70,14 @@ export function LivePhase20Card({ snapshot }: LivePhase20CardProps) {
           : '—';
 
   return (
-    <section className="md-card md-cloud-live-card" aria-label="Live Phase 20 analysis">
+    <section className="md-card md-cloud-live-card" aria-label="Live ERG and model analysis">
       <div className="md-card-header">
         <div className="md-card-title-group">
           <span className="md-card-icon">
             <InsightsIcon size={22} />
           </span>
           <div>
-            <h2>Live Phase 20 Feedback</h2>
+            <h2>Live ERG &amp; Model Feedback</h2>
             <span className="md-muted">
               {snapshot.packet_count.toLocaleString()} pkts · {snapshot.marker_count} markers · Zone:{' '}
               {zoneLabel}
@@ -96,9 +120,7 @@ export function LivePhase20Card({ snapshot }: LivePhase20CardProps) {
 
         <div className="md-metric">
           <div className="md-metric-label">PM Lag τ / Drum ΔT</div>
-          <div className="md-metric-value">
-            {fmtNum(pmLagS, 2, ' s')}
-          </div>
+          <div className="md-metric-value">{fmtNum(pmLagS, 2, ' s')}</div>
           <div className="md-metric-sub">
             ΔT {fmtNum(telemetry.drum_delta_t_c, 1, '°C')} ·{' '}
             {fmtNum(metrics.servo_moves_per_min, 1, ' moves/min')}

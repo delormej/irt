@@ -1,4 +1,4 @@
-"""IRT Cloud Run backend package (Phase 12 calibration & Phase 20 live ride API)."""
+"""IRT Cloud Run backend package (hosted calibration & live ERG telemetry API)."""
 
 from irt_cloud.config import Settings, load_settings
 

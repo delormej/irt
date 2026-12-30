@@ -45,6 +45,7 @@ All `/api/v1/*` REST routes require `Authorization: Bearer <token>`.
 - `GET /api/v1/rides/{ride_id}/analysis` — latest `LiveAnalysisSnapshot`
 - `GET /api/v1/rides/{ride_id}/summary` — finalized `RideSummaryReport`
 - `POST /api/v1/rides/{ride_id}/finalize` — assemble `raw.jsonl` and generate final summary report
+- `GET /api/v1/analytics/fleet` — cross-ride fleet analytics summary and chronological trend series (`?limit=25`)
 - `POST /api/v1/calibration/analyze` — accepts `multipart/form-data` (`.csv`/`.jsonl` upload) or `application/json` (`CalibrationAnalyzeRideRequest` referencing a stored `ride_id`)
 
 ## Environment Variables
@@ -85,7 +86,7 @@ See [ADR-008](../docs/cloud-backend-decisions.md#adr-008-automated-cloud-run-cic
 
 ## Token Rotation
 
-Update the `irt-api-token` secret to `<new-token>,<old-token>`, redeploy/update the Cloud Run revision, update your browsers in the PWA Cloud Sync card, then remove `<old-token>` from the secret and update the revision again.
+Update the `irt-api-token` secret to `<new-token>,<old-token>`, redeploy/update the Cloud Run revision, update your browsers in the PWA Cloud Console tab, then remove `<old-token>` from the secret and update the revision again.
 
 ## Security Hygiene
 
