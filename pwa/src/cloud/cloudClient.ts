@@ -16,6 +16,7 @@ import type {
   FinalizeRideRequest,
   FinalizeRideResponse,
   FleetAnalyticsResponse,
+  ImportRideResponse,
   LiveAnalysisSnapshot,
   MagnetTypeLiteral,
   RideListResponse,
@@ -246,6 +247,29 @@ export class CloudClient {
       form.append('magnet_type', opts.magnetType);
     }
     return this.authedJson<CalibrationAnalyzeResponse>('/api/v1/calibration/analyze', {
+      method: 'POST',
+      body: form,
+    });
+  }
+
+  /** Upload a local ride or calibration log (.jsonl, .jsonl.gz, .csv) via `POST /api/v1/rides/import`. */
+  async importRideFile(
+    file: Blob,
+    fileName: string,
+    opts?: { clientName?: string; magnetType?: MagnetTypeLiteral; deduplicate?: boolean },
+  ): Promise<ImportRideResponse> {
+    const form = new FormData();
+    form.append('file', file, fileName);
+    if (opts?.clientName?.trim()) {
+      form.append('client_name', opts.clientName.trim());
+    }
+    if (opts?.magnetType) {
+      form.append('magnet_type', opts.magnetType);
+    }
+    if (opts?.deduplicate !== undefined) {
+      form.append('deduplicate', opts.deduplicate ? 'true' : 'false');
+    }
+    return this.authedJson<ImportRideResponse>('/api/v1/rides/import', {
       method: 'POST',
       body: form,
     });

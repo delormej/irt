@@ -70,6 +70,8 @@ This document records the architectural decisions, security model, storage schem
 ```text
 _rides/
   <ride_id>.json                       # ride_id -> {ride_id, client_name, storage_prefix, created_at}
+_import_hashes/
+  <sha256>.json                        # Normalized content SHA-256 -> existing imported ride_id (dedup)
 rides/
   YYYY/MM/DD/<ride_id>/
     manifest.json                      # Status, client_name, transport, counts, bytes, metadata
@@ -161,7 +163,7 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
   - Clean drain + `POST /api/v1/rides/{ride_id}/finalize` on stop or device disconnect.
 - Surface telemetry in two UI locations using domain naming (no phase labels in app code):
   - [`LiveErgAnalysisCard`](file:///home/antigravity/delormej/irt/pwa/src/components/LiveErgAnalysisCard.tsx) renders live tracking, step settle, RLS `θ`, PM lag, and feedback on both the **Live Ride** screen (and Calibration Lab) and the **Cloud Console** tab.
-  - [`CloudConsoleView`](file:///home/antigravity/delormej/irt/pwa/src/components/CloudConsoleView.tsx) provides a dedicated **Cloud Console** tab with live feedback + quick markers, cross-ride fleet analytics (`GET /api/v1/analytics/fleet`), inline SVG tracking/drift trend charts, interactive ride report inspection, calibration fitting, and connection settings (`CloudSyncCard`).
+  - [`CloudConsoleView`](file:///home/antigravity/delormej/irt/pwa/src/components/CloudConsoleView.tsx) provides a dedicated **Cloud Console** tab with live feedback + quick markers, cross-ride fleet analytics (`GET /api/v1/analytics/fleet`), inline SVG tracking/drift trend charts, interactive ride report inspection, drag-and-drop multi-file local log import (`POST /api/v1/rides/import` for `.jsonl`, `.jsonl.gz`, and Calibration Lab `.csv` with SHA-256 deduplication), calibration fitting, and connection settings (`CloudSyncCard`).
 
 **Rationale:**
 - Observer decoupling keeps `AntSessionRecorder` unaware of cloud networking; disabling auto-stream or leaving the backend unconfigured imposes zero network overhead.

@@ -75,6 +75,8 @@ class RideManifest(BaseModel):
     compressed_bytes: int = 0
     metadata: Optional[RideUserMetadata] = None
     summary_available: bool = False
+    source_filename: Optional[str] = None
+    content_sha256: Optional[str] = None
 
 
 class CreateRideResponse(BaseModel):
@@ -217,6 +219,11 @@ class FinalizeRideResponse(BaseModel):
     summary: RideSummaryReport
     raw_jsonl_path: str
     summary_path: str
+
+
+class ImportRideResponse(FinalizeRideResponse):
+    deduplicated: bool = False
+    source_filename: Optional[str] = None
 
 
 # =============================================================================

@@ -3222,6 +3222,9 @@ export function App() {
               calBusy={cloud.calBusy}
               calResult={cloud.calResult}
               calError={cloud.calError}
+              uploadingLogs={cloud.uploadingLogs}
+              uploadProgress={cloud.uploadProgress}
+              uploadSummary={cloud.uploadSummary}
               canApplySettings={caps.canReadWriteSettings}
               onSaveAndVerify={cloud.saveAndVerify}
               onClearCredentials={cloud.clearCredentials}
@@ -3235,6 +3238,8 @@ export function App() {
               }}
               onRefreshRides={cloud.refreshRides}
               onSelectRide={cloud.selectRide}
+              onImportRideFiles={cloud.importRideFiles}
+              onClearUploadSummary={cloud.clearUploadSummary}
               onDownloadRide={cloud.downloadRide}
               onAnalyzeRide={(rideId) => cloud.analyzeRide(rideId)}
               onApplyCloudSettings={handleApplyCloudSettings}

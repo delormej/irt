@@ -112,6 +112,49 @@ describe('CloudClient (Shared Bearer API Token)', () => {
           warnings: [],
         });
       }
+      if (url.endsWith('/api/v1/rides/import')) {
+        return jsonResponse({
+          ride_id: 'ride_imported_1',
+          deduplicated: false,
+          source_filename: 'saved.jsonl',
+          raw_jsonl_path: 'rides/2026/01/01/ride_imported_1/raw.jsonl',
+          summary_path: 'rides/2026/01/01/ride_imported_1/analysis/summary.json',
+          manifest: {
+            ride_id: 'ride_imported_1',
+            client_name: 'Garage PWA',
+            status: 'finalized',
+            transport: 'ant',
+            magnet_type: 'large',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+            date_prefix: '2026/01/01',
+            storage_prefix: 'rides/2026/01/01/ride_imported_1',
+            chunk_count: 0,
+            line_count: 5,
+            raw_bytes: 120,
+            compressed_bytes: 0,
+            summary_available: true,
+            source_filename: 'saved.jsonl',
+          },
+          summary: {
+            ride_id: 'ride_imported_1',
+            generated_at: '2026-01-01T00:00:00Z',
+            magnet_type: 'large',
+            duration_s: 30,
+            total_lines: 5,
+            total_packets: 4,
+            marker_count: 0,
+            has_pm_data: false,
+            baseline_a0: { steady_samples: 0, step_count: 0, disturbance_count: 0 },
+            rls_theta: { c0_w: 0, delta_f_n: 0, kappa: 0, trace_p: 0, update_count: 0 },
+            model_comparison_a3: [],
+            zone_biases_w: {},
+            steps: [],
+            disturbances: [],
+            feedback: [],
+          },
+        });
+      }
 
       throw new Error(`Unexpected URL: ${url}`);
     };
@@ -155,6 +198,14 @@ describe('CloudClient (Shared Bearer API Token)', () => {
     });
     expect(calFromCsv.cal_id).toBe('cal_1');
 
+    const imported = await client.importRideFile(
+      new Blob(['{"type":"session"}\n'], { type: 'application/x-ndjson' }),
+      'saved.jsonl',
+      { clientName: 'Garage PWA', deduplicate: true },
+    );
+    expect(imported.ride_id).toBe('ride_imported_1');
+    expect(imported.deduplicated).toBe(false);
+
     for (const call of seen) {
       expect(call.auth).toBe('Bearer my-secret-token');
     }
@@ -165,6 +216,8 @@ describe('CloudClient (Shared Bearer API Token)', () => {
     expect(seen[6].contentType).toBe('application/json');
     expect(seen[7].url).toBe('https://cloud.test/api/v1/calibration/analyze');
     expect(seen[7].contentType).toBeNull(); // FormData boundary set by fetch
+    expect(seen[8].url).toBe('https://cloud.test/api/v1/rides/import');
+    expect(seen[8].contentType).toBeNull(); // FormData boundary set by fetch
   });
 
   it('throws CloudApiError on HTTP 401 and rejects when token is empty', async () => {

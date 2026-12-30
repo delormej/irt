@@ -37,6 +37,7 @@ All `/api/v1/*` REST routes require `Authorization: Bearer <token>`.
 - `GET /healthz` — unauthenticated service status, storage backend, and region
 - `GET /api/v1/auth/verify` — verify Bearer API token (`Cache-Control: no-store`)
 - `POST /api/v1/rides` — create a ride (optional `client_name`, `metadata`, `session_meta`)
+- `POST /api/v1/rides/import` — single-request multipart upload of local `.jsonl`, `.jsonl.gz`, or Calibration Lab `.csv` logs with timestamp preservation, CSV conversion, SHA-256 deduplication (`_import_hashes/`), and immediate summary generation
 - `GET /api/v1/rides` — list recent rides (`?limit=50`)
 - `GET /api/v1/rides/{ride_id}` — fetch ride manifest
 - `WS /api/v1/rides/{ride_id}/stream` — live telemetry stream (first-frame `{"type":"auth","token":"..."}` required; query-string tokens rejected with `4401`)
@@ -47,6 +48,13 @@ All `/api/v1/*` REST routes require `Authorization: Bearer <token>`.
 - `POST /api/v1/rides/{ride_id}/finalize` — assemble `raw.jsonl` and generate final summary report
 - `GET /api/v1/analytics/fleet` — cross-ride fleet analytics summary and chronological trend series (`?limit=25`)
 - `POST /api/v1/calibration/analyze` — accepts `multipart/form-data` (`.csv`/`.jsonl` upload) or `application/json` (`CalibrationAnalyzeRideRequest` referencing a stored `ride_id`)
+
+Batch upload local logs from the command line (stdlib-only, no extra packages):
+
+```bash
+export IRT_API_TOKEN="..."
+python3 backend/scripts/upload_local_logs.py ~/Downloads/irt-*.jsonl data/bench_2026/
+```
 
 ## Environment Variables
 

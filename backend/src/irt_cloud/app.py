@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import gzip
+import hashlib
+import io
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -39,16 +43,19 @@ from irt_cloud.schemas import (
     FleetAnalyticsResponse,
     FleetRidePoint,
     HealthResponse,
+    ImportRideResponse,
     LiveAnalysisSnapshot,
     RideListResponse,
     RideManifest,
     RideSummaryReport,
+    RideUserMetadata,
 )
 from irt_cloud.storage import StorageBackend, build_storage_backend
 
 logger = logging.getLogger(__name__)
 
 RIDE_INDEX_PREFIX = "_rides"
+IMPORT_HASH_PREFIX = "_import_hashes"
 WS_AUTH_TIMEOUT_S = 5.0
 WS_FLUSH_LINE_THRESHOLD = 25
 WS_FLUSH_INTERVAL_S = 5.0
@@ -57,6 +64,9 @@ WS_SNAPSHOT_LINE_THRESHOLD = 4
 WS_CLOSE_UNAUTHORIZED = 4401
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_FILENAME_TS_RE = re.compile(
+    r"(?P<y>20\d{2})[-_]?(?P<mo>\d{2})[-_]?(?P<d>\d{2})[_T-]?(?P<h>\d{2})[-_:]?(?P<mi>\d{2})[-_:]?(?P<s>\d{2})"
+)
 
 
 def _utc_now() -> datetime:
@@ -69,6 +79,10 @@ def _utc_iso(dt: Optional[datetime] = None) -> str:
 
 def _ride_index_path(ride_id: str) -> str:
     return f"{RIDE_INDEX_PREFIX}/{ride_id}.json"
+
+
+def _import_hash_path(sha256: str) -> str:
+    return f"{IMPORT_HASH_PREFIX}/{sha256}.json"
 
 
 def _sanitize_filename(filename: Optional[str]) -> str:
@@ -252,8 +266,313 @@ def _persist_chunk(
     return chunk_index, len(gz_bytes), raw_bytes
 
 
-def _finalize_ride_storage(storage: StorageBackend, manifest: RideManifest) -> FinalizeRideResponse:
-    raw_bytes = _assemble_raw_jsonl(storage, manifest)
+def _parse_iso_to_utc(raw: Any) -> Optional[datetime]:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _extract_timestamp_from_filename(filename: str) -> Optional[datetime]:
+    m = _FILENAME_TS_RE.search(filename)
+    if not m:
+        return None
+    try:
+        return datetime(
+            int(m.group("y")),
+            int(m.group("mo")),
+            int(m.group("d")),
+            int(m.group("h")),
+            int(m.group("mi")),
+            int(m.group("s")),
+            tzinfo=timezone.utc,
+        )
+    except ValueError:
+        return None
+
+
+def _parse_optional_finite_float(raw: Any) -> Optional[float]:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _looks_like_calibration_csv(raw_text: str, filename: str) -> bool:
+    name_l = filename.lower()
+    if name_l.endswith(".gz"):
+        name_l = name_l[:-3]
+    if name_l.endswith(".csv"):
+        return True
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        low = stripped.lower()
+        return not low.startswith("{") and "elapsed_s" in low and "roller_speed_mps" in low
+    return False
+
+
+def _convert_calibration_csv_to_jsonl(raw_text: str, filename: str) -> tuple[bytes, datetime, int]:
+    """Convert a Calibration Lab CSV into canonical JSONL compatible with LiveErgAnalyzer & load_ant_jsonl."""
+    reader = csv.DictReader(io.StringIO(raw_text))
+    fieldnames = {h.strip() for h in (reader.fieldnames or []) if isinstance(h, str)}
+    if "elapsed_s" not in fieldnames or "roller_speed_mps" not in fieldnames:
+        raise HTTPException(
+            status_code=400,
+            detail="CSV must include 'elapsed_s' and 'roller_speed_mps' columns.",
+        )
+
+    rows: list[dict[str, str]] = []
+    first_ts_ms: Optional[float] = None
+    for row in reader:
+        if not isinstance(row, dict):
+            continue
+        elapsed_s = _parse_optional_finite_float(row.get("elapsed_s"))
+        speed_mps = _parse_optional_finite_float(row.get("roller_speed_mps"))
+        if elapsed_s is None or speed_mps is None:
+            continue
+        rows.append(row)
+        if first_ts_ms is None:
+            cand_ts = _parse_optional_finite_float(row.get("timestamp_ms"))
+            if cand_ts is not None and cand_ts > 1_000_000_000_000:
+                first_ts_ms = cand_ts
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="CSV contains no valid telemetry rows.")
+
+    if first_ts_ms is not None:
+        started_dt = datetime.fromtimestamp(first_ts_ms / 1000.0, tz=timezone.utc)
+    else:
+        started_dt = _extract_timestamp_from_filename(filename) or _utc_now()
+
+    started_ms = int(started_dt.timestamp() * 1000)
+    lines: list[str] = [
+        json.dumps(
+            {
+                "v": 1,
+                "type": "session",
+                "startedAt": _utc_iso(started_dt),
+                "startedMs": started_ms,
+                "transport": "ant",
+                "sourceFilename": filename,
+            },
+            separators=(",", ":"),
+        )
+    ]
+
+    for row in rows:
+        elapsed_s = float(row["elapsed_s"])
+        elapsed_ms = int(round(max(0.0, elapsed_s) * 1000.0))
+        ts_ms = _parse_optional_finite_float(row.get("timestamp_ms"))
+        row_ts = int(round(ts_ms)) if ts_ms is not None else started_ms + elapsed_ms
+        speed_mps = float(row["roller_speed_mps"])
+
+        lines.append(
+            json.dumps(
+                {
+                    "v": 1,
+                    "type": "packet",
+                    "tsMs": row_ts,
+                    "elapsedMs": elapsed_ms,
+                    "dir": "RX",
+                    "src": "trainer",
+                    "page": 16,
+                    "decoded": {"speedMps": speed_mps},
+                },
+                separators=(",", ":"),
+            )
+        )
+
+        roller_watts = _parse_optional_finite_float(row.get("roller_watts"))
+        if roller_watts is not None:
+            lines.append(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "packet",
+                        "tsMs": row_ts,
+                        "elapsedMs": elapsed_ms,
+                        "dir": "RX",
+                        "src": "trainer",
+                        "page": 25,
+                        "decoded": {"instantPowerW": roller_watts},
+                    },
+                    separators=(",", ":"),
+                )
+            )
+
+        actual_servo = _parse_optional_finite_float(row.get("actual_servo"))
+        pcb_temp_c = _parse_optional_finite_float(row.get("pcb_temp_c"))
+        target_power_w = _parse_optional_finite_float(row.get("target_power_w"))
+        if actual_servo is not None or pcb_temp_c is not None or (target_power_w is not None and target_power_w > 0):
+            dec241: dict[str, Any] = {}
+            if actual_servo is not None:
+                dec241["servoPosition"] = actual_servo
+            if pcb_temp_c is not None:
+                dec241["temperature"] = pcb_temp_c
+            if target_power_w is not None and target_power_w > 0:
+                dec241["resistanceMode"] = 2
+                dec241["ergTargetW"] = target_power_w
+            lines.append(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "packet",
+                        "tsMs": row_ts,
+                        "elapsedMs": elapsed_ms,
+                        "dir": "RX",
+                        "src": "trainer",
+                        "page": 241,
+                        "decoded": dec241,
+                    },
+                    separators=(",", ":"),
+                )
+            )
+
+        pm_watts = _parse_optional_finite_float(row.get("pm_watts"))
+        if pm_watts is not None:
+            dec_pm: dict[str, Any] = {"instantPowerW": pm_watts}
+            pm_cad = _parse_optional_finite_float(row.get("pm_cadence"))
+            if pm_cad is not None:
+                dec_pm["cadenceRpm"] = pm_cad
+            lines.append(
+                json.dumps(
+                    {
+                        "v": 1,
+                        "type": "packet",
+                        "tsMs": row_ts,
+                        "elapsedMs": elapsed_ms,
+                        "dir": "RX",
+                        "src": "power_meter",
+                        "page": 16,
+                        "decoded": dec_pm,
+                    },
+                    separators=(",", ":"),
+                )
+            )
+
+    normalized_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    return normalized_bytes, started_dt, len(lines)
+
+
+def _inspect_jsonl_import(
+    raw_text: str,
+    filename: str,
+) -> tuple[bytes, datetime, Literal["ant", "ble", "mixed"], Literal["large", "small"], Optional[RideUserMetadata], Optional[dict[str, Any]], int]:
+    """Validate and inspect an uploaded JSONL telemetry file."""
+    lines = _normalize_lines(raw_text.splitlines())
+    if not lines:
+        raise HTTPException(status_code=400, detail="Uploaded file contains no lines.")
+
+    valid_lines = 0
+    saw_ant = False
+    saw_ble = False
+    session_transport: Optional[str] = None
+    started_dt: Optional[datetime] = None
+    magnet_type: Literal["large", "small"] = "large"
+    magnet_explicit = False
+    session_meta: Optional[dict[str, Any]] = None
+    merged_meta: dict[str, Any] = {}
+
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        valid_lines += 1
+
+        rec_type = obj.get("type")
+        if rec_type == "packet":
+            saw_ant = True
+        elif rec_type == "ble":
+            saw_ble = True
+        elif rec_type in ("session", "meta"):
+            if rec_type == "session" and session_meta is None:
+                session_meta = obj
+            if isinstance(obj.get("transport"), str):
+                t_val = obj["transport"].strip().lower()
+                if t_val in ("ant", "ble", "mixed") and session_transport is None:
+                    session_transport = t_val
+            if started_dt is None:
+                started_dt = _parse_iso_to_utc(obj.get("startedAt"))
+            if started_dt is None:
+                s_ms = _parse_optional_finite_float(obj.get("startedMs"))
+                if s_ms is not None and s_ms > 1_000_000_000_000:
+                    started_dt = datetime.fromtimestamp(s_ms / 1000.0, tz=timezone.utc)
+
+            mag_cal = obj.get("fecMagCal")
+            if isinstance(mag_cal, dict):
+                mt = mag_cal.get("magnetType")
+                ver = _parse_optional_finite_float(mag_cal.get("version"))
+                if mt == "small" or (ver is not None and ver >= 4):
+                    magnet_type = "small"
+                    magnet_explicit = True
+                elif mt == "large":
+                    magnet_type = "large"
+                    magnet_explicit = True
+
+            raw_meta = obj.get("rideMetadata") or obj.get("metadata")
+            if isinstance(raw_meta, dict):
+                for k, v in raw_meta.items():
+                    if v is not None:
+                        merged_meta[k] = v
+                if not magnet_explicit and raw_meta.get("magnetType") in ("large", "small"):
+                    magnet_type = raw_meta["magnetType"]
+
+    if valid_lines == 0:
+        raise HTTPException(status_code=400, detail="Uploaded file contains no valid JSON object lines.")
+
+    if started_dt is None:
+        started_dt = _extract_timestamp_from_filename(filename) or _utc_now()
+
+    if saw_ant and saw_ble:
+        transport: Literal["ant", "ble", "mixed"] = "mixed"
+    elif saw_ble or session_transport == "ble":
+        transport = "ble"
+    elif session_transport == "mixed":
+        transport = "mixed"
+    else:
+        transport = "ant"
+
+    metadata: Optional[RideUserMetadata] = None
+    if merged_meta:
+        try:
+            metadata = RideUserMetadata.model_validate(merged_meta)
+        except Exception:
+            metadata = None
+
+    normalized_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    return normalized_bytes, started_dt, transport, magnet_type, metadata, session_meta, len(lines)
+
+
+def _finalize_ride_storage(
+    storage: StorageBackend,
+    manifest: RideManifest,
+    *,
+    raw_bytes: Optional[bytes] = None,
+) -> FinalizeRideResponse:
+    if raw_bytes is None:
+        raw_bytes = _assemble_raw_jsonl(storage, manifest)
     raw_text = raw_bytes.decode("utf-8", errors="replace")
     raw_jsonl_path = f"{manifest.storage_prefix}/raw.jsonl"
     storage.put_bytes(raw_jsonl_path, raw_bytes, content_type="application/x-ndjson")
@@ -415,6 +734,159 @@ def create_app(
             ride_id=ride_id,
             manifest=manifest,
             ws_path=f"/api/v1/rides/{ride_id}/stream",
+        )
+
+    @app.post(
+        "/api/v1/rides/import",
+        response_model=ImportRideResponse,
+        dependencies=[Depends(require_api_token)],
+    )
+    async def import_ride(request: Request) -> ImportRideResponse:
+        content_type = request.headers.get("content-type", "").lower()
+        if "multipart/form-data" not in content_type:
+            raise HTTPException(
+                status_code=415,
+                detail="Expected 'multipart/form-data' upload with a 'file' field.",
+            )
+
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="Multipart request must include a 'file' field.")
+
+        raw_bytes = await upload.read()
+        if len(raw_bytes) > cfg.max_upload_bytes:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum size.")
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        safe_filename = _sanitize_filename(getattr(upload, "filename", "ride.jsonl"))
+
+        raw_mag = form.get("magnet_type")
+        override_magnet: Optional[Literal["large", "small"]] = None
+        if raw_mag in ("large", "small"):
+            override_magnet = raw_mag  # type: ignore[assignment]
+        elif raw_mag not in (None, ""):
+            raise HTTPException(status_code=400, detail="Invalid magnet_type; expected 'large' or 'small'.")
+
+        raw_transport = form.get("transport")
+        override_transport: Optional[Literal["ant", "ble", "mixed"]] = None
+        if raw_transport in ("ant", "ble", "mixed"):
+            override_transport = raw_transport  # type: ignore[assignment]
+        elif raw_transport not in (None, ""):
+            raise HTTPException(status_code=400, detail="Invalid transport; expected 'ant', 'ble', or 'mixed'.")
+
+        raw_client_name = form.get("client_name")
+        client_name = (
+            raw_client_name.strip()
+            if isinstance(raw_client_name, str) and raw_client_name.strip()
+            else "import"
+        )
+
+        raw_dedup = form.get("deduplicate")
+        deduplicate = True
+        if isinstance(raw_dedup, str) and raw_dedup.strip().lower() in ("false", "0", "no"):
+            deduplicate = False
+
+        if safe_filename.lower().endswith(".gz") or raw_bytes[:2] == b"\x1f\x8b":
+            decompressed = _safe_gzip_decompress(raw_bytes, cfg.max_upload_bytes)
+        else:
+            decompressed = raw_bytes
+
+        raw_text = decompressed.decode("utf-8", errors="replace")
+        if _looks_like_calibration_csv(raw_text, safe_filename):
+            normalized_bytes, started_dt, line_count = _convert_calibration_csv_to_jsonl(
+                raw_text,
+                safe_filename,
+            )
+            detected_transport: Literal["ant", "ble", "mixed"] = "ant"
+            detected_magnet: Literal["large", "small"] = "large"
+            metadata: Optional[RideUserMetadata] = None
+            session_meta: Optional[dict[str, Any]] = None
+        else:
+            (
+                normalized_bytes,
+                started_dt,
+                detected_transport,
+                detected_magnet,
+                metadata,
+                session_meta,
+                line_count,
+            ) = _inspect_jsonl_import(raw_text, safe_filename)
+
+        content_sha256 = hashlib.sha256(normalized_bytes).hexdigest()
+
+        if deduplicate:
+            hash_entry = store.get_json(_import_hash_path(content_sha256))
+            existing_ride_id = hash_entry.get("ride_id") if isinstance(hash_entry, dict) else None
+            if isinstance(existing_ride_id, str):
+                existing = _load_ride_manifest(store, existing_ride_id)
+                if existing is not None:
+                    existing_summary_raw = store.get_json(f"{existing.storage_prefix}/analysis/summary.json")
+                    if existing_summary_raw is not None:
+                        return ImportRideResponse(
+                            ride_id=existing.ride_id,
+                            manifest=existing,
+                            summary=RideSummaryReport.model_validate(existing_summary_raw),
+                            raw_jsonl_path=f"{existing.storage_prefix}/raw.jsonl",
+                            summary_path=f"{existing.storage_prefix}/analysis/summary.json",
+                            deduplicated=True,
+                            source_filename=existing.source_filename or safe_filename,
+                        )
+
+        date_prefix = started_dt.strftime("%Y/%m/%d")
+        ride_id = f"ride_{started_dt.strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(4)}"
+        storage_prefix = f"rides/{date_prefix}/{ride_id}"
+        now_iso = _utc_iso()
+
+        manifest = RideManifest(
+            ride_id=ride_id,
+            client_name=client_name,
+            status="streaming",
+            transport=override_transport or detected_transport,
+            magnet_type=override_magnet or detected_magnet,
+            created_at=_utc_iso(started_dt),
+            updated_at=now_iso,
+            date_prefix=date_prefix,
+            storage_prefix=storage_prefix,
+            chunk_count=0,
+            line_count=line_count,
+            raw_bytes=len(normalized_bytes),
+            compressed_bytes=0,
+            metadata=metadata,
+            source_filename=safe_filename,
+            content_sha256=content_sha256,
+        )
+        _save_ride_manifest(store, manifest)
+        store.put_json(
+            _ride_index_path(ride_id),
+            {
+                "ride_id": ride_id,
+                "client_name": client_name,
+                "storage_prefix": storage_prefix,
+                "created_at": manifest.created_at,
+            },
+        )
+        if session_meta is not None:
+            store.put_json(f"{storage_prefix}/session_meta.json", session_meta)
+        store.put_json(
+            _import_hash_path(content_sha256),
+            {
+                "ride_id": ride_id,
+                "source_filename": safe_filename,
+                "created_at": manifest.created_at,
+            },
+        )
+
+        finalized = _finalize_ride_storage(store, manifest, raw_bytes=normalized_bytes)
+        return ImportRideResponse(
+            ride_id=finalized.ride_id,
+            manifest=finalized.manifest,
+            summary=finalized.summary,
+            raw_jsonl_path=finalized.raw_jsonl_path,
+            summary_path=finalized.summary_path,
+            deduplicated=False,
+            source_filename=safe_filename,
         )
 
     @app.get(

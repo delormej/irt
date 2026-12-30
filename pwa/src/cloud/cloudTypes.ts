@@ -55,6 +55,8 @@ export interface RideManifest {
   compressed_bytes: number;
   metadata?: RideUserMetadata | null;
   summary_available: boolean;
+  source_filename?: string | null;
+  content_sha256?: string | null;
 }
 
 export interface CreateRideResponse {
@@ -197,6 +199,23 @@ export interface FinalizeRideResponse {
   summary: RideSummaryReport;
   raw_jsonl_path: string;
   summary_path: string;
+}
+
+export interface ImportRideResponse extends FinalizeRideResponse {
+  deduplicated: boolean;
+  source_filename?: string | null;
+}
+
+export interface LogUploadProgress {
+  current: number;
+  total: number;
+  filename: string;
+}
+
+export interface LogUploadSummary {
+  imported: number;
+  deduplicated: number;
+  failed: Array<{ filename: string; error: string }>;
 }
 
 export interface CalibrationAnalyzeRideRequest {

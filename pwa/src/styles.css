@@ -5886,3 +5886,33 @@ fieldset.md-field-group:disabled {
 .md-cloud-table tbody tr:last-child td {
   border-bottom: none;
 }
+
+.md-cloud-dropzone {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1.5px dashed var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.md-cloud-dropzone.is-drag-over {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 45%, transparent);
+  color: var(--md-sys-color-on-surface);
+}
+
+.md-cloud-source-file {
+  font-size: 0.78rem;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -380,9 +380,13 @@ class LiveErgAnalyzer:
 
     def _extract_elapsed_s(self, record: Dict[str, Any]) -> float:
         em = _to_float(record.get("elapsedMs"))
+        if em is None:
+            em = _to_float(record.get("elapsed_ms"))
         if em is not None:
             return max(0.0, em / 1000.0)
         ts_ms = _to_float(record.get("tsMs"))
+        if ts_ms is None:
+            ts_ms = _to_float(record.get("ts_ms"))
         if ts_ms is not None:
             if self._started_ms is None:
                 self._started_ms = ts_ms
@@ -789,6 +793,16 @@ class LiveErgAnalyzer:
             return
 
         src = record.get("src")
+        if src is None:
+            src = record.get("source")
+        if not src:
+            dev_type = record.get("device_type")
+            if dev_type == 17 or (isinstance(dev_type, str) and dev_type.strip().lower() == "fec"):
+                src = "trainer"
+            elif dev_type == 11 or (
+                isinstance(dev_type, str) and dev_type.strip().lower() in ("bp", "bike_power")
+            ):
+                src = "power_meter"
         raw_page = record.get("page")
         page: Optional[int] = None
         if isinstance(raw_page, (int, float)) and not isinstance(raw_page, bool) and math.isfinite(raw_page):
@@ -796,7 +810,10 @@ class LiveErgAnalyzer:
         dec_raw = record.get("decoded")
         dec: Dict[str, Any] = dict(dec_raw) if isinstance(dec_raw, dict) else {}
 
-        raw_bytes = _parse_hex_bytes(record.get("hex"))
+        raw_hex = record.get("hex")
+        if raw_hex is None:
+            raw_hex = record.get("raw_hex")
+        raw_bytes = _parse_hex_bytes(raw_hex)
         if raw_bytes is not None and len(raw_bytes) >= 8:
             if page is None:
                 page = raw_bytes[0]

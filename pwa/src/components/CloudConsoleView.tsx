@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CloudStreamStateSnapshot } from '../cloud/cloudStreamManager';
 import {
   CalibrationAnalyzeResponse,
@@ -7,6 +7,8 @@ import {
   FirmwareRecommendedSettings,
   FleetAnalyticsResponse,
   LiveAnalysisSnapshot,
+  LogUploadProgress,
+  LogUploadSummary,
   QUICK_MARKER_PRESETS,
   RideManifest,
   RideSummaryReport,
@@ -37,6 +39,7 @@ import {
   InsightsIcon,
   ReplayIcon,
   ScienceIcon,
+  UploadIcon,
   WarningIcon,
 } from './m3/Icons';
 
@@ -62,6 +65,9 @@ export interface CloudConsoleViewProps {
   calBusy: boolean;
   calResult: CalibrationAnalyzeResponse | null;
   calError: string | null;
+  uploadingLogs: boolean;
+  uploadProgress: LogUploadProgress | null;
+  uploadSummary: LogUploadSummary | null;
   canApplySettings: boolean;
   onSaveAndVerify: (apiUrl: string, apiToken: string, clientName: string) => Promise<boolean>;
   onClearCredentials: () => void;
@@ -72,6 +78,8 @@ export interface CloudConsoleViewProps {
   onSendMarker: (label: string, details?: Record<string, unknown>) => void;
   onRefreshRides: () => Promise<void>;
   onSelectRide: (rideId: string | null, manifestHint?: RideManifest) => Promise<void>;
+  onImportRideFiles: (files: FileList | File[]) => Promise<void>;
+  onClearUploadSummary: () => void;
   onDownloadRide: (rideId: string) => Promise<void>;
   onAnalyzeRide: (rideId: string) => Promise<unknown>;
   onApplyCloudSettings: (settings: FirmwareRecommendedSettings) => Promise<void>;
@@ -126,6 +134,9 @@ export function CloudConsoleView({
   calBusy,
   calResult,
   calError,
+  uploadingLogs,
+  uploadProgress,
+  uploadSummary,
   canApplySettings,
   onSaveAndVerify,
   onClearCredentials,
@@ -136,6 +147,8 @@ export function CloudConsoleView({
   onSendMarker,
   onRefreshRides,
   onSelectRide,
+  onImportRideFiles,
+  onClearUploadSummary,
   onDownloadRide,
   onAnalyzeRide,
   onApplyCloudSettings,
@@ -144,6 +157,8 @@ export function CloudConsoleView({
   const [trendMode, setTrendMode] = useState<TrendMode>('tracking');
   const [markerNote, setMarkerNote] = useState('');
   const [applyingCal, setApplyingCal] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fleetRides = fleetAnalytics?.rides ?? [];
   const layout = DEFAULT_FLEET_CHART_LAYOUT;
@@ -563,7 +578,26 @@ export function CloudConsoleView({
 
       {/* 3. Cloud Ride History & Interactive Ride Report Inspector */}
       {isConfigured && (
-        <section className="md-card" id="cloud-ride-history">
+        <section
+          className="md-card"
+          id="cloud-ride-history"
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDragOver) setIsDragOver(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDragOver(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            if (!uploadingLogs && e.dataTransfer?.files?.length) {
+              void onImportRideFiles(e.dataTransfer.files);
+            }
+          }}
+        >
           <div className="md-card-header">
             <div className="md-card-title-group">
               <span className="md-card-icon">
@@ -577,16 +611,96 @@ export function CloudConsoleView({
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              className="md-btn md-btn-text sm"
-              disabled={loadingRides}
-              onClick={() => void onRefreshRides()}
-            >
-              <ReplayIcon size={15} />
-              {loadingRides ? 'Refreshing…' : 'Refresh'}
-            </button>
+            <div className="md-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".jsonl,.jsonl.gz,.ndjson,.gz,.csv"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (files && files.length > 0) {
+                    void onImportRideFiles(files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="md-btn md-btn-tonal sm"
+                disabled={uploadingLogs}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadIcon size={15} />
+                {uploadingLogs ? 'Uploading…' : 'Upload Logs'}
+              </button>
+              <button
+                type="button"
+                className="md-btn md-btn-text sm"
+                disabled={loadingRides}
+                onClick={() => void onRefreshRides()}
+              >
+                <ReplayIcon size={15} />
+                {loadingRides ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
           </div>
+
+          <div className={`md-cloud-dropzone${isDragOver ? ' is-drag-over' : ''}`}>
+            <span>
+              {isDragOver
+                ? 'Drop files to import into Cloud Ride History'
+                : 'Drop local .jsonl, .jsonl.gz, or .csv logs here, or click Upload Logs'}
+            </span>
+            <span className="md-muted">Deduplicated automatically by SHA-256</span>
+          </div>
+
+          {uploadingLogs && uploadProgress && (
+            <div className="md-banner info" role="status" style={{ marginBottom: 12 }}>
+              <span className="md-banner-icon">
+                <InfoIcon size={16} />
+              </span>
+              <span>
+                Uploading {uploadProgress.current} of {uploadProgress.total}:{' '}
+                <strong className="mono">{uploadProgress.filename}</strong>…
+              </span>
+            </div>
+          )}
+
+          {uploadSummary && !uploadingLogs && (
+            <div
+              className={`md-banner ${uploadSummary.failed.length > 0 ? 'error' : 'info'}`}
+              role="status"
+              style={{ marginBottom: 12 }}
+            >
+              <span className="md-banner-icon">
+                {uploadSummary.failed.length > 0 ? (
+                  <WarningIcon size={16} />
+                ) : (
+                  <CheckIcon size={16} />
+                )}
+              </span>
+              <span style={{ flex: 1 }}>
+                {uploadSummary.imported} imported
+                {uploadSummary.deduplicated > 0
+                  ? ` · ${uploadSummary.deduplicated} duplicate${uploadSummary.deduplicated === 1 ? '' : 's'} skipped`
+                  : ''}
+                {uploadSummary.failed.length > 0
+                  ? ` · ${uploadSummary.failed.length} failed (${uploadSummary.failed
+                      .map((f) => `${f.filename}: ${f.error}`)
+                      .join('; ')})`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                className="md-btn md-btn-text sm"
+                onClick={onClearUploadSummary}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {calError && (
             <div className="md-banner error" role="alert" style={{ marginBottom: 12 }}>
@@ -655,6 +769,14 @@ export function CloudConsoleView({
                         {ride.status}
                       </span>
                       <span className="md-chip sm">{ride.magnet_type}</span>
+                      {ride.source_filename && (
+                        <span
+                          className="md-muted mono md-cloud-source-file"
+                          title={ride.source_filename}
+                        >
+                          {ride.source_filename}
+                        </span>
+                      )}
                       <span className="md-muted">
                         {formatDateTimeShort(ride.created_at)} · {ride.transport.toUpperCase()} ·{' '}
                         {ride.line_count.toLocaleString()} lines ·{' '}

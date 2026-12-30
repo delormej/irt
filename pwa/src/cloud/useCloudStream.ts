@@ -22,6 +22,8 @@ import type {
   CloudStreamStatus,
   FleetAnalyticsResponse,
   LiveAnalysisSnapshot,
+  LogUploadProgress,
+  LogUploadSummary,
   MagnetTypeLiteral,
   RideManifest,
   RideSummaryReport,
@@ -83,6 +85,9 @@ export function useCloudStream({
   const [calBusy, setCalBusy] = useState(false);
   const [calResult, setCalResult] = useState<CalibrationAnalyzeResponse | null>(null);
   const [calError, setCalError] = useState<string | null>(null);
+  const [uploadingLogs, setUploadingLogs] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<LogUploadProgress | null>(null);
+  const [uploadSummary, setUploadSummary] = useState<LogUploadSummary | null>(null);
   const [lastCompletedRideId, setLastCompletedRideId] = useState<string | null>(null);
 
   const clientRef = useRef<CloudClient | null>(null);
@@ -513,6 +518,68 @@ export function useCloudStream({
     [getClient],
   );
 
+  const clearUploadSummary = useCallback(() => {
+    setUploadSummary(null);
+  }, []);
+
+  const importRideFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+      if (!configRef.current.apiUrl.trim() || !configRef.current.apiToken.trim()) {
+        setCloudError('Configure a Backend URL and API Token before uploading logs.');
+        return;
+      }
+
+      setUploadingLogs(true);
+      setUploadSummary(null);
+      setCloudError(null);
+
+      let imported = 0;
+      let deduplicated = 0;
+      const failed: Array<{ filename: string; error: string }> = [];
+      let lastRide: { rideId: string; summary: RideSummaryReport } | null = null;
+
+      try {
+        const client = getClient();
+        const clientName = configRef.current.clientName.trim() || 'IRT PWA';
+        for (let i = 0; i < list.length; i += 1) {
+          const file = list[i];
+          setUploadProgress({ current: i + 1, total: list.length, filename: file.name });
+          try {
+            const res = await client.importRideFile(file, file.name, {
+              clientName,
+              deduplicate: true,
+            });
+            if (res.deduplicated) {
+              deduplicated += 1;
+            } else {
+              imported += 1;
+            }
+            lastRide = { rideId: res.ride_id, summary: res.summary };
+          } catch (err) {
+            failed.push({
+              filename: file.name,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        setUploadSummary({ imported, deduplicated, failed });
+        await refreshRides();
+        if (lastRide) {
+          setSelectedRideId(lastRide.rideId);
+          setSelectedRideSummary(lastRide.summary);
+          setSelectedRideLive(null);
+          setRideDetailError(null);
+        }
+      } finally {
+        setUploadingLogs(false);
+        setUploadProgress(null);
+      }
+    },
+    [getClient, refreshRides],
+  );
+
   const effectiveStatus: CloudStreamStatus = !isConfigured
     ? 'unconfigured'
     : cloudError && !managerRef.current?.isActive
@@ -543,6 +610,9 @@ export function useCloudStream({
     calBusy,
     calResult,
     calError,
+    uploadingLogs,
+    uploadProgress,
+    uploadSummary,
     saveAndVerify,
     clearCredentials,
     updateApiUrl,
@@ -555,6 +625,8 @@ export function useCloudStream({
     refreshRides,
     refreshFleetAnalytics,
     selectRide,
+    importRideFiles,
+    clearUploadSummary,
     downloadRide,
     analyzeRide,
     analyzeCsv,
