@@ -106,6 +106,7 @@ import {
   RideViewProps,
   SURFACE_PRESETS,
   formatRiderWindCoeff,
+  resolvePmPairedToRoller,
   resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
@@ -1361,6 +1362,10 @@ export function App() {
     powerMeterConnectionState: trainer.powerMeterConnectionState,
     powerMeterTelemetry: trainer.powerMeterTelemetry,
     powerMeterLabel: isBleMode ? (blePm.deviceName ?? undefined) : undefined,
+    pmPairedToRoller: resolvePmPairedToRoller({
+      extraInfo: trainer.extraInfo,
+      isPmLinkedToRoller: !isBleMode && isPmLinkedToRoller,
+    }),
     busy: trainer.busy,
     screenAwake: wakeLock.active,
     extraInfo: trainer.extraInfo,

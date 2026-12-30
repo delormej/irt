@@ -655,6 +655,7 @@ export function useBleFtmsDevice() {
   const readingCalRef = useRef(false);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
   const externalPowerMeterRef = useRef<DeviceRef | null>(null);
+  const externalPowerMeterPowerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     logPausedRef.current = logPaused;
@@ -827,6 +828,7 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: data.speedMps,
       cadenceRpm: data.cadenceRpm ?? null,
       servoPos: latestExtraRef.current?.servoPosition ?? null,
@@ -853,6 +855,7 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: nextTelemetry.speedMps,
       cadenceRpm: null,
       servoPos: null,
@@ -1264,6 +1267,10 @@ export function useBleFtmsDevice() {
     },
     [getSessionMetadata],
   );
+
+  const setExternalPowerMeterPower = useCallback((powerW: number | undefined) => {
+    externalPowerMeterPowerRef.current = powerW;
+  }, []);
 
   const connect = useCallback(async () => {
     expectingDfuDisconnectRef.current = false;
@@ -2240,6 +2247,7 @@ export function useBleFtmsDevice() {
     recordMarker,
     recordExternalBleEvent,
     setExternalPowerMeter,
+    setExternalPowerMeterPower,
     statusMessage,
     error,
     busy,

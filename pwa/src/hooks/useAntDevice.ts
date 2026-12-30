@@ -1015,14 +1015,18 @@ export function useAntDevice() {
   const recordRidePoint = useCallback((now: number) => {
     const t = latestTelemetryRef.current;
     const ex = latestExtraRef.current;
-    const pmCadence =
-      pmConnectionStateRef.current === 'connected'
-        ? pmLatestTelemetryRef.current?.cadenceRpm
-        : undefined;
+    const pmConnected = pmConnectionStateRef.current === 'connected';
+    const pmCadence = pmConnected
+      ? pmLatestTelemetryRef.current?.cadenceRpm
+      : undefined;
+    const pmPowerW = pmConnected
+      ? pmLatestTelemetryRef.current?.instantPowerW
+      : undefined;
 
     const update = rideStatsAccRef.current.push({
       nowMs: now,
       instantPowerW: t.instantPowerW,
+      pmPowerW,
       speedMps: t.speedMps,
       cadenceRpm: pmCadence ?? t.cadenceRpm ?? null,
       servoPos: ex?.servoPosition ?? null,
