@@ -56,8 +56,15 @@ Verification & Artifacts
     debug build passing, clean release restored in `_build/`. PWA: `28/28`
     test files (`439/439` tests) passing and production build clean. CLI:
     `79/79` pytest passing.
-  - Live hardware smoke test: skipped (no roller awake on BLE or ANT+ during
-    release).
+  - Live hardware smoke test: PASS on small-magnet roller `5680`
+    (`CE:77:86:CE:D0:FD`, upgraded from `2.7.1`) — flashed
+    `IRT_V2_REV_A1_C_2_9_4.zip`, ANT+ `0x51`/`0xF4` (`2.9.4`), BLE advertising
+    & DIS `0x2A26` (`2.9.4`), FTMS 10A/10C, Admin 10D, buttonless DFU
+    `0xF0:0x64` (`dt=299 ms`) + clean re-flash, full ANT+ coexistence, and
+    post-reflash `0xF4` clean (`boot=3 reason=0x04 err=0x0000 up=10s`).
+    Confirmed Admin `0x46 -> 0xF5`: `F5 00 00 02 FF FF 00 01` (`FF FF` in
+    reserved bytes `4..5`; `gap_offset=0`, `version=2`, and
+    `magnet_type=small` preserved).
 
 --------------------------------------------------------------------------------
 Version 2.9.3  (2026-12-30)  [Async ANT BP Close Fix & Guardrailed HardFault Recovery]
