@@ -463,7 +463,12 @@ static void on_raw_stream_stop(void)
 {
 	m_raw_stream_idle_ticks = 0u;
 	speed_tick_stream_stop();
-	accelerometer_stream_stop();
+	if (accelerometer_stream_stop())
+	{
+		// Restoring normal mode re-entered MMA8652FC WAKE state (81.6 s ASLP_COUNT).
+		// Reload WDT so MMA8652FC always reaches SLEEP before WDT expires (closes late-probe race).
+		WDT_RELOAD();
+	}
 }
 
 static void raw_stream_drain_ticks(bool allow_partial)
@@ -821,7 +826,17 @@ static void on_power_down(bool accelerometer_wake_disable)
 {
 	LOG("[MAIN]:on_power_down \r\n");
 
-	on_raw_stream_stop();
+	if (accelerometer_wake_disable)
+	{
+		// Avoid 12 redundant TWI writes restoring WAKE mode right before accelerometer_reset().
+		m_raw_stream_idle_ticks = 0u;
+		speed_tick_stream_stop();
+		accelerometer_stream_mark_stopped();
+	}
+	else
+	{
+		on_raw_stream_stop();
+	}
 
 	CRITICAL_REGION_ENTER()
 	//sd_softdevice_disable();							// Disable the radios, so no new commands come in.
@@ -1604,7 +1619,12 @@ static void on_set_parameter(uint8_t* buffer)
 			}
 			else
 			{
-				accelerometer_stream_stop();
+				if (accelerometer_stream_stop())
+				{
+					// Restoring normal mode re-entered MMA8652FC WAKE state (81.6 s ASLP_COUNT).
+					// Reload WDT so MMA8652FC reaches SLEEP before WDT expires (closes late explicit-stop race).
+					WDT_RELOAD();
+				}
 			}
 			LOG("[MAIN] on_set_parameter raw_stream flags:0x%02x\r\n", flags);
 			break;
@@ -1712,7 +1732,7 @@ static void on_battery_result(uint16_t battery_level)
 			LOG("[MAIN] on_battery_result critical low battery coarse volts: %i, powering down.\r\n",
 					m_current_state.battery_status.coarse_volt);
 			nrf_delay_ms(3000);
-			on_power_down(false);
+			on_power_down(true);
 			break;
 
 		case BATTERY_LED_WARN_LOW_POWER:
@@ -1886,12 +1906,20 @@ static uint32_t check_reset_reason()
 			// Initialize the status LEDs, which ensures they are off.
 			led_init();
 
-			// Restore MMA8652FC wake-on-motion via SoftDevice-free TWI1 write before SYSTEMOFF
-			// in case WDT fired while 0xF9 FIFO streaming had disabled PIN_SHAKE interrupts.
-			accelerometer_restore_wakeup_for_sleep();
+			// Inspect live PIN_SHAKE before deciding whether bare-metal TWI1 restore is needed.
+			nrf_gpio_cfg_input(PIN_SHAKE, NRF_GPIO_PIN_NOPULL);
+			nrf_delay_us(5u);
+			bool enable_shake_wake = true;
+
+			// Only touch MMA8652FC if 0xF9 FIFO streaming left it dirty or PIN_SHAKE is LOW.
+			// On normal idle WDT sleep, MMA8652FC is already in SLEEP with PIN_SHAKE HIGH.
+			if (accelerometer_stream_was_dirty() || (nrf_gpio_pin_read(PIN_SHAKE) == 0u))
+			{
+				enable_shake_wake = accelerometer_restore_wakeup_for_sleep();
+			}
 
 			// Enable interrupts that will wake the system since retained registers are reset on WDT reset.
-			peripheral_wakeup_set();
+			peripheral_wakeup_set(enable_shake_wake);
 
 			// Shut the system down.
 			NRF_POWER->SYSTEMOFF = 1;
@@ -1916,8 +1944,8 @@ static uint32_t check_reset_reason()
 	{
 		LOG("[MAIN] Rapid fault reboot loop detected, entering SYSTEMOFF.\r\n");
 		led_init();
-		accelerometer_restore_wakeup_for_sleep();
-		peripheral_wakeup_set();
+		accelerometer_bare_standby_for_sleep();
+		peripheral_wakeup_set(false);
 		NRF_POWER->SYSTEMOFF = 1;
 	}
 

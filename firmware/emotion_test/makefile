@@ -7,6 +7,7 @@ CALIBRATION_TARGET = test_calibration.exe
 ANT_FEC_TARGET = test_ant_fec.exe
 CTF_OFFSET_TARGET = test_ctf_offset.exe
 PWM_TARGET = test_pwm.exe
+ACCEL_TARGET = test_accelerometer.exe
 LIB = -lm -std=gnu99
 
 INCLUDES = -I./
@@ -96,9 +97,14 @@ PWM_SOURCES = ./cutest/CuTest.c
 PWM_SOURCES += ./pwm/test_pwm.c
 PWM_SOURCES += ../emotion/libraries/nrf_pwm.c
 
+ACCEL_SOURCES = ./cutest/CuTest.c
+ACCEL_SOURCES += ./accelerometer/test_accelerometer.c
+ACCEL_SOURCES += ../emotion/libraries/accelerometer.c
+ACCEL_SOURCES += ../emotion/libraries/raw_stream.c
+
 .PHONY: all clean
 
-all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET)
+all: $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET) $(ACCEL_TARGET)
 
 $(TARGET): $(SOURCES) $(HEADERS) makefile
 	$(CC) $(CFLAGS) -o $(TARGET) $(INCLUDES) $(SOURCES) $(LIB)
@@ -121,5 +127,8 @@ $(CTF_OFFSET_TARGET): $(CTF_OFFSET_SOURCES) $(HEADERS) makefile
 $(PWM_TARGET): $(PWM_SOURCES) $(HEADERS) $(wildcard ./pwm/include/*.h) makefile
 	$(CC) $(CFLAGS) -o $(PWM_TARGET) $(PWM_INCLUDES) $(PWM_SOURCES) $(LIB)
 
+$(ACCEL_TARGET): $(ACCEL_SOURCES) $(HEADERS) makefile
+	$(CC) $(CFLAGS) -DBOARD_IRT_V2_REV_A1 -o $(ACCEL_TARGET) $(INCLUDES) $(ACCEL_SOURCES) $(LIB)
+
 clean:
-	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET)
+	$(RM) $(TARGET) $(POWER_SPEED_TARGET) $(ANT_BP_TARGET) $(CALIBRATION_TARGET) $(ANT_FEC_TARGET) $(CTF_OFFSET_TARGET) $(PWM_TARGET) $(ACCEL_TARGET)

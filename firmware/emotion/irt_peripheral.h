@@ -31,8 +31,10 @@ typedef struct peripheral_evt_s
 
 /**@brief	Sets the pins to wake the device from sleep.
  *
+ * @param[in] enable_shake_wake  When true, arms PIN_SHAKE SENSE_Low only if PIN_SHAKE currently
+ *                               reads HIGH (prevents immediate SYSTEMOFF wake loops).
  */
-void peripheral_wakeup_set(void);
+void peripheral_wakeup_set(bool enable_shake_wake);
 void peripheral_init(peripheral_evt_t *p_on_peripheral_evt);
 void peripheral_powerdown(bool accelerometer_off);
 
