@@ -1,9 +1,74 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.1 down to 1.15.6 (newest first)
+Releases covered: 2.9.3 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.9.3  (2026-12-30)  [Async ANT BP Close Fix & Guardrailed HardFault Recovery]
+--------------------------------------------------------------------------------
+Fixed
+  - Fixed critical stack-overflow HardFault / 5-minute watchdog lockup when
+    unpairing or switching an active ANT+ external power meter (e.g., BLE Admin
+    Page `0xF3` `Unpair (RAM)` with `power_meter_id = 0xFFFF`, `persist = false`
+    during an ERG session, direct PM switch, or starting background scanning):
+      * `ant_bike_power.c` (`ant_bp_rx_close()`): replaced unbounded recursive
+        `return ant_bp_rx_close()` (which was not tail-call optimized under
+        `arm-none-eabi-gcc -Os -flto` and overflowed the 2,048 B stack in <1 ms
+        while S310 asynchronously closed a `TRACKING`/`SEARCHING` channel) with
+        a non-blocking 4-state async channel FSM (`IDLE`, `ASSIGNED`, `OPEN`,
+        `CLOSING`).
+      * `ant_bike_power.c` (`ant_bp_rx_handle()`, `ant_bp_rx_init()`,
+        `ant_bp_rx_start()`): defers channel reconfiguration/reopen until S310
+        delivers `EVENT_CHANNEL_CLOSED`; unassigns Ch 1 on normal close; drops
+        stale queued `EVENT_RX` and `EVENT_RX_SEARCH_TIMEOUT` frames while
+        closing/idle (preventing a late packet from re-pairing or writing flash);
+        ignores stale queued `EVENT_CHANNEL_CLOSED` if hardware status is
+        already `SEARCHING`/`TRACKING`; returns `err` on unresolved
+        `NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE` instead of wedging in `CLOSING`.
+
+Added
+  - Added stack-overflow-safe `HardFault_Handler` + rapid-fault loop breaker
+    so future HardFaults immediately protect servo hardware, recover in <1 s,
+    and surface in Page `0xF4` Boot Diagnostics instead of hanging in `b .`
+    for 5 minutes while `NRF_TIMER2` PPI pulses the servo and WDT -> `SYSTEMOFF`
+    wipes `.NoInit` RAM:
+      * `main.c` (`HardFault_Handler`, `hardfault_c_handler`,
+        `fault_kill_servo`): pure asm trampoline masks IRQs (`cpsid i`), saves
+        faulting `sp`, resets `msp` to `__StackTop`, and branches to
+        non-inlined `hardfault_c_handler()`. Stops `NRF_TIMER2`, clears
+        `PIN_EN_SERVO_PWR` (also applied to release `app_error_handler()`),
+        validates 4-byte aligned SRAM `sp` before reading stacked `PC`, latches
+        `0xDEAD` (`FATAL_FAULT`) + lossless 16-bit `PC >> 2` into `.NoInit`
+        RAM (zero SVCs, zero `NRF_POWER` writes), and resets via
+        `NVIC_SystemReset()` (or halts in `for (;;) {}` under
+        `ENABLE_DEBUG_ASSERT`).
+      * `boot_diag.h` / `boot_diag.c` / `main.c` (`check_reset_reason()`):
+        repurposed the unused 1-byte padding in 16-byte `irt_boot_diag_t` as
+        `rapid_fault_count`; clears after 10 s of healthy uptime (40 ticks at
+        4 Hz) or on clean non-fault reboot; enters clean `SYSTEMOFF` before
+        `wdt_init()`/`peripheral_init()`/`s310_init()` after 3 consecutive
+        rapid fault boots (`APP_ERROR`/`LOCKUP`) to prevent servo thrashing,
+        battery drain, or flash wear while keeping hold-button bootloader DFU
+        accessible.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_3`):
+      * `.bin`: `52,624 B` (`+664 B` vs `2.9.2`'s `51,960 B`; `69,232 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `53,127 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_3.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `880 B` (`-8 B` vs `2.9.2`'s
+        `888 B`; `__HeapLimit=0x20003410`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+      * Vector/LTO verification: `.Vectors[3] = 0x00026305` (`HardFault_Handler`
+        at `0x26304` -> `bl hardfault_c_handler` at `0x264c0`); `ant_bp_rx_close`
+        confirmed non-recursive via `arm-none-eabi-objdump`.
+  - Automated tests: `209/209` firmware CuTest passing (`+9` new tests across
+    `test_ant_bp` [19/19] and `test_boot_diag` [12/12]); clean debug build
+    passing, clean release restored in `_build/`.
+  - Live hardware smoke test: skipped (built and released from remote VM without
+    physical roller hardware attached).
 
 --------------------------------------------------------------------------------
 Version 2.9.2  (2026-12-30)  [Small-Magnet Refit, Stale v_pk0 Flash Fix & 10-Min Warm-Up]

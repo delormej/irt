@@ -31,7 +31,7 @@ static void test_boot_diag_cold_boot_invalid_magic(CuTest *tc)
     CuAssertIntEquals(tc, 0, d.last_line_num);
     CuAssertIntEquals(tc, 0, d.last_file_hash);
     CuAssertIntEquals(tc, 0, d.pending_error);
-    CuAssertIntEquals(tc, 0, d.reserved);
+    CuAssertIntEquals(tc, 0, d.rapid_fault_count);
 }
 
 static void test_boot_diag_cold_boot_wake_from_off(CuTest *tc)
@@ -238,6 +238,90 @@ static void test_boot_diag_encode_page_f4_golden_vectors(CuTest *tc)
     }
 }
 
+static void test_boot_diag_pc16_encoding_covers_full_256kb_flash(CuTest *tc)
+{
+    CuAssertIntEquals(tc, 0x0000, boot_diag_encode_pc16(0x00000000UL));
+    CuAssertIntEquals(tc, 0x7400, boot_diag_encode_pc16(0x0001D000UL));
+    CuAssertIntEquals(tc, 0x8CC1, boot_diag_encode_pc16(0x00023304UL));
+    CuAssertIntEquals(tc, 0xFFFF, boot_diag_encode_pc16(0x0003FFFCUL));
+
+    /* Encoding a real HardFault PC (0x23304) must NOT saturate to 0xFFFF in Page 0xF4. */
+    irt_boot_diag_t d;
+    uint8_t page[8];
+    memset(&d, 0, sizeof(d));
+    boot_diag_on_boot(&d, 0UL, 0UL);
+    boot_diag_latch_error(&d, BOOT_DIAG_HARDFAULT_CODE, boot_diag_encode_pc16(0x00023304UL), "HardFault");
+    boot_diag_on_boot(&d, (1UL << 2), 0UL);
+    boot_diag_encode_page_f4(&d, 0u, page);
+    {
+        static const uint8_t expected[8] = { 0xF4, 0x02, 0x84, 0xAD, 0xDE, 0xC1, 0x8C, 0x00 };
+        assert_page_bytes(tc, expected, page);
+    }
+}
+
+static void test_boot_diag_rapid_fault_loop_breaker(CuTest *tc)
+{
+    irt_boot_diag_t d;
+    memset(&d, 0, sizeof(d));
+
+    /* Cold boot #1: healthy, rapid_fault_count == 0 */
+    boot_diag_on_boot(&d, 0UL, 0UL);
+    CuAssertIntEquals(tc, 0, d.rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_is_rapid_fault_loop(&d));
+
+    /* Fault #1 (HardFault -> SREQ): count == 1, below threshold */
+    boot_diag_latch_error(&d, BOOT_DIAG_HARDFAULT_CODE, boot_diag_encode_pc16(0x00023304UL), "HardFault");
+    boot_diag_on_boot(&d, (1UL << 2), 0UL);
+    CuAssertIntEquals(tc, 1, d.rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_is_rapid_fault_loop(&d));
+
+    /* Fault #2 (CPU LOCKUP): count == 2, still below threshold */
+    boot_diag_on_boot(&d, (1UL << 3), 0UL);
+    CuAssertIntEquals(tc, 2, d.rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_is_rapid_fault_loop(&d));
+
+    /* Fault #3 (app_error_handler -> GPREG): count == 3 -> triggers loop breaker! */
+    boot_diag_on_boot(&d, (1UL << 2), BOOT_DIAG_GPREG_ERROR);
+    CuAssertIntEquals(tc, 3, d.rapid_fault_count);
+    CuAssertTrue(tc, boot_diag_is_rapid_fault_loop(&d));
+
+    /* Clean warm reboot (non-fault SREQ, e.g. DFU) clears rapid_fault_count */
+    boot_diag_on_boot(&d, (1UL << 2), 0UL);
+    CuAssertIntEquals(tc, 0, d.rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_is_rapid_fault_loop(&d));
+
+    /* Null pointer safe */
+    CuAssertTrue(tc, !boot_diag_is_rapid_fault_loop(NULL));
+}
+
+static void test_boot_diag_healthy_uptime_clears_rapid_fault_count(CuTest *tc)
+{
+    /* Cold boot, then 2 consecutive faults via singleton API */
+    boot_diag_init(0UL, 0UL);
+    boot_diag_record_error(BOOT_DIAG_HARDFAULT_CODE, boot_diag_encode_pc16(0x0001E000UL), "HardFault");
+    boot_diag_init(1UL << 2, 0UL);
+    boot_diag_record_error(BOOT_DIAG_HARDFAULT_CODE, boot_diag_encode_pc16(0x0001E000UL), "HardFault");
+    boot_diag_init(1UL << 2, 0UL);
+    CuAssertIntEquals(tc, 2, boot_diag_get()->rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_rapid_fault_limit_reached());
+
+    /* 39 ticks (9.75 s): still not cleared */
+    for (int i = 0; i < 39; i++) {
+        boot_diag_tick_4hz();
+    }
+    CuAssertIntEquals(tc, 2, boot_diag_get()->rapid_fault_count);
+
+    /* 40th tick (10.0 s): healthy uptime clears rapid_fault_count so isolated rare faults never trip breaker */
+    boot_diag_tick_4hz();
+    CuAssertIntEquals(tc, 0, boot_diag_get()->rapid_fault_count);
+
+    /* A later fault starts back at 1 (not 3!) */
+    boot_diag_record_error(BOOT_DIAG_HARDFAULT_CODE, boot_diag_encode_pc16(0x0001E000UL), "HardFault");
+    boot_diag_init(1UL << 2, 0UL);
+    CuAssertIntEquals(tc, 1, boot_diag_get()->rapid_fault_count);
+    CuAssertTrue(tc, !boot_diag_rapid_fault_limit_reached());
+}
+
 CuSuite *cu_getsuite_boot_diag(void)
 {
     CuSuite *suite = CuSuiteNew();
@@ -250,5 +334,8 @@ CuSuite *cu_getsuite_boot_diag(void)
     SUITE_ADD_TEST(suite, test_boot_diag_file_hash_basename_independent);
     SUITE_ADD_TEST(suite, test_boot_diag_uptime_4hz_ticks_and_saturation);
     SUITE_ADD_TEST(suite, test_boot_diag_encode_page_f4_golden_vectors);
+    SUITE_ADD_TEST(suite, test_boot_diag_pc16_encoding_covers_full_256kb_flash);
+    SUITE_ADD_TEST(suite, test_boot_diag_rapid_fault_loop_breaker);
+    SUITE_ADD_TEST(suite, test_boot_diag_healthy_uptime_clears_rapid_fault_count);
     return suite;
 }
