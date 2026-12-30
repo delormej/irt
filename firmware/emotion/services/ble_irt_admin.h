@@ -29,6 +29,7 @@ typedef struct
     void (*on_blink_led)(void);
     void (*on_set_parameter)(uint8_t page[BLE_IRT_ADMIN_CMD_LEN]);
     void (*on_request_calibration)(uint8_t action, bool skip_warmup);
+    void (*on_raw_stream_stop)(void);
 } ble_irt_admin_ops_t;
 
 /**@brief IRT Admin Service runtime state (28 bytes RAM). */
@@ -56,5 +57,12 @@ bool ble_irt_admin_is_notify_enabled(const ble_irt_admin_t * p_admin);
 /**@brief Sends a DATA_PAGE (0x00) 10-byte notification if connected and subscribed. */
 uint32_t ble_irt_admin_notify_data_page(ble_irt_admin_t * p_admin,
                                         const uint8_t     page[BLE_IRT_ADMIN_CMD_LEN]);
+
+/**@brief Sends an un-enveloped raw stream notification (1..20 bytes, e.g. 0xF8/0xF9).
+ *        Never calls APP_ERROR_CHECK(); caller handles transient TX busy/full errors.
+ */
+uint32_t ble_irt_admin_notify_raw(ble_irt_admin_t * p_admin,
+                                  const uint8_t *   p_data,
+                                  uint16_t          len);
 
 #endif /* BLE_IRT_ADMIN_H__ */

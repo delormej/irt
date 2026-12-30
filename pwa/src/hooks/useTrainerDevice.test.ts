@@ -142,6 +142,7 @@ describe('deriveTrainerCapabilities', () => {
       canReadBootDiag: true,
       canPowerControl: true,
       canTriggerDfuOverTransport: true,
+      canStreamRaw: false,
     });
 
     const oldAnt = deriveTrainerCapabilities({
@@ -183,6 +184,7 @@ describe('deriveTrainerCapabilities', () => {
       canReadBootDiag: false,
       canPowerControl: false,
       canTriggerDfuOverTransport: false,
+      canStreamRaw: false,
     });
   });
 
@@ -249,6 +251,7 @@ describe('deriveTrainerCapabilities', () => {
       canReadBootDiag: true,
       canPowerControl: true,
       canTriggerDfuOverTransport: true,
+      canStreamRaw: true,
     });
   });
 
@@ -276,6 +279,7 @@ describe('deriveTrainerCapabilities', () => {
       canReadBootDiag: false,
       canPowerControl: false,
       canTriggerDfuOverTransport: false,
+      canStreamRaw: false,
     });
   });
 

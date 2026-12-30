@@ -11,6 +11,7 @@
 #include "nordic_common.h"
 #include "speed.h"
 #include "speed_event_fifo.h"
+#include "raw_stream.h"
 #include "irt_peripheral.h"
 #include "nrf.h"
 #include "nrf_gpiote.h"
@@ -67,6 +68,7 @@ static float						m_last_dt_s = SPEED_DT_NOMINAL_S;
 static uint32_t						m_prev_calc_time_2048;
 static uint8_t						m_zero_tick_streak;
 static uint16_t						m_accum_wheel_period;
+static raw_tick_ring_t				m_tick_ring;
 
 /**@brief	Calculates the ratio of flywheel revolutions for 1 wheel revolution.
  */
@@ -87,6 +89,11 @@ static void on_flywheel_tick(uint32_t event_pins_low_to_high, uint32_t event_pin
 	m_lastSpeedEvent.event_time_2048 = timestamp_get();
 	__asm__ volatile("" ::: "memory");
 	m_lastSpeedEvent.accum_flywheel_ticks++;
+
+	if (m_tick_ring.enabled)
+	{
+		raw_tick_ring_push_isr(&m_tick_ring, timestamp_raw_rtc1_get());
+	}
 }
 
 /**@brief	Configure GPIO input from flywheel revolution pin and create an
@@ -162,6 +169,7 @@ void speed_init(uint32_t pin_flywheel_rev, user_profile_t* p_profile)
 
 	m_lastSpeedEvent.event_time_2048      = now_2048;
 	m_lastSpeedEvent.accum_flywheel_ticks = 0u;
+	raw_tick_ring_stop(&m_tick_ring);
 
 	revs_init_gpiote(pin_flywheel_rev);
 	m_speed_fifo = speed_event_fifo_init((uint8_t*)m_speed_buffer, sizeof(speed_event_t));
@@ -463,4 +471,32 @@ uint16_t seconds_2048_get(void)
 uint8_t speed_distance_get(void)
 {
 	return (uint8_t)((float)m_lastSpeedEvent.accum_flywheel_ticks / FLYWHEEL_TICK_PER_METER);
+}
+
+void speed_tick_stream_start(void)
+{
+	raw_tick_ring_start(&m_tick_ring);
+}
+
+void speed_tick_stream_stop(void)
+{
+	raw_tick_ring_stop(&m_tick_ring);
+}
+
+bool speed_tick_stream_is_enabled(void)
+{
+	return raw_tick_ring_is_enabled(&m_tick_ring);
+}
+
+uint8_t speed_tick_stream_pop_packet(bool      allow_partial,
+                                     uint8_t   out_pkt[20],
+                                     uint8_t * p_sample_count,
+                                     uint8_t * p_ovr_reported)
+{
+	return raw_tick_ring_pop_packet(&m_tick_ring, allow_partial, out_pkt, p_sample_count, p_ovr_reported);
+}
+
+void speed_tick_stream_record_drop(uint8_t dropped_samples, uint8_t prev_ovr)
+{
+	raw_tick_ring_record_drop(&m_tick_ring, (uint16_t)dropped_samples + (uint16_t)prev_ovr);
 }

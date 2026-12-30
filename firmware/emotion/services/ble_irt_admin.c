@@ -25,6 +25,8 @@ STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_VENDOR_CMD   == WF_ANT_RESPONSE_PAGE_ID);
 STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_REQUEST_DATA == ANT_PAGE_REQUEST_DATA);
 STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_SETTINGS     == ANT_IRT_PAGE_SETTINGS);
 STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_POWER_ADJUST == ANT_IRT_PAGE_POWER_ADJUST);
+STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_ERG_DIAG_F6  == ANT_IRT_PAGE_ERG_DIAG_F6);
+STATIC_ASSERT(BLE_IRT_ADMIN_PAGE_ERG_DIAG_F7  == ANT_IRT_PAGE_ERG_DIAG_F7);
 STATIC_ASSERT(BLE_IRT_ADMIN_CMD_MOVE_SERVO    == ANT_BP_MOVE_SERVO_COMMAND);
 STATIC_ASSERT(BLE_IRT_ADMIN_CMD_ENTER_DFU     == ANT_BP_ENABLE_DFU_COMMAND);
 STATIC_ASSERT(BLE_IRT_ADMIN_CMD_TOGGLE_BG_SCAN == TOGGLE_BG_SCANNING_COMMAND);
@@ -38,12 +40,18 @@ STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_MAGNET_TYPE == IRT_MSG_SUBPAGE_MAGNET_TYPE);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_ANT_CHANNELS == IRT_MSG_SUBPAGE_ANT_CHANNELS);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_BLE_CPS == IRT_MSG_SUBPAGE_BLE_CPS);
 STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_PAUSE == IRT_MSG_SUBPAGE_PAUSE);
+STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_RAW_STREAM == IRT_MSG_SUBPAGE_RAW_STREAM);
+STATIC_ASSERT(BLE_IRT_ADMIN_SUBPAGE_ANT_ERG_DIAG == IRT_MSG_SUBPAGE_ANT_ERG_DIAG);
 STATIC_ASSERT(BLE_IRT_ADMIN_REQ_CMD_DATA_PAGE == FEC_REQ_CMD_DATA_PAGE);
 
-static void reset_session_state(ble_irt_admin_t * p_admin)
+static void reset_session_state(ble_irt_admin_t * p_admin, bool stop_streams)
 {
     p_admin->tx_seq             = 0u;
     p_admin->evt_notify_enabled = false;
+    if (stop_streams && p_admin->p_ops != NULL && p_admin->p_ops->on_raw_stream_stop != NULL)
+    {
+        p_admin->p_ops->on_raw_stream_stop();
+    }
 }
 
 static uint32_t send_evt_buf(ble_irt_admin_t * p_admin, const uint8_t buf[BLE_IRT_ADMIN_EVT_LEN])
@@ -173,7 +181,7 @@ static uint32_t evt_char_add(ble_irt_admin_t * p_admin)
     attr_char_value.p_attr_md = &attr_md;
     attr_char_value.init_len  = 0;
     attr_char_value.init_offs = 0;
-    attr_char_value.max_len   = BLE_IRT_ADMIN_MAX_ATTR_LEN;
+    attr_char_value.max_len   = BLE_IRT_ADMIN_STREAM_MAX_LEN;
     attr_char_value.p_value   = NULL;
 
     return sd_ble_gatts_characteristic_add(p_admin->service_handle,
@@ -204,6 +212,12 @@ static void on_write(ble_irt_admin_t * p_admin, ble_evt_t * p_ble_evt)
                 {
                     (void)ble_irt_admin_notify_data_page(p_admin, page_buf);
                 }
+            }
+            /* Auto-stop raw dynamics streams if client unsubscribes (CCCD 1 -> 0). */
+            else if (was_enabled && !now_enabled &&
+                     p_ops != NULL && p_ops->on_raw_stream_stop != NULL)
+            {
+                p_ops->on_raw_stream_stop();
             }
         }
         return;
@@ -346,6 +360,8 @@ static void on_write(ble_irt_admin_t * p_admin, ble_evt_t * p_ble_evt)
         case BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_CHANNELS:
         case BLE_IRT_ADMIN_ACTION_SET_PARAM_BLE_CPS:
         case BLE_IRT_ADMIN_ACTION_SET_PARAM_PAUSE:
+        case BLE_IRT_ADMIN_ACTION_SET_PARAM_RAW_STREAM:
+        case BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_ERG_DIAG:
             if (p_ops != NULL && p_ops->on_set_parameter != NULL)
             {
                 p_ops->on_set_parameter(page_copy);
@@ -389,7 +405,7 @@ uint32_t ble_irt_admin_init(ble_irt_admin_t * p_admin, const ble_irt_admin_ops_t
     memset(p_admin, 0, sizeof(*p_admin));
     p_admin->p_ops       = p_ops;
     p_admin->conn_handle = BLE_CONN_HANDLE_INVALID;
-    reset_session_state(p_admin);
+    reset_session_state(p_admin, false);
 
     err_code = sd_ble_uuid_vs_add(&base_uuid, &p_admin->uuid_type);
     if (err_code != NRF_SUCCESS)
@@ -428,12 +444,12 @@ void ble_irt_admin_on_ble_evt(ble_irt_admin_t * p_admin, ble_evt_t * p_ble_evt)
     {
         case BLE_GAP_EVT_CONNECTED:
             p_admin->conn_handle = p_ble_evt->evt.gap_evt.conn_handle;
-            reset_session_state(p_admin);
+            reset_session_state(p_admin, false);
             break;
 
         case BLE_GAP_EVT_DISCONNECTED:
             p_admin->conn_handle = BLE_CONN_HANDLE_INVALID;
-            reset_session_state(p_admin);
+            reset_session_state(p_admin, true);
             break;
 
         case BLE_GATTS_EVT_WRITE:
@@ -467,4 +483,48 @@ uint32_t ble_irt_admin_notify_data_page(ble_irt_admin_t * p_admin,
     uint8_t evt_buf[BLE_IRT_ADMIN_EVT_LEN];
     (void)ble_irt_admin_encode_evt(BLE_IRT_ADMIN_STATUS_DATA_PAGE, p_admin->tx_seq++, page, evt_buf);
     return send_evt_buf(p_admin, evt_buf);
+}
+
+uint32_t ble_irt_admin_notify_raw(ble_irt_admin_t * p_admin,
+                                  const uint8_t *   p_data,
+                                  uint16_t          len)
+{
+    if (p_admin == NULL || p_data == NULL ||
+        len == 0u || len > BLE_IRT_ADMIN_STREAM_MAX_LEN)
+    {
+        return NRF_ERROR_INVALID_PARAM;
+    }
+    if (p_admin->conn_handle == BLE_CONN_HANDLE_INVALID || !p_admin->evt_notify_enabled)
+    {
+        return NRF_ERROR_INVALID_STATE;
+    }
+
+    uint8_t                tx_buf[BLE_IRT_ADMIN_STREAM_MAX_LEN];
+    uint16_t               hvx_len = len;
+    ble_gatts_hvx_params_t hvx_params;
+    uint32_t               err_code;
+
+    memcpy(tx_buf, p_data, len);
+    memset(&hvx_params, 0, sizeof(hvx_params));
+    hvx_params.handle = p_admin->evt_handles.value_handle;
+    hvx_params.type   = BLE_GATT_HVX_NOTIFICATION;
+    hvx_params.offset = 0;
+    hvx_params.p_len  = &hvx_len;
+    hvx_params.p_data = tx_buf;
+
+    err_code = sd_ble_gatts_hvx(p_admin->conn_handle, &hvx_params);
+    if (err_code == BLE_ERROR_GATTS_SYS_ATTR_MISSING)
+    {
+        (void)sd_ble_gatts_sys_attr_set(p_admin->conn_handle, NULL, 0);
+    }
+    else if ((err_code == NRF_SUCCESS) && (hvx_len != len))
+    {
+        err_code = NRF_ERROR_DATA_SIZE;
+    }
+    else if (err_code != NRF_SUCCESS)
+    {
+        ADMIN_LOG("[ADMIN]:raw notify err: 0x%08lx\r\n", (unsigned long)err_code);
+    }
+
+    return err_code;
 }

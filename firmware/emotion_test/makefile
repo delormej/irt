@@ -41,6 +41,8 @@ SOURCES += ../emotion/libraries/ctf_offset.c
 SOURCES += ../emotion/libraries/simulation.c
 SOURCES += ../emotion/libraries/fec_req_queue.c
 SOURCES += ../emotion/libraries/power.c
+SOURCES += ../emotion/libraries/erg_diag.c
+SOURCES += ../emotion/libraries/raw_stream.c
 SOURCES += ../emotion/libraries/resistance.c
 SOURCES += ../emotion/libraries/boot_diag.c
 SOURCES += ../emotion/libraries/battery.c
@@ -55,6 +57,7 @@ POWER_SPEED_SOURCES = ./cutest/CuTest.c
 POWER_SPEED_SOURCES += ./power_speed/test_power_speed.c
 POWER_SPEED_SOURCES += ../emotion/libraries/speed.c
 POWER_SPEED_SOURCES += ../emotion/libraries/speed_event_fifo.c
+POWER_SPEED_SOURCES += ../emotion/libraries/raw_stream.c
 POWER_SPEED_SOURCES += ../emotion/libraries/power.c
 POWER_SPEED_SOURCES += ../emotion/libraries/magnet.c
 
@@ -73,6 +76,7 @@ CALIBRATION_SOURCES += ./calibration/test_calibration.c
 CALIBRATION_SOURCES += ../emotion/libraries/calibration.c
 CALIBRATION_SOURCES += ../emotion/libraries/speed.c
 CALIBRATION_SOURCES += ../emotion/libraries/speed_event_fifo.c
+CALIBRATION_SOURCES += ../emotion/libraries/raw_stream.c
 CALIBRATION_SOURCES += ../emotion/libraries/power.c
 CALIBRATION_SOURCES += ../emotion/libraries/magnet.c
 

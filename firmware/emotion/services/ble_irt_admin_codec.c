@@ -15,6 +15,8 @@ bool ble_irt_admin_page46_is_allowed(uint8_t page_id)
         case 0xF3u:
         case 0xF4u:
         case 0xF5u:
+        case 0xF6u:
+        case 0xF7u:
             return true;
 
         default:
@@ -200,6 +202,38 @@ void ble_irt_admin_decode_cmd(const uint8_t *           p_data,
                             else
                             {
                                 p_out->action = BLE_IRT_ADMIN_ACTION_SET_PARAM_PAUSE;
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ACK_OK;
+                            }
+                            break;
+
+                        case BLE_IRT_ADMIN_SUBPAGE_RAW_STREAM:
+                            if (cal_active)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL;
+                            }
+                            else if ((p_data[3] & (uint8_t)~0x03u) != 0u)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM;
+                            }
+                            else
+                            {
+                                p_out->action = BLE_IRT_ADMIN_ACTION_SET_PARAM_RAW_STREAM;
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ACK_OK;
+                            }
+                            break;
+
+                        case BLE_IRT_ADMIN_SUBPAGE_ANT_ERG_DIAG:
+                            if (cal_active)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL;
+                            }
+                            else if (p_data[3] > 1u)
+                            {
+                                p_out->status = BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM;
+                            }
+                            else
+                            {
+                                p_out->action = BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_ERG_DIAG;
                                 p_out->status = BLE_IRT_ADMIN_STATUS_ACK_OK;
                             }
                             break;

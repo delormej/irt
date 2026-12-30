@@ -57,4 +57,8 @@ void peripheral_aux_pwr_set(bool turn_on);
  */
 uint32_t timestamp_get(void);
 
+/**@brief	Returns raw 24-bit NRF_RTC1->COUNTER (32,768 Hz, 30.517 us/LSB).
+ */
+uint32_t timestamp_raw_rtc1_get(void);
+
 #endif // IRT_PERIPHERAL_H__

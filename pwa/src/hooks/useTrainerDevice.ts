@@ -3,6 +3,7 @@ import {
   AntChannelConfig,
   DeviceType,
   FecFeState,
+  RawStreamConfig,
   SERVO_LIMITS,
   TrainerMode,
   resistanceModeToTrainerMode,
@@ -10,9 +11,10 @@ import {
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
 import { ActiveDevice, DeviceConnectionState, useAntDevice } from './useAntDevice';
-import { useBleFtmsDevice } from './useBleFtmsDevice';
+import { SetRawStreamOptions, useBleFtmsDevice } from './useBleFtmsDevice';
 import { useBlePowerMeter } from './useBlePowerMeter';
 import { MagnetType } from '../model/magnetServoModel';
+import { RideMetadata } from '../ant/rideMetadata';
 
 export type TransportMode = 'ant' | 'ble';
 
@@ -296,6 +298,7 @@ export interface TrainerCapabilities {
   canReadBootDiag: boolean;
   canPowerControl: boolean;
   canTriggerDfuOverTransport: boolean;
+  canStreamRaw: boolean;
 }
 
 /**
@@ -347,6 +350,7 @@ export function deriveTrainerCapabilities(opts: {
       canReadBootDiag: true,
       canPowerControl: true,
       canTriggerDfuOverTransport: true,
+      canStreamRaw: false,
     };
   }
 
@@ -372,6 +376,7 @@ export function deriveTrainerCapabilities(opts: {
     canReadBootDiag: admin,
     canPowerControl: admin,
     canTriggerDfuOverTransport: admin,
+    canStreamRaw: admin,
   };
 }
 
@@ -423,6 +428,24 @@ export function selectWriteFecBleCps(opts: {
         opts.mode === 'ble'
           ? 'Writing BLE CPS setting requires IRT Admin BLE or ANT+ USB.'
           : 'Writing BLE CPS setting is unavailable for the current connection.',
+      );
+    };
+  }
+  return opts.mode === 'ble' ? opts.bleWrite : opts.antWrite;
+}
+
+export function selectWriteAntErgDiag(opts: {
+  mode: TransportMode;
+  canReadWriteSettings: boolean;
+  antWrite: (enabled: boolean) => Promise<void>;
+  bleWrite: (enabled: boolean) => Promise<void>;
+}): (enabled: boolean) => Promise<void> {
+  if (!opts.canReadWriteSettings) {
+    return async () => {
+      throw new Error(
+        opts.mode === 'ble'
+          ? 'Writing ANT+ ERG Diagnostics setting requires IRT Admin BLE or ANT+ USB.'
+          : 'Writing ANT+ ERG Diagnostics setting is unavailable for the current connection.',
       );
     };
   }
@@ -995,6 +1018,41 @@ export function useTrainerDevice() {
     ],
   );
 
+  const writeAntErgDiag = useMemo(
+    () =>
+      selectWriteAntErgDiag({
+        mode: transportMode,
+        canReadWriteSettings: capabilities.canReadWriteSettings,
+        antWrite: ant.writeAntErgDiag,
+        bleWrite: ble.writeAntErgDiag,
+      }),
+    [
+      transportMode,
+      capabilities.canReadWriteSettings,
+      ant.writeAntErgDiag,
+      ble.writeAntErgDiag,
+    ],
+  );
+
+  const setRawStream = useCallback(
+    async (config: RawStreamConfig, opts?: SetRawStreamOptions) => {
+      if (!isBle || !capabilities.canStreamRaw) {
+        if (opts?.silent) return;
+        throw new Error('Raw capture stream (0xF8/0xF9) requires a BLE Admin connection.');
+      }
+      await ble.setRawStream(config, opts);
+    },
+    [ble.setRawStream, capabilities.canStreamRaw, isBle],
+  );
+
+  const setRideMetadata = useCallback(
+    (meta: RideMetadata | null) => {
+      ant.setRideMetadata(meta);
+      ble.setRideMetadata(meta);
+    },
+    [ant.setRideMetadata, ble.setRideMetadata],
+  );
+
   return {
     transportMode,
     switchTransportMode,
@@ -1038,6 +1096,9 @@ export function useTrainerDevice() {
     fecPowerAdjust: isBle ? ble.fecPowerAdjust : ant.fecPowerAdjust,
     fecMagCal: isBle ? ble.fecMagCal : ant.fecMagCal,
     bootDiagnostics: isBle ? ble.bootDiagnostics : ant.bootDiagnostics,
+    ergDiagF6: isBle ? ble.ergDiagF6 : ant.ergDiagF6,
+    ergDiagF7: isBle ? ble.ergDiagF7 : ant.ergDiagF7,
+    rawStreamConfig: isBle ? ble.rawStreamConfig : { ticks: false, accel: false },
     rebootDetectedInSession: isBle ? ble.rebootDetectedInSession : ant.rebootDetectedInSession,
 
     spinDownStage: isBle ? ble.spinDownStage : ant.spinDownStage,
@@ -1062,6 +1123,7 @@ export function useTrainerDevice() {
     recordMarker: isBle ? ble.recordMarker : ant.recordMarker,
     subscribeRawLogLine: isBle ? ble.subscribeRawLogLine : ant.subscribeRawLogLine,
     getSessionMetadata: isBle ? ble.getSessionMetadata : ant.getSessionMetadata,
+    setRideMetadata,
 
     setBasicResistance,
     setTargetPower,
@@ -1084,6 +1146,9 @@ export function useTrainerDevice() {
     writeFecMagnetType,
     writeFecAntChannels,
     writeFecBleCps,
+    writeAntErgDiag,
+    setRawStream,
+    setRawStreamListener: ble.setRawStreamListener,
     writeFecPowerAdjust: isBle ? ble.writeFecPowerAdjust : ant.writeFecPowerAdjust,
     writeFecUserConfig: isBle ? ble.writeFecUserConfig : ant.writeFecUserConfig,
     restoreSettingsBackup: isBle ? ble.restoreSettingsBackup : ant.restoreSettingsBackup,

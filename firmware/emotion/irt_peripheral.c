@@ -313,6 +313,11 @@ uint32_t timestamp_get(void)
 	return (NRF_RTC1->COUNTER >> 4);
 }
 
+uint32_t timestamp_raw_rtc1_get(void)
+{
+	return (NRF_RTC1->COUNTER & 0xFFFFFFu);
+}
+
 void peripheral_init(peripheral_evt_t *p_on_peripheral_evt)
 {
 	uint32_t err;

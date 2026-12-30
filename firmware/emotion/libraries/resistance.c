@@ -24,6 +24,7 @@
 #include "ant_bike_power.h"
 #include "power.h"
 #include "simulation.h"
+#include "erg_diag.h"
 #include "debug.h"
 
 #define MIN_THRESHOLD_MOVE		2		// Minimum threshold for a servo move (in servo positions)
@@ -37,11 +38,20 @@
 typedef struct {
 	float magoff_watts;
 	bool  pm_valid;
+	bool  offset_updated;
+	bool  accel_reject;
+	bool  pm_speed_low;
 	float avg_pm;
 	float pm_speed;
 	float accel;
 	float base;
 } pm_feedback_t;
+
+typedef struct {
+	uint8_t erg_path;
+	bool    deadband_hold;
+	float   diag_speed_mps;
+} erg_adjust_outcome_t;
 
 /**@brief Debug logging for resistance control module.
  */
@@ -76,9 +86,11 @@ static struct {
 	bool     active;
 	uint16_t saved_servo_pos;
 } m_pause_state;
+static erg_standing_gate_t		m_standing_gate;
+static erg_diag_snapshot_t		m_diag_snapshot;
 static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer);
 static void resistance_adjust(bool allow_pm_update);
-static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb);
+static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb, erg_adjust_outcome_t* p_out);
 static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, bool allow_pm_update);
 
 /**@brief Function for adjusting resistance on timer timeout.
@@ -128,6 +140,8 @@ irt_resistance_state_t* resistance_init(uint32_t servo_pin_number,
 	m_pm_ref_servo_pos = MAGNET_POSITION_OFF;
 	m_adjust_timer_running = false;
 	memset(&m_pause_state, 0, sizeof(m_pause_state));
+	erg_standing_gate_reset(&m_standing_gate);
+	erg_diag_snapshot_init(&m_diag_snapshot, MAGNET_POSITION_OFF);
 
 	 /*	fCrr is the coefficient of rolling resistance (unitless). Default value is 0.004.
 	 *
@@ -490,6 +504,15 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 				float abs_accel = fabsf(accel);
 				float avg_pm = pm_avg.avg_watts;
 
+				if (pm_speed < min_speed)
+				{
+					fb.pm_speed_low = true;
+				}
+				if (abs_accel > MAX_PM_UPDATE_ACCEL_MPS2)
+				{
+					fb.accel_reject = true;
+				}
+
 				if (pm_speed >= min_speed && avg_pm >= MIN_PM_UPDATE_WATTS && abs_accel <= MAX_PM_UPDATE_ACCEL_MPS2)
 				{
 					float base = power_magoff(pm_speed);
@@ -497,9 +520,12 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 					float model_watts = base + m_pm_offset_watts + magnet_watts(pm_speed, resistance_servo_position());
 					float pm_err = steady_pm - model_watts;
 
+					/* Phase 19D-Fast observe-only mode: report standing gate on 0xF7 bit4
+					 * without altering m_pm_offset_watts control behavior vs v2.9.6. */
 					if (fabsf(pm_err) > MAG_ADJUST_DEADBAND_WATTS)
 					{
 						m_pm_offset_watts += PM_OFFSET_GAIN * pm_err;
+						fb.offset_updated = true;
 					}
 
 					if (m_pm_offset_watts > PM_OFFSET_CLAMP_WATTS)
@@ -533,10 +559,14 @@ static pm_feedback_t calc_avg_magoff_watts(uint8_t seconds, float speed_mps, boo
 	return fb;
 }
 
-static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb)
+static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_feedback_t* p_fb, erg_adjust_outcome_t* p_out)
 {
 	uint16_t servo_pos = 0;
 	uint8_t smoothing_steps = 0;
+
+	p_out->erg_path       = ERG_DIAG_PATH_MODEL_FF;
+	p_out->deadband_hold  = false;
+	p_out->diag_speed_mps = speed_mps;
 
 	if (speed_mps < ((float)mp_user_profile->min_adjust_speed_mps / 10.0f))
 	{
@@ -563,8 +593,17 @@ static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_f
 
 		if (use_pm_adjust)
 		{
+			float erg_target = (float)m_resistance_state.erg_watts;
+			float steady_pm  = p_fb->avg_pm - (ROLLER_INERTIA_KG * p_fb->pm_speed * p_fb->accel);
+			bool  in_deadband = (p_fb->pm_speed > 0.0f) &&
+			                    (fabsf(erg_target - steady_pm) <= MAG_ADJUST_DEADBAND_WATTS);
+
+			p_out->deadband_hold  = in_deadband;
+			p_out->erg_path       = in_deadband ? ERG_DIAG_PATH_DEADBAND_HOLD : ERG_DIAG_PATH_PM;
+			p_out->diag_speed_mps = p_fb->pm_speed;
+
 			servo_pos = magnet_position_adjust(p_fb->avg_pm,
-				(float)m_resistance_state.erg_watts,
+				erg_target,
 				p_fb->pm_speed,
 				resistance_servo_position(),
 				magnet_get_drum_delta_t(),
@@ -589,6 +628,14 @@ static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_f
 			float sim_target = simulation_watts(p_fb->pm_speed,
 				mp_user_profile->total_weight_kg,
 				&m_resistance_state);
+			float steady_pm  = p_fb->avg_pm - (ROLLER_INERTIA_KG * p_fb->pm_speed * p_fb->accel);
+			bool  in_deadband = (p_fb->pm_speed > 0.0f) &&
+			                    (fabsf(sim_target - steady_pm) <= MAG_ADJUST_DEADBAND_WATTS);
+
+			p_out->deadband_hold  = in_deadband;
+			p_out->erg_path       = in_deadband ? ERG_DIAG_PATH_DEADBAND_HOLD : ERG_DIAG_PATH_PM;
+			p_out->diag_speed_mps = p_fb->pm_speed;
+
 			servo_pos = magnet_position_adjust(p_fb->avg_pm,
 				sim_target,
 				p_fb->pm_speed,
@@ -613,6 +660,30 @@ static void adjust_to_target(resistance_mode_t mode, float speed_mps, const pm_f
 	resistance_position_set(servo_pos, smoothing_steps);
 }
 
+static __attribute__((noinline)) void record_diag_snapshot(float    model_steady_watts,
+                                                           float    avg_pm_watts,
+                                                           bool     pm_valid,
+                                                           uint8_t  gate_flags,
+                                                           float    diag_speed_mps,
+                                                           uint8_t  erg_path,
+                                                           bool     standing_freeze)
+{
+	m_diag_snapshot.model_steady_watts  = erg_diag_quantize_watts_i16(model_steady_watts);
+	m_diag_snapshot.avg_pm_watts        = erg_diag_quantize_pm_u16(avg_pm_watts, pm_valid);
+	m_diag_snapshot.pm_offset_2w        = erg_diag_quantize_offset_2w(m_pm_offset_watts);
+	m_diag_snapshot.gate_flags          = gate_flags;
+	m_diag_snapshot.target_servo_pos    = resistance_target_position();
+	m_diag_snapshot.drum_delta_t_half_c = erg_diag_quantize_delta_t_half_c(magnet_get_drum_delta_t());
+	m_diag_snapshot.adjust_speed_mmps   = erg_diag_quantize_speed_mmps(diag_speed_mps);
+	m_diag_snapshot.path_limit_flags    = erg_diag_pack_path_limit_flags(
+		erg_path, (uint8_t)m_resistance_state.power_limit, standing_freeze);
+	m_diag_snapshot.adjust_seq++;
+
+	__asm__ volatile("" ::: "memory");
+	m_diag_snapshot.dirty = true;
+	__asm__ volatile("" ::: "memory");
+}
+
 /**@brief		Adjusts dynamic magnetic resistance control based on current
  * 				speed and watts, for erg/sim mode.
  *
@@ -623,6 +694,10 @@ static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 		? mp_user_profile->power_average_seconds
 		: DEFAULT_POWER_AVERAGE_SECONDS;
 	float speed_mps = speed_average_mps(avg_sec);
+	float min_speed = (float)mp_user_profile->min_adjust_speed_mps / 10.0f;
+	bool  servo_moving = m_servo_ramping || pwm_is_moving();
+	uint16_t servo_before = resistance_servo_position();
+	bool  standing_freeze = erg_standing_gate_is_active(&m_standing_gate);
 
 	// Skip actual adjustment if we're paused.
 	if (mp_current_state->fe_state == FE_FINISHED_PAUSED || m_pause_state.active)
@@ -632,16 +707,23 @@ static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 			app_timer_stop(m_adjust_timer_id);
 			m_adjust_timer_running = false;
 		}
-		if (m_pause_state.active)
-		{
-			return;
-		}
-		if (speed_mps < 1.0f)
+		if (!m_pause_state.active && speed_mps < 1.0f)
 		{
 			RC_LOG("[RC] Device is slowing to a stop, turning off erg resistance.\r\n");
 			// turn off resistance if device is coming to a stop.
 			resistance_position_set(MAGNET_POSITION_MIN_RESISTANCE, 0);
 		}
+
+		uint8_t gate_flags = 0u;
+		if (mp_current_state->power_meter_paired)               gate_flags |= ERG_DIAG_GATE_PM_PAIRED;
+		if (servo_moving)                                       gate_flags |= ERG_DIAG_GATE_SERVO_MOVING;
+		if (speed_mps < min_speed)                              gate_flags |= ERG_DIAG_GATE_SPEED_LOW;
+		if (m_resistance_state.power_limit != TARGET_AT_POWER)  gate_flags |= ERG_DIAG_GATE_POWER_LIMITED;
+
+		float model_steady = power_magoff(speed_mps) + m_pm_offset_watts +
+			magnet_watts(speed_mps, servo_before);
+		record_diag_snapshot(model_steady, 0.0f, false, gate_flags,
+			speed_mps, ERG_DIAG_PATH_PAUSED, standing_freeze);
 		return;
 	}
 
@@ -656,7 +738,23 @@ static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 	}
 
 	pm_feedback_t pm_fb = calc_avg_magoff_watts(avg_sec, speed_mps, allow_pm_update);
-	adjust_to_target(m_resistance_state.mode, speed_mps, &pm_fb);
+	erg_adjust_outcome_t outcome;
+	adjust_to_target(m_resistance_state.mode, speed_mps, &pm_fb, &outcome);
+
+	uint8_t gate_flags = 0u;
+	if (mp_current_state->power_meter_paired)                   gate_flags |= ERG_DIAG_GATE_PM_PAIRED;
+	if (pm_fb.pm_valid)                                         gate_flags |= ERG_DIAG_GATE_PM_VALID;
+	if (pm_fb.offset_updated)                                   gate_flags |= ERG_DIAG_GATE_OFFSET_UPDATED;
+	if (servo_moving)                                           gate_flags |= ERG_DIAG_GATE_SERVO_MOVING;
+	if (pm_fb.accel_reject)                                     gate_flags |= ERG_DIAG_GATE_ACCEL_REJECT;
+	if (pm_fb.pm_speed_low || (speed_mps < min_speed))          gate_flags |= ERG_DIAG_GATE_SPEED_LOW;
+	if (outcome.deadband_hold)                                  gate_flags |= ERG_DIAG_GATE_DEADBAND_HOLD;
+	if (m_resistance_state.power_limit != TARGET_AT_POWER)      gate_flags |= ERG_DIAG_GATE_POWER_LIMITED;
+
+	float model_steady = power_magoff(outcome.diag_speed_mps) + m_pm_offset_watts +
+		magnet_watts(outcome.diag_speed_mps, servo_before);
+	record_diag_snapshot(model_steady, pm_fb.avg_pm, pm_fb.pm_valid, gate_flags,
+		outcome.diag_speed_mps, outcome.erg_path, standing_freeze);
 
 	if (restart_timer)
 	{
@@ -680,6 +778,40 @@ static void resistance_adjust_internal(bool allow_pm_update, bool restart_timer)
 			m_adjust_timer_running = false;
 		}
 	}
+}
+
+void resistance_on_speed_sample(float speed_mps, float dt_s)
+{
+	float min_speed = (mp_user_profile != NULL)
+		? ((float)mp_user_profile->min_adjust_speed_mps / 10.0f)
+		: 0.0f;
+	(void)erg_standing_gate_update(&m_standing_gate, speed_mps, dt_s, min_speed);
+}
+
+bool resistance_standing_freeze_is_active(void)
+{
+	return erg_standing_gate_is_active(&m_standing_gate);
+}
+
+void resistance_fill_page_f6(uint8_t out_page[8])
+{
+	erg_diag_encode_f6_from_snapshot(&m_diag_snapshot, out_page);
+}
+
+void resistance_fill_page_f7(uint8_t out_page[8])
+{
+	erg_diag_encode_f7_from_snapshot(&m_diag_snapshot, out_page);
+}
+
+bool resistance_diag_consume_dirty(void)
+{
+	if (!m_diag_snapshot.dirty)
+	{
+		return false;
+	}
+	m_diag_snapshot.dirty = false;
+	__asm__ volatile("" ::: "memory");
+	return true;
 }
 
 static void resistance_adjust(bool allow_pm_update)

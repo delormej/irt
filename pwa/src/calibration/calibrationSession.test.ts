@@ -71,12 +71,13 @@ function makeTelemetry(overrides: Partial<TelemetrySnapshot> = {}): TelemetrySna
 }
 
 describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
-  it('loads all 9 shipped protocols in manifest order with non-empty steps', () => {
+  it('loads all 10 shipped protocols in manifest order with non-empty steps', () => {
     const all = loadAllShippedProtocols();
     expect(all.map((p) => p.id)).toEqual([
       'full_suite',
       'verification_ride',
       'erg_pm_paired_check',
+      'erg_characterization',
       'thermal_soak',
       'coastdown',
       'speed_sweep',
@@ -92,7 +93,7 @@ describe('Shipped calibration protocols (from public/workouts/*.json)', () => {
 
   it('prepends a 10-min Mag-OFF tire warm-up to all standalone calibration & verification protocols', () => {
     for (const proto of loadAllShippedProtocols()) {
-      if (proto.id === 'erg_pm_paired_check') {
+      if (proto.id === 'erg_pm_paired_check' || proto.id === 'erg_characterization') {
         expect(proto.steps[0].phase).toBe('erg');
         expect(proto.steps[0].durationSec).toBe(600);
         continue;

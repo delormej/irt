@@ -7,7 +7,12 @@
  * the nRF51 S310 1-deep indication queue never drops a response.
  */
 
-import { AntPage, encodeRequestDataPage } from '../ant/irtProtocol';
+import {
+  AntPage,
+  decodeErgDiagF6,
+  decodeErgDiagF7,
+  encodeRequestDataPage,
+} from '../ant/irtProtocol';
 import {
   CPS_MEASUREMENT_CHAR_UUID,
   CPS_SERVICE_UUID,
@@ -61,9 +66,12 @@ import {
   IRT_ADMIN_SERVICE_UUID,
   IRT_ADMIN_STATUS,
   IrtAdminEvent,
+  IrtAdminRawStreamPage,
+  bytesToLowerHex,
   decodeAdminEvent,
   describeAdminPageId,
   encodeAdminCommand,
+  isRawAdminStreamFrame,
 } from './bleIrtAdminProtocol';
 
 export type BleGattLogDirection = 'TX' | 'RX' | 'NOTIFY' | 'INDICATE' | 'READ';
@@ -92,11 +100,19 @@ export interface BleFtmsConnectionSnapshot {
   hasControl: boolean;
 }
 
+export interface RawAdminStreamPacket {
+  page: IrtAdminRawStreamPage;
+  raw: Uint8Array;
+  hex: string;
+  timestampMs: number;
+}
+
 export interface BleFtmsClientCallbacks {
   onIndoorBikeData?: (data: IndoorBikeData, raw: Uint8Array) => void;
   onCyclingPower?: (data: CyclingPowerMeasurement, raw: Uint8Array) => void;
   onStatus?: (status: FtmsStatusEvent, raw: Uint8Array) => void;
   onAdminEvent?: (event: IrtAdminEvent, raw: Uint8Array) => void;
+  onRawStreamPacket?: (packet: RawAdminStreamPacket) => void;
   onControlChange?: (hasControl: boolean) => void;
   onDisconnect?: (reason?: string) => void;
   onGattLog?: (entry: BleGattLogEntry) => void;
@@ -222,7 +238,26 @@ function describeAdminPayload(page: Uint8Array): string {
     return describeAdminPageId(pageId, page[6]);
   }
   if (pageId === AntPage.IRT_SPECIFIC) {
-    return describeAdminPageId(pageId, page[1]);
+    return describeAdminPageId(pageId, page[1], page[2]);
+  }
+  if (pageId === AntPage.IRT_ERG_DIAG && page.byteLength >= 8) {
+    try {
+      const f6 = decodeErgDiagF6(page);
+      const pmStr = f6.avgPmWatts !== null ? `${f6.avgPmWatts}W` : 'inv';
+      const offSign = f6.pmOffsetWatts >= 0 ? '+' : '';
+      return `ERG Diag (0xF6) seq=${f6.adjustSeq} model=${f6.modelSteadyWatts}W pm=${pmStr} off=${offSign}${f6.pmOffsetWatts}W flags=0x${f6.gateFlags.toString(16).toUpperCase().padStart(2, '0')}`;
+    } catch {
+      return describeAdminPageId(pageId);
+    }
+  }
+  if (pageId === AntPage.IRT_ERG_CONTEXT && page.byteLength >= 8) {
+    try {
+      const f7 = decodeErgDiagF7(page);
+      const freezeStr = f7.standingFreeze ? ' FREEZE' : '';
+      return `ERG Context (0xF7) seq=${f7.adjustSeq} servo=${f7.targetServoPos} dT=${f7.drumDeltaTC.toFixed(1)}C v=${f7.adjustSpeedMps.toFixed(2)}m/s ${f7.ergPath}${freezeStr}`;
+    } catch {
+      return describeAdminPageId(pageId);
+    }
   }
   return describeAdminPageId(pageId);
 }
@@ -496,6 +531,17 @@ export class WebBluetoothFtmsClient {
     const dv = char?.value;
     if (!dv) return;
     const raw = copyDataView(dv);
+
+    // Phase 19B / 20.3: Discriminate raw 0xF8 (ticks) & 0xF9 (accel) frames BEFORE decodeAdminEvent()
+    if (isRawAdminStreamFrame(raw)) {
+      this.callbacks.onRawStreamPacket?.({
+        page: raw[0] as IrtAdminRawStreamPage,
+        raw,
+        hex: bytesToLowerHex(raw),
+        timestampMs: Date.now(),
+      });
+      return;
+    }
 
     let evt: IrtAdminEvent;
     try {

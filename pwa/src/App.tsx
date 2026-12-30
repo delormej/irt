@@ -9,13 +9,37 @@ import {
   RESISTANCE_MODE_LABELS,
   SERVO_CALIBRATION_PRESETS,
   SERVO_LIMITS,
+  SETTING_ANT_ERG_DIAG_ENABLED,
   TrainerMode,
   decodeAntChannelsFromSettings,
+  decodeAntErgDiagFromSettings,
   decodeBleCpsFromSettings,
+  decodeRawAccelF9,
   supportsAntChannels,
   supportsBleCps,
   supportsNegativeServoOffset,
 } from './ant/irtProtocol';
+import {
+  StandingValidationMarkerDetails,
+  StandingValidator,
+  StandingValidatorSnapshot,
+  loadAutoStreamAccel,
+  saveAutoStreamAccel,
+} from './model/standingValidator';
+import {
+  AutoRecordEvent,
+  createInitialAutoRecordState,
+  evaluateAutoRecordTransition,
+  loadAutoRecordEnabled,
+  saveAutoRecordEnabled,
+} from './ant/autoRecord';
+import {
+  RideMetadata,
+  loadRideMetadata,
+  mergeRideMetadataWithTelemetry,
+  normalizeRideMetadata,
+  saveRideMetadata,
+} from './ant/rideMetadata';
 import {
   FTMS_CONTROL_POINT_CHAR_UUID,
   FTMS_INDOOR_BIKE_DATA_CHAR_UUID,
@@ -103,6 +127,7 @@ import {
 import { BootDiagnosticsCard } from './components/BootDiagnosticsCard';
 import { CalibrationLabView } from './components/CalibrationLabView';
 import { CloudConsoleView } from './components/CloudConsoleView';
+import { ErgDiagnosticsCard } from './components/ErgDiagnosticsCard';
 import { useCloudStream } from './cloud/useCloudStream';
 import type { FirmwareRecommendedSettings } from './cloud/cloudTypes';
 import { LedReferenceModal } from './components/LedReferenceCard';
@@ -334,23 +359,17 @@ export function App() {
     onShiftEvent: (est) => {
       if (!est.shiftEvent) return;
       if (!trainer.recording && !cloud.isStreaming) return;
-      const details = {
+      trainer.recordMarker('shift_event', {
         development_m: est.developmentM !== null ? Number(est.developmentM.toFixed(3)) : null,
         gear_ratio: est.gearRatio !== null ? Number(est.gearRatio.toFixed(3)) : null,
         gear_front: est.gearFront,
         gear_rear: est.gearRear,
         shift_event: est.shiftEvent,
-      };
-      if (trainer.recording) {
-        trainer.recordMarker('shift_event', details);
-      }
-      if (cloud.isStreaming) {
-        cloud.sendMarker('shift_event', details);
-      }
+      });
     },
     onGearOverride: (override) => {
       if (!trainer.recording && !cloud.isStreaming) return;
-      const details = {
+      trainer.recordMarker('gear_ring_swap', {
         reason: override.reason,
         previous_front: override.previousFront,
         previous_rear: override.previousRear,
@@ -370,13 +389,7 @@ export function App() {
         power_w: override.powerW,
         scale_factor: Number(override.scaleFactor.toFixed(5)),
         measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
-      };
-      if (trainer.recording) {
-        trainer.recordMarker('gear_ring_swap', details);
-      }
-      if (cloud.isStreaming) {
-        cloud.sendMarker('gear_ring_swap', details);
-      }
+      });
     },
   });
   const [activeTab, setActiveTab] = useState<NavTab>('bench');
@@ -540,6 +553,33 @@ export function App() {
   const [showSleepConfirm, setShowSleepConfirm] = useState(false);
   const [showAdvancedCalibration, setShowAdvancedCalibration] = useState(false);
 
+  // Phase 20.1: Persisted Ride Metadata + Auto-Record ("Always record rides")
+  const [savedRideMetadata, setSavedRideMetadata] = useState<RideMetadata>(() =>
+    loadRideMetadata(),
+  );
+  const [autoRecordEnabled, setAutoRecordEnabled] = useState<boolean>(() =>
+    loadAutoRecordEnabled(),
+  );
+  const [autoStreamAccel, setAutoStreamAccel] = useState<boolean>(() => loadAutoStreamAccel());
+  const standingValidatorRef = useRef<StandingValidator>(new StandingValidator());
+  const [standingSnapshot, setStandingSnapshot] = useState<StandingValidatorSnapshot>(() =>
+    standingValidatorRef.current.getSnapshot(Date.now()),
+  );
+  const [recentStandingConfirmation, setRecentStandingConfirmation] =
+    useState<StandingValidationMarkerDetails | null>(null);
+  const standingToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoStreamAttemptedKeyRef = useRef<string | null>(null);
+  const autoRecordStateRef = useRef(createInitialAutoRecordState(autoRecordEnabled));
+  const rideStartDrumTempRef = useRef<number | null>(null);
+  const prevTrainerConnectedForAutoRecRef = useRef<boolean>(false);
+  const prevWorkoutActiveForAutoRecRef = useRef<boolean>(false);
+  const prevLiveModeForAutoRecRef = useRef<TrainerMode | null>(null);
+
+  const handleRideMetadataChange = (next: RideMetadata) => {
+    setSavedRideMetadata(next);
+    saveRideMetadata(next);
+  };
+
   useEffect(() => {
     if (!showSleepConfirm) return;
     const prevOverflow = document.body.style.overflow;
@@ -626,10 +666,262 @@ export function App() {
       await trainer.setBasicResistance(basicPct);
     },
     onWritePowerAdjust: caps.canReadWriteSettings ? trainer.writeFecPowerAdjust : undefined,
-    onStartRecording: () => trainer.startRecording(false),
+    onStartRecording: async () => {
+      await trainer.startRecording(false);
+    },
     onStopRecording: trainer.stopRecording,
     onRecordMarker: trainer.recordMarker,
   });
+
+  // Capture ride-start drum temperature once per connected session
+  useEffect(() => {
+    if (!trainer.isConnected) {
+      rideStartDrumTempRef.current = null;
+      return;
+    }
+    if (rideStartDrumTempRef.current === null && trainer.extraInfo?.temperature !== undefined) {
+      rideStartDrumTempRef.current = trainer.extraInfo.temperature;
+    }
+  }, [trainer.isConnected, trainer.extraInfo?.temperature]);
+
+  const spinDownSummaryLabel = trainer.spinDownResponse
+    ? `${trainer.spinDownResponse.spinDownSuccess ? 'Pass' : 'Fail'}${
+        trainer.spinDownResponse.spinDownTimeMs !== undefined
+          ? ` (${trainer.spinDownResponse.spinDownTimeMs} ms)`
+          : ''
+      }`
+    : null;
+
+  const effectiveRideMetadata = mergeRideMetadataWithTelemetry(savedRideMetadata, {
+    rollerFirmware: trainer.productInfo?.swRevision ?? null,
+    magnetType: trainer.fecMagCal?.magnetType ?? null,
+    servoOffset: trainer.fecSettings?.servoOffset ?? null,
+    kGap: trainer.fecMagCal?.kGap ?? null,
+    spinDownResult: spinDownSummaryLabel,
+    drumTempC: rideStartDrumTempRef.current ?? trainer.extraInfo?.temperature ?? null,
+    powerAdjustSeconds: trainer.fecPowerAdjust?.adjustSeconds ?? null,
+    powerAverageSeconds: trainer.fecPowerAdjust?.averageSeconds ?? null,
+    smoothingSteps: trainer.fecPowerAdjust?.servoSmoothingSteps ?? null,
+    pmAntId:
+      trainer.fecPowerAdjust &&
+      trainer.fecPowerAdjust.powerMeterId > 0 &&
+      trainer.fecPowerAdjust.powerMeterId < 0xffff
+        ? trainer.fecPowerAdjust.powerMeterId
+        : trainer.powerMeterDevice?.deviceId ?? null,
+    riderWeightKg: trainer.fecUserConfig?.userWeightKg ?? null,
+  });
+
+  useEffect(() => {
+    trainer.setRideMetadata(effectiveRideMetadata);
+  }, [trainer.setRideMetadata, effectiveRideMetadata]);
+
+  const dispatchAutoRecord = (event: AutoRecordEvent) => {
+    autoRecordStateRef.current = {
+      ...autoRecordStateRef.current,
+      isRecording: trainer.recording,
+    };
+    const decision = evaluateAutoRecordTransition(autoRecordStateRef.current, event);
+    autoRecordStateRef.current = decision.nextState;
+    if (decision.action === 'start') {
+      void trainer
+        .startRecording(decision.preferStream, { fallbackToMemoryOnNoGesture: true })
+        .then((ok) => {
+          if (!ok) {
+            autoRecordStateRef.current = evaluateAutoRecordTransition(autoRecordStateRef.current, {
+              type: 'start_cancelled',
+            }).nextState;
+          }
+        });
+    } else if (decision.action === 'stop') {
+      void trainer.stopRecording();
+    }
+  };
+
+  const handleAutoRecordToggle = (enabled: boolean) => {
+    setAutoRecordEnabled(enabled);
+    saveAutoRecordEnabled(enabled);
+    dispatchAutoRecord({ type: 'toggle_changed', enabled });
+  };
+
+  const handleAutoStreamAccelChange = (enabled: boolean) => {
+    setAutoStreamAccel(enabled);
+    saveAutoStreamAccel(enabled);
+    if (enabled && caps.canStreamRaw && trainer.isConnected && !trainer.rawStreamConfig.accel) {
+      void trainer
+        .setRawStream({ ticks: trainer.rawStreamConfig.ticks, accel: true })
+        .catch(() => {});
+    }
+  };
+
+  const recordStandingValidationRef = useRef<(details: StandingValidationMarkerDetails) => void>(
+    () => {},
+  );
+  recordStandingValidationRef.current = (details: StandingValidationMarkerDetails) => {
+    trainer.recordMarker('standing_validation', { ...details });
+    setRecentStandingConfirmation(details);
+    if (standingToastTimerRef.current !== null) {
+      clearTimeout(standingToastTimerRef.current);
+    }
+    standingToastTimerRef.current = setTimeout(() => {
+      standingToastTimerRef.current = null;
+      setRecentStandingConfirmation(null);
+    }, 3000);
+  };
+
+  const handleRejectStanding = () => {
+    const now = Date.now();
+    const details = standingValidatorRef.current.rejectActiveEpisode(now);
+    setStandingSnapshot(standingValidatorRef.current.getSnapshot(now));
+    if (details) {
+      recordStandingValidationRef.current(details);
+    }
+  };
+
+  // Subscribe directly to raw 0xF9 accel stream packets with zero per-packet React state churn
+  useEffect(() => {
+    trainer.setRawStreamListener((pkt) => {
+      if (pkt.page === AntPage.IRT_RAW_ACCEL) {
+        try {
+          const decoded = decodeRawAccelF9(pkt.raw);
+          const verdict = standingValidatorRef.current.pushAccelPacket(decoded, pkt.timestampMs);
+          if (verdict) {
+            recordStandingValidationRef.current(verdict);
+          }
+        } catch {
+          // Ignore malformed 0xF9 frame safely
+        }
+      }
+    });
+    return () => {
+      trainer.setRawStreamListener(null);
+    };
+  }, [trainer.setRawStreamListener]);
+
+  // Feed trainer speed, cadence, and observe-only 0xF7 standing flag into StandingValidator
+  useEffect(() => {
+    if (!trainer.isConnected) {
+      standingValidatorRef.current.reset();
+      setStandingSnapshot(standingValidatorRef.current.getSnapshot(Date.now()));
+      return;
+    }
+    const now = Date.now();
+    const verdict = standingValidatorRef.current.pushTelemetry(
+      {
+        speedMps: trainer.telemetry.speedMps ?? null,
+        cadenceRpm: resolvedCadence.cadenceRpm,
+        fwStandingFlag: Boolean(trainer.ergDiagF7?.standingFreeze),
+      },
+      now,
+    );
+    if (verdict) {
+      recordStandingValidationRef.current(verdict);
+    }
+  }, [
+    trainer.isConnected,
+    trainer.telemetry.speedMps,
+    resolvedCadence.cadenceRpm,
+    trainer.ergDiagF7?.standingFreeze,
+  ]);
+
+  // 4 Hz UI snapshot & release-hold timer tick while connected
+  useEffect(() => {
+    if (!trainer.isConnected) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      const verdict = standingValidatorRef.current.tick(now);
+      if (verdict) {
+        recordStandingValidationRef.current(verdict);
+      }
+      setStandingSnapshot(standingValidatorRef.current.getSnapshot(now));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [trainer.isConnected]);
+
+  // Cleanup standing toast timer on unmount
+  useEffect(() => {
+    return () => {
+      if (standingToastTimerRef.current !== null) {
+        clearTimeout(standingToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-start 0xF9 accel stream when BLE Admin connects (if Auto-stream accel is enabled)
+  useEffect(() => {
+    if (!isBleMode || !isBleConnected || !ble.adminSupported) {
+      autoStreamAttemptedKeyRef.current = null;
+      return;
+    }
+    if (!autoStreamAccel) return;
+    const key = ble.deviceId ?? ble.deviceName ?? 'ble-admin';
+    if (autoStreamAttemptedKeyRef.current === key) return;
+    autoStreamAttemptedKeyRef.current = key;
+    if (!ble.rawStreamConfig.accel) {
+      void trainer.setRawStream(
+        { ticks: ble.rawStreamConfig.ticks, accel: true },
+        { silent: true },
+      );
+    }
+  }, [
+    autoStreamAccel,
+    ble.adminSupported,
+    ble.deviceId,
+    ble.deviceName,
+    ble.rawStreamConfig.accel,
+    ble.rawStreamConfig.ticks,
+    isBleConnected,
+    isBleMode,
+    trainer.setRawStream,
+  ]);
+
+  const handleManualStartRecording = () => {
+    void trainer.startRecording(true).then((ok) => {
+      if (ok) {
+        autoRecordStateRef.current = evaluateAutoRecordTransition(autoRecordStateRef.current, {
+          type: 'manual_start',
+        }).nextState;
+      }
+    });
+  };
+
+  const handleManualStopRecording = () => {
+    autoRecordStateRef.current = evaluateAutoRecordTransition(autoRecordStateRef.current, {
+      type: 'manual_stop',
+    }).nextState;
+    void trainer.stopRecording();
+  };
+
+  useEffect(() => {
+    const prev = prevTrainerConnectedForAutoRecRef.current;
+    prevTrainerConnectedForAutoRecRef.current = trainer.isConnected;
+    if (!prev && trainer.isConnected) {
+      dispatchAutoRecord({ type: 'trainer_connected' });
+    } else if (prev && !trainer.isConnected) {
+      dispatchAutoRecord({ type: 'trainer_disconnected' });
+    }
+  }, [trainer.isConnected]);
+
+  useEffect(() => {
+    const active = calibration.session.status === 'running';
+    const prev = prevWorkoutActiveForAutoRecRef.current;
+    prevWorkoutActiveForAutoRecRef.current = active;
+    if (!prev && active) {
+      dispatchAutoRecord({ type: 'workout_started' });
+    } else if (prev && !active && calibration.session.status !== 'paused') {
+      dispatchAutoRecord({ type: 'workout_ended' });
+    }
+  }, [calibration.session.status]);
+
+  useEffect(() => {
+    const prev = prevLiveModeForAutoRecRef.current;
+    prevLiveModeForAutoRecRef.current = liveRollerMode;
+    if (
+      prev !== liveRollerMode &&
+      (liveRollerMode === 'erg' || liveRollerMode === 'simulation')
+    ) {
+      dispatchAutoRecord({ type: 'mode_activated', mode: liveRollerMode });
+    }
+  }, [liveRollerMode]);
 
   const wakeLock = useWakeLock(
     shouldHoldWakeLock({
@@ -882,6 +1174,7 @@ export function App() {
       fecPowerAdjust: trainer.fecPowerAdjust,
       fecMagCal: trainer.fecMagCal,
       gearConfig: gear.gearConfig,
+      rideMetadata: savedRideMetadata,
     });
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -908,6 +1201,10 @@ export function App() {
         const restoredGear = normalizeGearConfig(backup.gearConfig);
         if (restoredGear) {
           gear.setGearConfig(restoredGear);
+        }
+        const restoredRideMeta = normalizeRideMetadata(backup.rideMetadata);
+        if (restoredRideMeta && Object.keys(restoredRideMeta).length > 0) {
+          handleRideMetadataChange({ ...savedRideMetadata, ...restoredRideMeta });
         }
       }
     } catch (err) {
@@ -1091,6 +1388,8 @@ export function App() {
           entry.page === AntPage.IRT_POWER_ADJUST ||
           entry.page === AntPage.IRT_DIAGNOSTICS ||
           entry.page === AntPage.IRT_MAG_CAL ||
+          entry.page === AntPage.IRT_ERG_DIAG ||
+          entry.page === AntPage.IRT_ERG_CONTEXT ||
           entry.page === AntPage.PRODUCT_INFO ||
           entry.page === AntPage.MANUFACTURER_INFO ||
           entry.page === AntPage.BATTERY_STATUS)
@@ -1485,10 +1784,27 @@ export function App() {
     cloudStreaming: cloud.isStreaming,
     cloudAnalysis: cloud.latestSnapshot,
     recording: trainer.recording,
-    onSendMarker: (label, details) => {
-      trainer.recordMarker(label, details);
-      cloud.sendMarker(label, details);
+    canRecord,
+    autoRecordEnabled,
+    onAutoRecordChange: handleAutoRecordToggle,
+    onStartRecording: handleManualStartRecording,
+    onStopRecording: handleManualStopRecording,
+    onRecordMarker: trainer.recordMarker,
+    savedRideMetadata,
+    effectiveRideMetadata,
+    onRideMetadataChange: handleRideMetadataChange,
+    ergDiagF6: trainer.ergDiagF6,
+    ergDiagF7: trainer.ergDiagF7,
+    standingSnapshot,
+    recentStandingConfirmation,
+    onRejectStanding: handleRejectStanding,
+    canStreamRaw: caps.canStreamRaw,
+    rawStreamConfig: trainer.rawStreamConfig,
+    onSetRawStream: (next) => {
+      void trainer.setRawStream(next).catch(() => {});
     },
+    autoStreamAccel,
+    onAutoStreamAccelChange: handleAutoStreamAccelChange,
   };
 
   const isCalibrationLabAlwaysShown = isBleMode && !caps.canMoveServo && !caps.canSkipWarmup;
@@ -1863,7 +2179,7 @@ export function App() {
                 <button
                   type="button"
                   className="md-rec-btn"
-                  onClick={() => void trainer.startRecording(true)}
+                  onClick={handleManualStartRecording}
                   aria-label={isBleMode ? 'Record BLE Log' : 'Record ANT Log'}
                   title={
                     trainer.fileSystemSaveSupported
@@ -1874,13 +2190,14 @@ export function App() {
                   <RecordDotIcon size={12} />
                   <span className="md-rec-label">
                     {isBleMode ? 'Record BLE Log' : 'Record ANT Log'}
+                    {autoRecordEnabled ? ' · Auto' : ''}
                   </span>
                 </button>
               ) : (
                 <button
                   type="button"
                   className="md-rec-btn recording"
-                  onClick={() => void trainer.stopRecording()}
+                  onClick={handleManualStopRecording}
                   aria-label={`Stop recording (${trainer.recordedPacketCount.toLocaleString()} packets)`}
                   title={`Recording to ${trainer.recordingFilename}`}
                 >
@@ -4345,6 +4662,81 @@ export function App() {
                 </section>
               )}
 
+              {/* 2b. Live ERG Diagnostics (Phase 20.2: Pages 0xF6 & 0xF7) */}
+              <ErgDiagnosticsCard
+                className="md-span-2"
+                ergDiagF6={trainer.ergDiagF6}
+                ergDiagF7={trainer.ergDiagF7}
+                speedUnit={speedUnit}
+              />
+
+              {/* 2c. Phase 19B / 20.3 Raw Capture Stream Controls (BLE Admin 0xF0:0x67:0x25) */}
+              {caps.canStreamRaw && (
+                <section
+                  className="md-card md-span-2"
+                  aria-label="Raw Dynamics Capture Stream"
+                >
+                  <div className="md-card-header">
+                    <div className="md-card-title-group">
+                      <span className="md-card-icon">
+                        <SensorsIcon size={20} />
+                      </span>
+                      <div>
+                        <h2>Raw Dynamics Capture Stream (0xF8 / 0xF9)</h2>
+                        <p className="md-muted" style={{ margin: 0, fontSize: '0.78rem' }}>
+                          BLE Admin command 0xF0:0x67:0x25 · Logs raw hex to BLE .jsonl &amp; drives
+                          live standing validation
+                        </p>
+                      </div>
+                    </div>
+                    <div className="md-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <span className={`md-chip sm ${standingSnapshot.accelLive ? 'ok' : ''}`}>
+                        Surge: {standingSnapshot.surgeRmsG.toFixed(2)} g
+                      </span>
+                      <button
+                        type="button"
+                        className={`md-btn sm ${
+                          trainer.rawStreamConfig.accel ? 'md-btn-filled' : 'md-btn-outlined'
+                        }`}
+                        disabled={trainer.busy || !trainer.isConnected}
+                        onClick={() =>
+                          void trainer
+                            .setRawStream({
+                              ticks: trainer.rawStreamConfig.ticks,
+                              accel: !trainer.rawStreamConfig.accel,
+                            })
+                            .catch(() => {})
+                        }
+                      >
+                        Accel 0xF9 {trainer.rawStreamConfig.accel ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        className={`md-btn sm ${
+                          trainer.rawStreamConfig.ticks ? 'md-btn-tonal' : 'md-btn-outlined'
+                        }`}
+                        disabled={trainer.busy || !trainer.isConnected}
+                        onClick={() =>
+                          void trainer
+                            .setRawStream({
+                              ticks: !trainer.rawStreamConfig.ticks,
+                              accel: trainer.rawStreamConfig.accel,
+                            })
+                            .catch(() => {})
+                        }
+                      >
+                        Ticks 0xF8 {trainer.rawStreamConfig.ticks ? 'ON' : 'OFF'}
+                      </button>
+                      <MdSwitch
+                        checked={autoStreamAccel}
+                        label="Auto-stream accel"
+                        onChange={handleAutoStreamAccelChange}
+                      />
+                    </div>
+                  </div>
+                </section>
+              )}
+
               {/* 3. Device Settings */}
               <section className="md-card md-span-2">
                 <div className="md-card-header">
@@ -4869,6 +5261,14 @@ export function App() {
                       const bleCpsEnabled = trainer.fecSettings
                         ? decodeBleCpsFromSettings(trainer.fecSettings.settingsFlags)
                         : false;
+                      const antErgDiagEnabled = trainer.fecSettings
+                        ? decodeAntErgDiagFromSettings(trainer.fecSettings.settingsFlags)
+                        : false;
+                      const antErgDiagDisabled =
+                        !trainer.activeDevice ||
+                        trainer.busy ||
+                        !caps.canReadWriteSettings ||
+                        trainer.fecSettings === null;
                       const antChannelsDisabled =
                         !trainer.activeDevice ||
                         trainer.busy ||
@@ -4962,6 +5362,23 @@ export function App() {
                                 {!bleCpsSupported
                                   ? `Requires FW >= ${MIN_BLE_CPS_FW}${trainer.productInfo?.swRevision ? ` (connected: v${trainer.productInfo.swRevision})` : ''}.`
                                   : 'Default Off for cleaner FTMS-first discovery in Zwift. Enable only for legacy BLE-only watches/computers without FTMS (0x1826). Advertising updates immediately; full GATT removal after switching Off completes on next sleep/reboot.'}
+                              </span>
+                            </div>
+                            <div className="md-stack" style={{ gap: 2 }}>
+                              <MdSwitch
+                                checked={antErgDiagEnabled}
+                                disabled={antErgDiagDisabled}
+                                label={`ANT+ FE-C ERG Diagnostics Broadcast (0xF6 / 0xF7 · 0xF2 Bit 5 / 0x${SETTING_ANT_ERG_DIAG_ENABLED.toString(16).toUpperCase().padStart(2, '0')})`}
+                                onChange={(checked) => {
+                                  if (!trainer.fecSettings) return;
+                                  void trainer.writeAntErgDiag(checked).catch(() => {});
+                                }}
+                              />
+                              <span className="md-field-hint">
+                                Opt-in broadcast of ERG diagnostic pages 0xF6/0xF7 over ANT+ FE-C
+                                (Read 0xF2 Byte 7 Bit 5 / 0x20 · Write 0xF0:0x67:0x26; persists to
+                                flash, takes effect immediately). BLE Admin (e8990001) notifies
+                                0xF6/0xF7 automatically at 1 Hz and on each adjust.
                               </span>
                             </div>
                           </div>

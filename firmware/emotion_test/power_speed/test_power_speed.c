@@ -17,6 +17,8 @@
 
 static app_gpiote_event_handler_t s_gpiote_handler = NULL;
 static uint32_t s_now_2048 = 0u;
+static uint32_t s_raw_rtc1 = 0u;
+static bool     s_use_raw_rtc1 = false;
 static double   s_tick_accum = 0.0;
 
 void app_error_handler(uint32_t error_code, uint32_t line_num, const uint8_t * p_file_name)
@@ -49,6 +51,11 @@ uint32_t timestamp_get(void)
     return s_now_2048 & 0xFFFFFu;
 }
 
+uint32_t timestamp_raw_rtc1_get(void)
+{
+    return s_use_raw_rtc1 ? (s_raw_rtc1 & 0xFFFFFFu) : ((s_now_2048 << 4u) & 0xFFFFFFu);
+}
+
 // ---------------------------------------------------------------------------
 // Simulation helpers
 // ---------------------------------------------------------------------------
@@ -69,8 +76,10 @@ static void setup_power_speed(uint32_t start_ts_2048)
     s_profile.ca_rr           = 15.018f;
     s_profile.ca_mag_factors  = magnet_get_default_factors();
 
-    s_now_2048   = start_ts_2048 & 0xFFFFFu;
-    s_tick_accum = 0.0;
+    s_now_2048     = start_ts_2048 & 0xFFFFFu;
+    s_raw_rtc1     = 0u;
+    s_use_raw_rtc1 = false;
+    s_tick_accum   = 0.0;
 
     magnet_init(&s_profile.ca_mag_factors);
     power_init(&s_profile);
@@ -456,6 +465,53 @@ static void test_speed_window_stats_20bit_rollover(CuTest* tc)
     CuAssertDblEquals(tc, 0.0, acc, 0.25);
 }
 
+static void test_speed_tick_stream_isr_capture_and_drain(CuTest* tc)
+{
+    uint8_t pkt[20];
+    uint8_t n = 0u, ovr = 0u;
+
+    setup_power_speed(1000u);
+    s_use_raw_rtc1 = true;
+
+    /* Disabled by default: ticks do not populate stream */
+    CuAssertTrue(tc, !speed_tick_stream_is_enabled());
+    s_raw_rtc1 = 10000u;
+    s_gpiote_handler(1u << 1u, 0u);
+    s_raw_rtc1 = 10225u;
+    s_gpiote_handler(1u << 1u, 0u);
+    CuAssertIntEquals(tc, 0, (int)speed_tick_stream_pop_packet(true, pkt, &n, &ovr));
+
+    /* Enable stream: tick #0 seeds prev_rtc, next 3 ticks produce exact 225, 228, 65535 intervals */
+    speed_tick_stream_start();
+    CuAssertTrue(tc, speed_tick_stream_is_enabled());
+
+    s_raw_rtc1 = 0xFFFFF0u;
+    s_gpiote_handler(1u << 1u, 0u);
+    s_raw_rtc1 = 0x0000D1u; /* +225 across 24-bit wrap */
+    s_gpiote_handler(1u << 1u, 0u);
+    s_raw_rtc1 = 0x0000D1u + 228u;
+    s_gpiote_handler(1u << 1u, 0u);
+    s_raw_rtc1 = 0x0000D1u + 228u + 80000u; /* saturates to 0xFFFF */
+    s_gpiote_handler(1u << 1u, 0u);
+
+    uint8_t len = speed_tick_stream_pop_packet(true, pkt, &n, &ovr);
+    CuAssertIntEquals(tc, 10, (int)len);
+    CuAssertIntEquals(tc, 3, (int)n);
+    CuAssertIntEquals(tc, 0xF8, (int)pkt[0]);
+    CuAssertIntEquals(tc, 0x03, (int)pkt[2]);
+    CuAssertIntEquals(tc, 0xE1, (int)pkt[4]);
+    CuAssertIntEquals(tc, 0x00, (int)pkt[5]);
+    CuAssertIntEquals(tc, 0xE4, (int)pkt[6]);
+    CuAssertIntEquals(tc, 0x00, (int)pkt[7]);
+    CuAssertIntEquals(tc, 0xFF, (int)pkt[8]);
+    CuAssertIntEquals(tc, 0xFF, (int)pkt[9]);
+
+    /* Stop stream cleanly */
+    speed_tick_stream_stop();
+    CuAssertTrue(tc, !speed_tick_stream_is_enabled());
+    s_use_raw_rtc1 = false;
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -469,6 +525,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_speed_window_stats_spans_and_age);
     SUITE_ADD_TEST(suite, test_speed_window_stats_accel_ramps);
     SUITE_ADD_TEST(suite, test_speed_window_stats_20bit_rollover);
+    SUITE_ADD_TEST(suite, test_speed_tick_stream_isr_capture_and_drain);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

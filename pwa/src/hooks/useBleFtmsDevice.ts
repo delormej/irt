@@ -6,6 +6,7 @@ import {
   SessionMarkerRecord,
   SessionMetadata,
   buildBleEventRecord,
+  buildRawStreamRecord,
   buildSessionMetaRecord,
   buildSessionStartRecord,
   isFileSystemSaveSupported,
@@ -17,6 +18,8 @@ import {
   BatteryStatus,
   BootDiagnostics,
   DeviceType,
+  ErgDiagContext,
+  ErgDiagState,
   FecCalibrationProgress,
   FecCalibrationResponse,
   FecIrtSettings,
@@ -27,11 +30,14 @@ import {
   IrtExtraInfo,
   ManufacturerInfo,
   ProductInfo,
+  RawStreamConfig,
   SpinDownUiStage,
   TrainerMode,
   TrainerTelemetry,
   decodeBatteryStatus,
   decodeBootDiagnostics,
+  decodeErgDiagF6,
+  decodeErgDiagF7,
   decodeFecCalibrationProgress,
   decodeFecCalibrationResponse,
   decodeFecIrtSettings,
@@ -41,6 +47,7 @@ import {
   decodeIrtExtraInfo,
   deriveSpinDownUiStage,
   detectMidSessionReboot,
+  encodeAntErgDiagWrite,
   encodeBlinkLed,
   encodeDeviceSleep,
   encodeFecWriteAntChannels,
@@ -51,6 +58,7 @@ import {
   encodeFecWritePowerAdjust,
   encodeFecWriteUserConfig,
   encodeIrtCalibrationCommand,
+  encodeRawStreamCmd,
   encodeSetDfuMode,
   encodeToggleBgScan,
   encodeToggleCharger,
@@ -71,11 +79,13 @@ import {
 import {
   BleFtmsConnectionSnapshot,
   BleGattLogEntry,
+  RawAdminStreamPacket,
   WebBluetoothFtmsClient,
   isWebBluetoothFtmsSupported,
 } from '../ble/webBluetoothFtms';
 import { IRT_ADMIN_STATUS, IrtAdminEvent } from '../ble/bleIrtAdminProtocol';
 import { IrtSettingsBackup } from '../ant/settingsBackup';
+import { RideMetadata } from '../ant/rideMetadata';
 import { MagnetType } from '../model/magnetServoModel';
 import {
   EMPTY_RIDE_STATS,
@@ -123,6 +133,78 @@ export async function executeBleWriteBleCps(opts: {
   const payload = encodeFecWriteBleCps(opts.enabled);
   await opts.sendAdminPage(payload);
   await opts.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
+}
+
+export async function executeBleWriteAntErgDiag(opts: {
+  enabled: boolean;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+  requestAdminPage: (pageId: number) => Promise<unknown>;
+}): Promise<void> {
+  const payload = encodeAntErgDiagWrite(opts.enabled);
+  await opts.sendAdminPage(payload);
+  await opts.requestAdminPage(AntPage.IRT_SETTINGS).catch(() => {});
+}
+
+export async function executeBleSetRawStream(opts: {
+  config: RawStreamConfig;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+}): Promise<void> {
+  const payload = encodeRawStreamCmd(opts.config);
+  await opts.sendAdminPage(payload);
+}
+
+export function formatRawStreamLabel(config: RawStreamConfig): string {
+  if (!config.ticks && !config.accel) return 'Off';
+  return [config.accel ? 'Accel 0xF9' : null, config.ticks ? 'Ticks 0xF8' : null]
+    .filter(Boolean)
+    .join(' + ');
+}
+
+export interface SetRawStreamOptions {
+  silent?: boolean;
+}
+
+/**
+ * Pure helper for BLE Admin raw stream updates (`0xF0:0x67:0x25`).
+ * When `silent: true` (used for connect-time `autoStreamAccel` probe), errors such as
+ * `ERR_UNSUPPORTED` on pre-19B firmware fail quietly without invoking `onError` or throwing.
+ */
+export async function runBleSetRawStream(opts: {
+  config: RawStreamConfig;
+  silent?: boolean;
+  sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
+  onSuccess: (config: RawStreamConfig, label: string) => void;
+  onError: (message: string) => void;
+}): Promise<boolean> {
+  const label = formatRawStreamLabel(opts.config);
+  try {
+    await executeBleSetRawStream({
+      config: opts.config,
+      sendAdminPage: opts.sendAdminPage,
+    });
+    opts.onSuccess({ ticks: opts.config.ticks, accel: opts.config.accel }, label);
+    return true;
+  } catch (err) {
+    if (opts.silent) {
+      return false;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    opts.onError(`Set Raw Stream (${label}) failed: ${msg}`);
+    throw err;
+  }
+}
+
+/**
+ * Firmware auto-stops `0xF8`/`0xF9` streams when spin-down calibration starts;
+ * reset UI stream flags to keep toggles synchronized with device state.
+ */
+export function resolveRawStreamConfigOnCalibration(
+  current: RawStreamConfig,
+  calibrationActive: boolean,
+): RawStreamConfig {
+  if (!calibrationActive) return current;
+  if (!current.ticks && !current.accel) return current;
+  return { ticks: false, accel: false };
 }
 
 const MAX_GATT_LOG_ENTRIES = 200;
@@ -593,6 +675,12 @@ export function useBleFtmsDevice() {
   const [fecPowerAdjust, setFecPowerAdjust] = useState<FecPowerAdjustSettings | null>(null);
   const [fecMagCal, setFecMagCal] = useState<FecMagCal | null>(null);
   const [bootDiagnostics, setBootDiagnostics] = useState<BootDiagnostics | null>(null);
+  const [ergDiagF6, setErgDiagF6] = useState<ErgDiagState | null>(null);
+  const [ergDiagF7, setErgDiagF7] = useState<ErgDiagContext | null>(null);
+  const [rawStreamConfig, setRawStreamConfig] = useState<RawStreamConfig>({
+    ticks: false,
+    accel: false,
+  });
   const [rebootDetectedInSession, setRebootDetectedInSession] = useState(false);
   const [spinDownMode, setSpinDownMode] = useState<SpinDownMode | null>(null);
   const [spinDownRequested, setSpinDownRequested] = useState(false);
@@ -642,6 +730,8 @@ export function useBleFtmsDevice() {
   const fecPowerAdjustRef = useRef<FecPowerAdjustSettings | null>(null);
   const fecMagCalRef = useRef<FecMagCal | null>(null);
   const bootDiagnosticsRef = useRef<BootDiagnostics | null>(null);
+  const rideMetadataRef = useRef<RideMetadata | null>(null);
+  const rawStreamListenerRef = useRef<((pkt: RawAdminStreamPacket) => void) | null>(null);
   const spinDownModeRef = useRef<SpinDownMode | null>(null);
   const spinDownRequestedRef = useRef(false);
   const spinDownProgressRef = useRef<FecCalibrationProgress | null>(null);
@@ -729,6 +819,7 @@ export function useBleFtmsDevice() {
       fecPowerAdjust: fecPowerAdjustRef.current,
       fecMagCal: fecMagCalRef.current,
       bootDiagnostics: bootDiagnosticsRef.current,
+      rideMetadata: rideMetadataRef.current,
     };
   }, []);
 
@@ -779,10 +870,21 @@ export function useBleFtmsDevice() {
     [getSessionMetadata],
   );
 
+  const setRideMetadata = useCallback(
+    (meta: RideMetadata | null) => {
+      const prevJson = JSON.stringify(rideMetadataRef.current ?? null);
+      const nextJson = JSON.stringify(meta ?? null);
+      rideMetadataRef.current = meta;
+      if (prevJson !== nextJson) {
+        emitMetaIfActive();
+      }
+    },
+    [emitMetaIfActive],
+  );
+
   useEffect(() => {
     return recorderRef.current.subscribeLines(emitRawLogLine);
   }, [emitRawLogLine]);
-
   const resetSpinDownState = useCallback(() => {
     clearSpinDownRefreshTimers();
     spinDownRequestedRef.current = false;
@@ -866,6 +968,9 @@ export function useBleFtmsDevice() {
     setFecPowerAdjust(null);
     setFecMagCal(null);
     setBootDiagnostics(null);
+    setErgDiagF6(null);
+    setErgDiagF7(null);
+    setRawStreamConfig({ ticks: false, accel: false });
     setRebootDetectedInSession(false);
     resetSpinDownState();
     resetWarmupTracker();
@@ -1026,6 +1131,9 @@ export function useBleFtmsDevice() {
         }
         if (page === AntPage.CALIBRATION_IN_PROGRESS) {
           const decoded = decodeFecCalibrationProgress(data);
+          if (decoded.spinDownPending) {
+            setRawStreamConfig((prev) => resolveRawStreamConfigOnCalibration(prev, true));
+          }
           if (decoded.spinDownPending && spinDownResponseRef.current !== null) {
             clearSpinDownRefreshTimers();
             spinDownResponseRef.current = null;
@@ -1203,6 +1311,14 @@ export function useBleFtmsDevice() {
           if (metaChanged) {
             emitMetaIfActive();
           }
+          return;
+        }
+        if (page === AntPage.IRT_ERG_DIAG) {
+          setErgDiagF6(decodeErgDiagF6(data));
+          return;
+        }
+        if (page === AntPage.IRT_ERG_CONTEXT) {
+          setErgDiagF7(decodeErgDiagF7(data));
         }
       } catch {
         // Ignore malformed Admin payload frames safely
@@ -1215,6 +1331,29 @@ export function useBleFtmsDevice() {
     hasControlRef.current = nextControl;
     setHasControl(nextControl);
   }, []);
+
+  const handleRawStreamPacket = useCallback(
+    (pkt: RawAdminStreamPacket) => {
+      if (recorderRef.current.isRecording) {
+        recorderRef.current.recordRawStream(pkt.page, pkt.hex, pkt.timestampMs);
+      } else if (rawLogListenersRef.current.size > 0) {
+        emitRawLogLine(
+          JSON.stringify(
+            buildRawStreamRecord(pkt.page, pkt.hex, pkt.timestampMs, rawStreamStartedMsRef.current),
+          ),
+        );
+      }
+      rawStreamListenerRef.current?.(pkt);
+    },
+    [emitRawLogLine],
+  );
+
+  const setRawStreamListener = useCallback(
+    (fn: ((pkt: RawAdminStreamPacket) => void) | null) => {
+      rawStreamListenerRef.current = fn;
+    },
+    [],
+  );
 
   const handleGattLog = useCallback(
     (entry: BleGattLogEntry) => {
@@ -1280,13 +1419,16 @@ export function useBleFtmsDevice() {
   }, []);
 
   const startRecording = useCallback(
-    async (preferStream = true) => {
+    async (preferStream = true, opts?: { fallbackToMemoryOnNoGesture?: boolean }): Promise<boolean> => {
       const rec = recorderRef.current;
-      if (rec.isRecording) return;
+      if (rec.isRecording) return true;
       setError(null);
       try {
-        const started = await rec.start(getSessionMetadata(), { preferStream });
-        if (!started) return;
+        const started = await rec.start(getSessionMetadata(), {
+          preferStream,
+          fallbackToMemoryOnNoGesture: opts?.fallbackToMemoryOnNoGesture,
+        });
+        if (!started) return false;
         setRecording(true);
         setRecordingMode(rec.currentMode);
         setRecordingFilename(rec.currentFilename);
@@ -1294,8 +1436,10 @@ export function useBleFtmsDevice() {
         const modeLabel =
           rec.currentMode === 'stream' ? 'streaming to' : 'buffering for download as';
         setStatusMessage(`Recording BLE log (${modeLabel} ${rec.currentFilename}).`);
+        return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
+        return false;
       }
     },
     [getSessionMetadata],
@@ -1393,6 +1537,7 @@ export function useBleFtmsDevice() {
           }
           handleAdminEvent(evt);
         },
+        onRawStreamPacket: handleRawStreamPacket,
         onControlChange: handleControlChange,
         onDisconnect: handleUnexpectedDisconnect,
         onGattLog: handleGattLog,
@@ -1507,6 +1652,7 @@ export function useBleFtmsDevice() {
     handleCyclingPower,
     handleGattLog,
     handleIndoorBikeData,
+    handleRawStreamPacket,
     handleStatusEvent,
     handleUnexpectedDisconnect,
     resetRide,
@@ -1982,6 +2128,51 @@ export function useBleFtmsDevice() {
     [runCommand],
   );
 
+  const writeAntErgDiag = useCallback(
+    async (enabled: boolean) => {
+      const label = enabled ? 'On' : 'Off';
+      await runCommand(`Write ANT+ ERG Diagnostics (0xF6/0xF7=${label})`, async (client) => {
+        await executeBleWriteAntErgDiag({
+          enabled,
+          sendAdminPage: (payload) => client.sendAdminPage(payload),
+          requestAdminPage: (pageId) => client.requestAdminPage(pageId),
+        });
+        setStatusMessage(`BLE Admin: Saved ANT+ ERG Diagnostics (${label}, 0xF2).`);
+      });
+    },
+    [runCommand],
+  );
+
+  const setRawStream = useCallback(
+    async (config: RawStreamConfig, opts?: SetRawStreamOptions) => {
+      const label = formatRawStreamLabel(config);
+      if (opts?.silent) {
+        const client = clientRef.current;
+        if (!client || !client.connected || !adminSupportedRef.current) return;
+        await runBleSetRawStream({
+          config,
+          silent: true,
+          sendAdminPage: (payload) => client.sendAdminPage(payload),
+          onSuccess: (nextCfg) => {
+            setRawStreamConfig(nextCfg);
+          },
+          onError: () => {},
+        });
+        return;
+      }
+
+      await runCommand(`Set Raw Stream (${label})`, async (client) => {
+        await executeBleSetRawStream({
+          config,
+          sendAdminPage: (payload) => client.sendAdminPage(payload),
+        });
+        setRawStreamConfig({ ticks: config.ticks, accel: config.accel });
+        setStatusMessage(`BLE Admin: Raw capture stream → ${label}.`);
+      });
+    },
+    [runCommand],
+  );
+
   const startMagOffSpinDown = useCallback(
     async (opts?: { skipWarmup?: boolean }) => {
       const skipWarmup = Boolean(opts?.skipWarmup);
@@ -2013,6 +2204,7 @@ export function useBleFtmsDevice() {
           if (adminSupportedRef.current) {
             const { payload } = buildMagOffSpinDownPayload(skipWarmup);
             await client.sendAdminPage(payload);
+            setRawStreamConfig((prev) => resolveRawStreamConfigOnCalibration(prev, true));
             trainerPausedRef.current = false;
             setTrainerPaused(false);
             recorderRef.current.recordMarker('spindown_start', {
@@ -2026,6 +2218,7 @@ export function useBleFtmsDevice() {
               throw new Error('Skip warmup requires ANT+ USB or IRT Admin BLE.');
             }
             const rsp = await client.startSpinDown();
+            setRawStreamConfig((prev) => resolveRawStreamConfigOnCalibration(prev, true));
             trainerPausedRef.current = false;
             setTrainerPaused(false);
             if (
@@ -2099,6 +2292,7 @@ export function useBleFtmsDevice() {
             skipWarmup,
           });
           await client.sendAdminPage(payload);
+          setRawStreamConfig((prev) => resolveRawStreamConfigOnCalibration(prev, true));
           trainerPausedRef.current = false;
           setTrainerPaused(false);
           recorderRef.current.recordMarker('spindown_start', {
@@ -2330,6 +2524,9 @@ export function useBleFtmsDevice() {
     fecPowerAdjust,
     fecMagCal,
     bootDiagnostics,
+    ergDiagF6,
+    ergDiagF7,
+    rawStreamConfig,
     rebootDetectedInSession,
     spinDownStage,
     spinDownMode,
@@ -2358,6 +2555,7 @@ export function useBleFtmsDevice() {
     recordMarker,
     subscribeRawLogLine,
     getSessionMetadata,
+    setRideMetadata,
     recordExternalBleEvent,
     setExternalPowerMeter,
     setExternalPowerMeterPower,
@@ -2390,6 +2588,9 @@ export function useBleFtmsDevice() {
     writeFecMagnetType,
     writeFecAntChannels,
     writeFecBleCps,
+    writeAntErgDiag,
+    setRawStream,
+    setRawStreamListener,
     startMagOffSpinDown,
     startMagOnKGapSpinDown,
     abortSpinDown,

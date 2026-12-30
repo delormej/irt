@@ -917,6 +917,7 @@ describe('Phase 9 Golden Vectors (GV-1..GV-13)', () => {
     expect(IrtSettingFlagBit).toEqual({
       BLE_CPS_ENABLED: 0x02,
       ANT_CTRL_ENABLED: 0x04,
+      ANT_ERG_DIAG_ENABLED: 0x20,
       ANT_BIKE_SPEED_ENABLED: 0x40,
     });
     expect(AntChannelMaskBit).toEqual({

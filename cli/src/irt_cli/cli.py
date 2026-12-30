@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+from pathlib import Path
 import sys
 import threading
 import time
@@ -839,6 +841,41 @@ def _cmd_pause(args: argparse.Namespace, paused: bool) -> int:
     return _pause_ant(args, paused)
 
 
+def _cmd_erg_baseline(args: argparse.Namespace) -> int:
+    from .erg import (
+        aggregate_fleet_baseline,
+        compute_baseline_metrics,
+        format_fleet_markdown,
+        load_ride_log,
+        metrics_to_dict,
+    )
+
+    rides = []
+    for file_path in args.files:
+        log = load_ride_log(file_path)
+        rides.append(
+            compute_baseline_metrics(
+                log,
+                magnet_type_override=args.magnet_type,
+                lag_s=args.lag_s,
+            )
+        )
+
+    fleet = aggregate_fleet_baseline(rides)
+    if args.json:
+        output = json.dumps(metrics_to_dict(rides, fleet), indent=2) + "\n"
+    else:
+        output = format_fleet_markdown(rides, fleet)
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(output, encoding="utf-8")
+
+    print(output, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="irt",
@@ -1014,6 +1051,45 @@ def build_parser() -> argparse.ArgumentParser:
     p_dfu.add_argument("--address", default=None, help="Optional BLE MAC address (auto-scans if omitted)")
     p_dfu.add_argument("--timeout", type=float, default=10.0, help="Scan/connect timeout in seconds")
 
+    # Offline Phase 20 ERG analysis commands (pure Python, no optional extras required)
+    p_erg = sub.add_parser(
+        "erg",
+        help="Offline Phase 20 ERG analysis, v2.9.6 replay, and A0 baseline reports",
+    )
+    erg_sub = p_erg.add_subparsers(dest="erg_command", required=True)
+    p_erg_base = erg_sub.add_parser(
+        "baseline",
+        help="Compute Phase 20 §9 A0 baseline ERG metrics across one or more ride logs",
+    )
+    p_erg_base.add_argument(
+        "files",
+        nargs="+",
+        help="One or more ANT+ JSONL, BLE JSONL, or Calibration Lab CSV ride logs",
+    )
+    p_erg_base.add_argument(
+        "--out",
+        default=None,
+        metavar="FILE",
+        help="Optional output path to write the Markdown or JSON report",
+    )
+    p_erg_base.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON instead of Markdown",
+    )
+    p_erg_base.add_argument(
+        "--magnet-type",
+        choices=["auto", "large", "small"],
+        default="auto",
+        help="Override magnet type for v2.9.6 replay (default: auto from log metadata)",
+    )
+    p_erg_base.add_argument(
+        "--lag-s",
+        type=float,
+        default=0.0,
+        help="PM lag alignment offset in seconds (default: 0.0)",
+    )
+
     # Offline physics model & calibration analysis (lazy imports; requires irt-cli[analysis] / [plots])
     sub.add_parser(
         "analyze",
@@ -1101,6 +1177,9 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_sleep(args)
         if args.command == "charger":
             return _cmd_charger(args)
+        if args.command == "erg":
+            if args.erg_command == "baseline":
+                return _cmd_erg_baseline(args)
         if args.command == "dfu":
             pkg = load_dfu_package(args.file)
             if args.reboot:
@@ -1114,6 +1193,9 @@ def main(argv: list[str] | None = None) -> int:
             asyncio.run(flash_dfu(pkg, address=args.address, timeout=args.timeout))
             return 0
     except AntStickError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    except FileNotFoundError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except ValueError as exc:

@@ -85,6 +85,16 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
       'Controls whether the roller exposes the legacy BLE Cycling Power Service (0x1818, settings bit 1 / 0x02). Requires FW >= 2.7.0. Default Off keeps BLE advertisements FTMS-only (0x1826) for cleaner, faster discovery in Zwift, TrainerRoad, and Rouvy. Enable only for legacy BLE-only watches or head units that do not speak FTMS. Advertising updates immediately; full GATT removal after switching Off completes on next sleep/reboot.',
   },
   {
+    id: 'ant_erg_diag',
+    name: 'ANT+ FE-C ERG Diagnostics Broadcast (0xF6 / 0xF7)',
+    whereFound: 'FE-C IRT Settings (Read 0xF2 Byte 7 Bit 5 / Write 0xF0:0x67:0x26)',
+    source: 'manual',
+    sourceDetail: 'Opt-in toggle for ANT+ FE-C 0xF6/0xF7 broadcast (persists to flash, immediate)',
+    defaultUnit: 'Bit 5 (0x20 / 32): 0x00 = Off (default), 0x01 = On',
+    description:
+      'Opts into broadcasting Phase 20.2 ERG diagnostic pages 0xF6 (model steady watts, PM average, PM offset, update gate flags, sequence) and 0xF7 (target servo, drum ΔT, adjust speed, ERG path, power limit, standing freeze) over ANT+ FE-C in the shared Page 17 slot. Takes effect immediately with no reboot required. BLE Admin (e8990001) notifies 0xF6/0xF7 automatically at 1 Hz and on each adjust.',
+  },
+  {
     id: 'user_bike_weight',
     name: 'Rider & Bike Weight',
     whereFound: 'FE-C User Config (0x37)',

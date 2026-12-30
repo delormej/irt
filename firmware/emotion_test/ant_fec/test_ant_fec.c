@@ -141,6 +141,19 @@ void boot_diag_fill_page_f4(uint8_t out_page[8])
     out_page[0] = ANT_IRT_PAGE_DIAGNOSTICS;
 }
 
+static uint8_t s_stub_f6[8] = { 0xF6u, 0xF8u, 0x00u, 0xFCu, 0x00u, 0x06u, 0x07u, 0x2Au };
+static uint8_t s_stub_f7[8] = { 0xF7u, 0xD3u, 0x04u, 0x25u, 0x02u, 0x21u, 0x01u, 0x2Au };
+
+void resistance_fill_page_f6(uint8_t out_page[8])
+{
+    memcpy(out_page, s_stub_f6, 8u);
+}
+
+void resistance_fill_page_f7(uint8_t out_page[8])
+{
+    memcpy(out_page, s_stub_f7, 8u);
+}
+
 uint8_t resistance_pct_get(uint16_t position)
 {
     (void)position;
@@ -1064,7 +1077,7 @@ static void test_ble_cps_setting_helpers(CuTest* tc)
     /* Wire/setting constants align with user_profile.h and irt_common.h */
     CuAssertIntEquals(tc, 35, (int)IRT_MSG_SUBPAGE_BLE_CPS);
     CuAssertIntEquals(tc, 0x0002, (int)SETTING_BLE_CPS_ENABLED);
-    CuAssertIntEquals(tc, 21, (int)PROFILE_VERSION);
+    CuAssertIntEquals(tc, 22, (int)PROFILE_VERSION);
     CuAssertTrue(tc, SETTING_IS_SET(0xFFFFu, SETTING_BLE_CPS_ENABLED));
     CuAssertTrue(tc, irt_ble_cps_setting_enabled(0xFFFFu));
     CuAssertTrue(tc, !irt_ble_cps_setting_enabled(0xFFFDu));
@@ -1519,6 +1532,109 @@ static void test_page_52_tx_error_retry_eviction_and_null_ctx(CuTest* tc)
     s_tx_ret = NRF_SUCCESS;
 }
 
+static void test_ant_erg_diag_slot_sharing_and_page_requests(CuTest* tc)
+{
+    irt_context_t ctx;
+    uint8_t encoded[8];
+    uint8_t slot_pages[8];
+    int slot_count = 0;
+    uint16_t next_settings = 0u;
+
+    CuAssertIntEquals(tc, 108, (int)sizeof(user_profile_t));
+    CuAssertIntEquals(tc, 38, (int)IRT_MSG_SUBPAGE_ANT_ERG_DIAG);
+    CuAssertIntEquals(tc, 32, (int)SETTING_ANT_ERG_DIAG_ENABLED);
+    CuAssertIntEquals(tc, 0x0020, (int)IRT_SETTINGS_ANT_ERG_DIAG_BIT);
+    CuAssertTrue(tc, !SETTING_IS_SET(0x0080u, SETTING_ANT_ERG_DIAG_ENABLED));
+    CuAssertTrue(tc, SETTING_IS_SET(0x00A0u, SETTING_ANT_ERG_DIAG_ENABLED));
+    CuAssertTrue(tc, !irt_ant_erg_diag_setting_enabled(0x0080u));
+    CuAssertTrue(tc, irt_ant_erg_diag_setting_enabled(0x00A0u));
+
+    /* Setting helper preserves all unrelated bits and rejects > 1 */
+    CuAssertTrue(tc, irt_ant_erg_diag_value_is_valid(0u));
+    CuAssertTrue(tc, irt_ant_erg_diag_value_is_valid(1u));
+    CuAssertTrue(tc, !irt_ant_erg_diag_value_is_valid(2u));
+    CuAssertTrue(tc, !irt_ant_erg_diag_value_is_valid(0xFFu));
+    CuAssertTrue(tc, irt_ant_erg_diag_apply_setting(0x00C6u, 1u, &next_settings));
+    CuAssertIntEquals(tc, 0x00E6, (int)next_settings);
+    CuAssertTrue(tc, !irt_ant_erg_diag_apply_setting(0x00E6u, 1u, &next_settings));
+    CuAssertTrue(tc, irt_ant_erg_diag_apply_setting(0x00E6u, 0u, &next_settings));
+    CuAssertIntEquals(tc, 0x00C6, (int)next_settings);
+    CuAssertTrue(tc, !irt_ant_erg_diag_apply_setting(0x00C6u, 2u, &next_settings));
+
+    /* 1. ant_fec_encode_page supports 0xF6, 0xF7, and exposes bit 5 in Page 0xF2 byte 7 */
+    setup_fixture();
+    memset(&ctx, 0, sizeof(ctx));
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_ERG_DIAG_F6, &ctx, encoded));
+    CuAssertIntEquals(tc, 0, memcmp(encoded, s_stub_f6, 8u));
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_ERG_DIAG_F7, &ctx, encoded));
+    CuAssertIntEquals(tc, 0, memcmp(encoded, s_stub_f7, 8u));
+
+    /* Page 0xF2 byte 7 readback reflects bit 5 (0x20) cleanly when OFF vs ON */
+    s_profile.settings = 0x0080u;
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, &ctx, encoded));
+    CuAssertIntEquals(tc, 0x00, (int)(encoded[7] & 0x20u));
+    s_profile.settings = (uint16_t)(0x0080u | SETTING_ANT_ERG_DIAG_ENABLED);
+    CuAssertTrue(tc, ant_fec_encode_page(ANT_IRT_PAGE_SETTINGS, &ctx, encoded));
+    CuAssertIntEquals(tc, 0x20, (int)(encoded[7] & 0x20u));
+
+    /* 2. When SETTING_ANT_ERG_DIAG_ENABLED is OFF, Page 17 slot never emits 0xF6 or 0xF7 */
+    setup_fixture();
+    drain_boot_diag(&ctx);
+    int p17_off = 0, f6_off = 0, f7_off = 0;
+    for (int i = 0; i < 64; i++)
+    {
+        s_last_tx[0] = 0u;
+        ant_fec_tx_send(&ctx);
+        if (s_last_tx[0] == GENERAL_SETTINGS_PAGE) p17_off++;
+        if (s_last_tx[0] == ANT_IRT_PAGE_ERG_DIAG_F6) f6_off++;
+        if (s_last_tx[0] == ANT_IRT_PAGE_ERG_DIAG_F7) f7_off++;
+    }
+    CuAssertTrue(tc, p17_off >= 7);
+    CuAssertIntEquals(tc, 0, f6_off);
+    CuAssertIntEquals(tc, 0, f7_off);
+
+    /* 3. When SETTING_ANT_ERG_DIAG_ENABLED is ON, Page 17 slots emit 17, F6, 17, F7 repeating */
+    setup_fixture();
+    s_profile.settings = (uint16_t)(0x0080u | SETTING_ANT_ERG_DIAG_ENABLED);
+    drain_boot_diag(&ctx);
+
+    for (int i = 0; i < 80 && slot_count < 8; i++)
+    {
+        s_last_tx[0] = 0u;
+        ant_fec_tx_send(&ctx);
+        if (s_last_tx[0] == GENERAL_SETTINGS_PAGE ||
+            s_last_tx[0] == ANT_IRT_PAGE_ERG_DIAG_F6 ||
+            s_last_tx[0] == ANT_IRT_PAGE_ERG_DIAG_F7)
+        {
+            slot_pages[slot_count++] = s_last_tx[0];
+        }
+    }
+    CuAssertIntEquals(tc, 8, slot_count);
+    const uint8_t expected_seq[8] = {
+        GENERAL_SETTINGS_PAGE, ANT_IRT_PAGE_ERG_DIAG_F6,
+        GENERAL_SETTINGS_PAGE, ANT_IRT_PAGE_ERG_DIAG_F7,
+        GENERAL_SETTINGS_PAGE, ANT_IRT_PAGE_ERG_DIAG_F6,
+        GENERAL_SETTINGS_PAGE, ANT_IRT_PAGE_ERG_DIAG_F7
+    };
+    for (int i = 0; i < 8; i++)
+    {
+        CuAssertIntEquals(tc, (int)expected_seq[i], (int)slot_pages[i]);
+    }
+
+    /* 4. Page 70 (0x46) on-demand requests for 0xF6 and 0xF7 transmit cleanly */
+    setup_fixture();
+    drain_boot_diag(&ctx);
+    request_data_page(ANT_IRT_PAGE_ERG_DIAG_F6);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 0, memcmp(s_last_tx, s_stub_f6, 8u));
+
+    request_data_page(ANT_IRT_PAGE_ERG_DIAG_F7);
+    s_last_tx[0] = 0u;
+    ant_fec_tx_send(&ctx);
+    CuAssertIntEquals(tc, 0, memcmp(s_last_tx, s_stub_f7, 8u));
+}
+
 int main(void)
 {
     CuString* output = CuStringNew();
@@ -1544,6 +1660,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_page_46_requests_page_52_live_and_parity);
     SUITE_ADD_TEST(suite, test_page_46_battery_status_passive_and_neighbors);
     SUITE_ADD_TEST(suite, test_page_52_tx_error_retry_eviction_and_null_ctx);
+    SUITE_ADD_TEST(suite, test_ant_erg_diag_slot_sharing_and_page_requests);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

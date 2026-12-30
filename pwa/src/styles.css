@@ -667,14 +667,103 @@ a:hover {
   }
 }
 
+/* ==========================================================================
+   Live Ride Cockpit & Fullscreen Experience (Desktop + Pixel 10 Mobile)
+   ========================================================================== */
 .md-ride-cockpit {
   display: contents;
 }
 
-.md-ride-fs-quickbar {
+.md-ride-fs-main {
+  display: contents;
+}
+
+.md-ride-fs-topbar,
+.md-ride-fs-quickbar,
+.md-ride-fs-dots {
   display: none;
 }
 
+/* Standing Validation Pill & Accel Strip (identical outside fullscreen) */
+.md-standing-pill {
+  width: 100%;
+  min-height: 82px;
+  padding: 14px 24px;
+  border-radius: 999px;
+  border: 2px solid #f59e0b;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.34));
+  color: var(--md-sys-color-on-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.28);
+  text-align: center;
+  transition: transform 120ms ease;
+}
+
+.md-standing-pill:active {
+  transform: scale(0.99);
+}
+
+.md-standing-pill-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.md-standing-pill-meta {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.md-standing-pill-hint {
+  font-size: 0.76rem;
+}
+
+.md-accel-strip {
+  padding: 10px 14px;
+}
+
+.md-accel-strip-inner {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.md-accel-strip-metrics,
+.md-accel-strip-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.md-accel-surge-chip {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.md-accel-d2v {
+  font-size: 0.8rem;
+}
+
+.md-accel-sparkline {
+  border-radius: 6px;
+  background: var(--md-sys-color-surface-container-highest);
+  display: block;
+}
+
+.md-accel-hint {
+  font-size: 0.76rem;
+}
+
+/* Base Fullscreen Shell */
 .md-ride-cockpit:fullscreen,
 .md-ride-cockpit.is-fullscreen {
   width: 100vw;
@@ -685,12 +774,13 @@ a:hover {
   color: var(--md-sys-color-on-surface);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  overflow-y: auto;
-  padding: max(8px, env(safe-area-inset-top, 8px))
-    max(12px, env(safe-area-inset-right, 12px))
-    max(8px, env(safe-area-inset-bottom, 8px))
-    max(12px, env(safe-area-inset-left, 12px));
+  gap: 6px;
+  overflow: hidden;
+  touch-action: pan-y;
+  padding: max(6px, env(safe-area-inset-top, 6px))
+    max(10px, env(safe-area-inset-right, 10px))
+    max(6px, env(safe-area-inset-bottom, 6px))
+    max(10px, env(safe-area-inset-left, 10px));
 }
 
 .md-ride-cockpit.is-fullscreen {
@@ -701,6 +791,196 @@ a:hover {
 
 .md-ride-cockpit:fullscreen::backdrop {
   background: var(--md-sys-color-surface);
+}
+
+/* Fullscreen Top Bar (view switcher + compact chart HUD + actions) */
+.md-ride-cockpit:fullscreen .md-ride-fs-topbar,
+.md-ride-cockpit.is-fullscreen .md-ride-fs-topbar {
+  order: 0;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 4px;
+}
+
+.md-ride-fs-topbar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.md-ride-fs-topbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.md-ride-fs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-ride-fs-hud {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.md-ride-fs-hud::-webkit-scrollbar {
+  display: none;
+}
+
+.md-ride-fs-hud-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  font-family: var(--md-ref-typeface-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-ride-fs-hud-item.primary .md-ride-fs-hud-val {
+  color: var(--md-sys-color-primary);
+}
+
+.md-ride-fs-hud-item.secondary .md-ride-fs-hud-val {
+  color: var(--md-sys-color-secondary);
+}
+
+.md-ride-fs-hud-item.success .md-ride-fs-hud-val {
+  color: var(--md-ext-color-success);
+}
+
+.md-ride-fs-hud-lbl {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-right: 2px;
+}
+
+.md-ride-fs-hud-val {
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.md-ride-fs-hud-unit {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.md-ride-fs-hud-sep {
+  color: var(--md-sys-color-outline);
+  font-size: 0.85rem;
+}
+
+.md-ride-fs-switcher {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.md-ride-fs-switcher .md-segmented-btn {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-fs-topbar .md-btn.sm.md-ride-icon-btn,
+.md-ride-cockpit.is-fullscreen .md-ride-fs-topbar .md-btn.sm.md-ride-icon-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+}
+
+/* Standing Validation Pill & Accel Strip inside Fullscreen */
+.md-ride-cockpit:fullscreen .md-standing-wrap,
+.md-ride-cockpit.is-fullscreen .md-standing-wrap {
+  display: contents;
+}
+
+.md-ride-cockpit:fullscreen .md-standing-pill,
+.md-ride-cockpit.is-fullscreen .md-standing-pill {
+  order: 1;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  flex: 0 0 auto;
+  min-height: 68px;
+  padding: 10px 18px;
+  gap: 2px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.92), rgba(217, 119, 6, 0.95));
+  color: #1c1200;
+  border-color: #fef3c7;
+  box-shadow: 0 6px 22px rgba(245, 158, 11, 0.42);
+}
+
+.md-ride-cockpit:fullscreen .md-standing-pill .md-standing-pill-hint,
+.md-ride-cockpit.is-fullscreen .md-standing-pill .md-standing-pill-hint {
+  color: rgba(28, 18, 0, 0.8);
+}
+
+.md-ride-cockpit:fullscreen .md-standing-pill-title,
+.md-ride-cockpit.is-fullscreen .md-standing-pill-title {
+  font-size: 1.05rem;
+}
+
+.md-ride-cockpit:fullscreen .md-standing-pill-meta,
+.md-ride-cockpit.is-fullscreen .md-standing-pill-meta {
+  font-size: 0.82rem;
+}
+
+.md-ride-cockpit:fullscreen .md-standing-toast,
+.md-ride-cockpit.is-fullscreen .md-standing-toast {
+  order: 2;
+  flex: 0 0 auto;
+}
+
+.md-ride-cockpit:fullscreen .md-accel-strip,
+.md-ride-cockpit.is-fullscreen .md-accel-strip {
+  order: 4;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  box-shadow: none;
+}
+
+/* Main Fullscreen Body */
+.md-ride-cockpit:fullscreen .md-ride-fs-main,
+.md-ride-cockpit.is-fullscreen .md-ride-fs-main {
+  order: 3;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* Hide duplicated hero header inside fullscreen (replaced by topbar + quickbar) */
+.md-ride-cockpit:fullscreen .md-ride-hero-section > .md-card-header,
+.md-ride-cockpit.is-fullscreen .md-ride-hero-section > .md-card-header {
+  display: none;
 }
 
 .md-ride-cockpit:fullscreen .md-cal-session-card,
@@ -737,7 +1017,7 @@ a:hover {
 .md-ride-cockpit:fullscreen .md-ride-hero-section,
 .md-ride-cockpit.is-fullscreen .md-ride-hero-section {
   flex: 0 0 auto;
-  padding: 10px 14px;
+  padding: 10px 12px;
   gap: 8px;
   border-radius: var(--md-sys-shape-corner-large);
   box-shadow: none;
@@ -767,43 +1047,62 @@ a:hover {
 
 .md-ride-cockpit:fullscreen .md-ride-chart-section,
 .md-ride-cockpit.is-fullscreen .md-ride-chart-section {
-  flex: 1 1 auto;
-  min-height: 120px;
-  padding: 10px 14px;
+  flex: 1 1 0;
+  min-height: 160px;
+  padding: 8px 12px;
   gap: 6px;
   border-radius: var(--md-sys-shape-corner-large);
   box-shadow: none;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header,
 .md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header {
-  gap: 6px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 8px;
 }
 
 .md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header h2,
 .md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header h2 {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-chips,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  min-width: 0;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-chips::-webkit-scrollbar,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.md-ride-cockpit:fullscreen .md-ride-chart-chips .md-filter-chip,
+.md-ride-cockpit.is-fullscreen .md-ride-chart-chips .md-filter-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 0.72rem;
 }
 
 .md-ride-cockpit:fullscreen .md-chart-wrap,
 .md-ride-cockpit.is-fullscreen .md-chart-wrap,
 .md-ride-cockpit:fullscreen .md-chart-empty,
 .md-ride-cockpit.is-fullscreen .md-chart-empty {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 12px;
-}
-
-.md-ride-cockpit:fullscreen .md-ride-svg,
-.md-ride-cockpit.is-fullscreen .md-ride-svg {
-  width: 100%;
-  height: 100%;
-  max-height: 100%;
 }
 
 .md-ride-cockpit:fullscreen .md-ride-fs-quickbar,
@@ -813,8 +1112,8 @@ a:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 12px;
+  gap: 6px 10px;
+  padding: 6px 10px;
   border-radius: var(--md-sys-shape-corner-large);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -823,79 +1122,448 @@ a:hover {
 .md-ride-fs-quick-group {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .md-ride-fs-quick-value {
   font-family: var(--md-ref-typeface-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 1rem;
+  font-size: 0.96rem;
   font-weight: 700;
-  min-width: 64px;
+  min-width: 58px;
   text-align: center;
   color: var(--md-sys-color-on-surface);
 }
 
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 1024px) {
+.md-ride-fs-avg .md-segmented-btn {
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 0.72rem;
+}
+
+/* Swipe Indicator Dots */
+.md-ride-cockpit:fullscreen .md-ride-fs-dots,
+.md-ride-cockpit.is-fullscreen .md-ride-fs-dots {
+  order: 5;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 1px 0 0;
+}
+
+.md-ride-fs-dot {
+  appearance: none;
+  border: none;
+  padding: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--md-sys-color-outline-variant);
+  cursor: pointer;
+  transition: width 160ms var(--md-sys-motion-easing-emphasized),
+    background-color 160ms var(--md-sys-motion-easing-standard);
+}
+
+.md-ride-fs-dot.active {
+  width: 18px;
+  background: var(--md-sys-color-primary);
+}
+
+/* View-Mode Visibility (all viewports) */
+.md-ride-cockpit:fullscreen[data-fs-view='data'] .md-ride-chart-section,
+.md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-ride-chart-section {
+  display: none;
+}
+
+.md-ride-cockpit:fullscreen[data-fs-view='data'] .md-ride-hero-section,
+.md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-ride-hero-section {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  justify-content: flex-start;
+}
+
+.md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric,
+.md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric {
+  padding: 12px 14px;
+}
+
+.md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-ride-hero-section,
+.md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-ride-hero-section {
+  display: none;
+}
+
+.md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-sparkline,
+.md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-sparkline,
+.md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-d2v,
+.md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-d2v,
+.md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-hint,
+.md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-hint {
+  display: none;
+}
+
+/* Pixel 10 Landscape Fullscreen (e.g. 915 x 412 CSS px) */
+@media (orientation: landscape) and (max-height: 540px) {
   .md-ride-cockpit:fullscreen,
   .md-ride-cockpit.is-fullscreen {
-    gap: 6px;
+    gap: 5px;
+    padding: max(4px, env(safe-area-inset-top, 4px))
+      max(10px, env(safe-area-inset-right, 10px))
+      max(4px, env(safe-area-inset-bottom, 4px))
+      max(10px, env(safe-area-inset-left, 10px));
   }
 
-  .md-ride-cockpit:fullscreen .md-ride-hero-section,
-  .md-ride-cockpit.is-fullscreen .md-ride-hero-section {
-    padding: 6px 10px;
+  .md-ride-cockpit:fullscreen .md-ride-fs-topbar,
+  .md-ride-cockpit.is-fullscreen .md-ride-fs-topbar {
+    min-height: 32px;
+    padding: 0 2px;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-fs-hud-val,
+  .md-ride-cockpit.is-fullscreen .md-ride-fs-hud-val {
+    font-size: 1.08rem;
+  }
+
+  .md-ride-cockpit:fullscreen .md-standing-pill,
+  .md-ride-cockpit.is-fullscreen .md-standing-pill {
+    min-height: 54px;
+    padding: 6px 14px;
+  }
+
+  .md-ride-cockpit:fullscreen .md-standing-pill-title,
+  .md-ride-cockpit.is-fullscreen .md-standing-pill-title {
+    font-size: 0.96rem;
+  }
+
+  .md-ride-cockpit:fullscreen .md-standing-pill-meta,
+  .md-ride-cockpit.is-fullscreen .md-standing-pill-meta {
+    font-size: 0.76rem;
+  }
+
+  .md-ride-cockpit:fullscreen .md-standing-pill-hint,
+  .md-ride-cockpit.is-fullscreen .md-standing-pill-hint {
+    display: none;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header .md-card-title-group h2,
+  .md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header .md-card-title-group h2 {
+    display: none;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-chart-section,
+  .md-ride-cockpit.is-fullscreen .md-ride-chart-section {
+    padding: 6px 8px;
+    gap: 4px;
+    min-height: 220px;
+  }
+
+  /* Landscape DATA view: big scannable KPI tiles, chart hidden */
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-ride-metrics,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-ride-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+    gap: 8px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric {
+    padding: 10px 12px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric-value,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric-value {
+    font-size: clamp(1.45rem, 3.6vw, 2rem);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric-value.hero,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric-value.hero {
+    font-size: clamp(1.75rem, 4.4vw, 2.45rem);
+  }
+
+  /* Landscape CHART view: 1-line HUD + full-height chart (~75-80% viewport) */
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-ride-fs-quickbar,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-ride-fs-quickbar {
+    display: none;
+  }
+
+  /* Landscape BOTH view: Side-by-Side 2-column CSS Grid! */
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-fs-main,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-fs-main {
+    display: grid;
+    grid-template-columns: minmax(260px, 38%) 1fr;
+    grid-template-rows: 1fr auto;
+    grid-template-areas:
+      'hero chart'
+      'quick chart';
+    gap: 6px 8px;
+    overflow: hidden;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-hero-section,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-hero-section {
+    grid-area: hero;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px;
     gap: 5px;
   }
 
-  .md-ride-cockpit:fullscreen .md-ride-hero-section > .md-card-header h2,
-  .md-ride-cockpit.is-fullscreen .md-ride-hero-section > .md-card-header h2 {
-    font-size: 0.85rem;
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-metrics,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
   }
 
-  .md-ride-cockpit:fullscreen .md-ride-metrics,
-  .md-ride-cockpit.is-fullscreen .md-ride-metrics {
-    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-    gap: 6px;
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric {
+    padding: 5px 8px;
+    border-radius: var(--md-sys-shape-corner-medium);
   }
 
-  .md-ride-cockpit:fullscreen .md-metric,
-  .md-ride-cockpit.is-fullscreen .md-metric {
-    padding: 5px 9px;
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-label,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-label {
+    font-size: 0.62rem;
   }
 
-  .md-ride-cockpit:fullscreen .md-metric-label,
-  .md-ride-cockpit.is-fullscreen .md-metric-label {
-    font-size: 0.64rem;
-  }
-
-  .md-ride-cockpit:fullscreen .md-metric-sub,
-  .md-ride-cockpit.is-fullscreen .md-metric-sub {
-    font-size: 0.66rem;
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-sub,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-sub {
+    font-size: 0.62rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .md-ride-cockpit:fullscreen .md-metric-value,
-  .md-ride-cockpit.is-fullscreen .md-metric-value {
-    font-size: clamp(1.15rem, 2.8vw, 1.55rem);
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-value,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-value {
+    font-size: clamp(1.05rem, 2.4vw, 1.4rem);
   }
 
-  .md-ride-cockpit:fullscreen .md-metric-value.hero,
-  .md-ride-cockpit.is-fullscreen .md-metric-value.hero {
-    font-size: clamp(1.3rem, 3.2vw, 1.8rem);
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-value.hero,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-value.hero {
+    font-size: clamp(1.22rem, 2.9vw, 1.65rem);
   }
 
-  .md-ride-cockpit:fullscreen .md-ride-chart-section,
-  .md-ride-cockpit.is-fullscreen .md-ride-chart-section {
-    padding: 6px 10px;
-    min-height: 96px;
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-chart-section,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-chart-section {
+    grid-area: chart;
+    height: 100%;
+    min-height: 220px;
   }
 
-  .md-ride-cockpit:fullscreen .md-ride-fs-quickbar,
-  .md-ride-cockpit.is-fullscreen .md-ride-fs-quickbar {
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-fs-quickbar,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-fs-quickbar {
+    grid-area: quick;
+    padding: 5px 6px;
+    gap: 4px 6px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-fs-quick-value,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-fs-quick-value {
+    font-size: 0.85rem;
+    min-width: 46px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-fs-btn-text,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-fs-btn-text {
+    display: none;
+  }
+
+  /* Keep accel strip sleek in landscape chart/both so main chart stays huge */
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-strip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-strip,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-strip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-strip {
+    padding: 2px 8px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-sparkline,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-sparkline,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-sparkline,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-sparkline,
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-d2v,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-d2v,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-d2v,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-d2v,
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-strip-controls,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-strip-controls,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-strip-controls,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-strip-controls {
+    display: none;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-surge-chip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-surge-chip,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-surge-chip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-surge-chip {
+    font-size: 0.72rem;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-live-chip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-live-chip,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-live-chip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-live-chip {
+    padding: 1px 7px;
+    font-size: 0.66rem;
+    min-height: 20px;
+  }
+}
+
+/* Pixel 10 Portrait Fullscreen (e.g. 412 x 915 CSS px) */
+@media (orientation: portrait) {
+  .md-ride-cockpit:fullscreen,
+  .md-ride-cockpit.is-fullscreen {
+    gap: 6px;
+    padding: max(8px, env(safe-area-inset-top, 8px))
+      max(10px, env(safe-area-inset-right, 10px))
+      max(8px, env(safe-area-inset-bottom, 8px))
+      max(10px, env(safe-area-inset-left, 10px));
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-fs-topbar,
+  .md-ride-cockpit.is-fullscreen .md-ride-fs-topbar {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  /* In portrait chart view, put HUD cleanly on its own full-width 1-line row */
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-ride-fs-topbar-left,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-ride-fs-topbar-left {
+    order: 2;
+    flex: 1 0 100%;
+    justify-content: center;
     padding: 5px 10px;
+    border-radius: var(--md-sys-shape-corner-medium);
+    background: var(--md-sys-color-surface-container-high);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-ride-fs-topbar-right,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-ride-fs-topbar-right {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-chart-section > .md-card-header .md-card-title-group h2,
+  .md-ride-cockpit.is-fullscreen .md-ride-chart-section > .md-card-header .md-card-title-group h2 {
+    display: none;
+  }
+
+  /* Portrait DATA view: big scannable metric cards */
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-ride-metrics,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-ride-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric.hero-card,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric.hero-card {
+    grid-column: span 2;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric-value,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric-value {
+    font-size: clamp(1.55rem, 6.2vw, 2.2rem);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='data'] .md-metric-value.hero,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='data'] .md-metric-value.hero {
+    font-size: clamp(2rem, 8.5vw, 2.9rem);
+  }
+
+  /* Portrait CHART view: generous tall LiveRideChart (~65-75% viewport) */
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-ride-chart-section,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-ride-chart-section {
+    flex: 1 1 0;
+    min-height: 300px;
+    padding: 8px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-strip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-strip {
+    padding: 4px 10px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='chart'] .md-accel-strip-controls,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='chart'] .md-accel-strip-controls {
+    display: none;
+  }
+
+  /* Portrait BOTH view: compact top KPI grid (~35%) + tall readable chart (~48-52%) */
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-fs-main,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-fs-main {
+    overflow-y: auto;
+    gap: 6px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-hero-section,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-hero-section {
+    flex: 0 0 auto;
+    max-height: 40%;
+    overflow-y: auto;
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-metrics,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric {
+    padding: 6px 7px;
+    gap: 1px;
+    border-radius: var(--md-sys-shape-corner-medium);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-label,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-label {
+    font-size: 0.58rem;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-sub,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-sub {
+    font-size: 0.58rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-value,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-value {
+    font-size: clamp(1rem, 4.1vw, 1.35rem);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-metric-value.hero,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-metric-value.hero {
+    font-size: clamp(1.12rem, 4.6vw, 1.5rem);
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-ride-chart-section,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-ride-chart-section {
+    flex: 1 1 0;
+    min-height: 260px;
+    padding: 8px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-strip,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-strip {
+    padding: 4px 10px;
+  }
+
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-sparkline,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-sparkline,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-d2v,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-d2v,
+  .md-ride-cockpit:fullscreen[data-fs-view='both'] .md-accel-strip-controls,
+  .md-ride-cockpit.is-fullscreen[data-fs-view='both'] .md-accel-strip-controls {
+    display: none;
+  }
+
+  .md-ride-cockpit:fullscreen .md-ride-fs-btn-text,
+  .md-ride-cockpit.is-fullscreen .md-ride-fs-btn-text {
+    display: none;
   }
 }
 
@@ -2716,10 +3384,26 @@ fieldset.md-field-group:disabled {
   padding: 12px;
 }
 
+.md-chart-wrap.is-fill {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
 .md-ride-svg {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.md-chart-wrap.is-fill > .md-ride-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .md-chart-empty {
@@ -2733,6 +3417,14 @@ fieldset.md-field-group:disabled {
   flex-direction: column;
   align-items: center;
   gap: 8px;
+}
+
+.md-chart-empty.is-fill {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 16px;
+  justify-content: center;
 }
 
 .md-log-box {

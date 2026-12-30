@@ -83,8 +83,8 @@ static void test_admin_bad_lengths(CuTest * tc)
 static void test_admin_page46_allowlist(CuTest * tc)
 {
     ble_irt_admin_decoded_t dec;
-    const uint8_t allowed[] = { 0x37u, 0x52u, 0xF1u, 0xF2u, 0xF3u, 0xF4u, 0xF5u };
-    const uint8_t denied[]  = { 0x01u, 0x02u, 0x10u, 0x36u, 0x47u, 0x50u, 0x51u, 0xF0u, 0xFFu };
+    const uint8_t allowed[] = { 0x37u, 0x52u, 0xF1u, 0xF2u, 0xF3u, 0xF4u, 0xF5u, 0xF6u, 0xF7u };
+    const uint8_t denied[]  = { 0x01u, 0x02u, 0x10u, 0x36u, 0x47u, 0x50u, 0x51u, 0xF0u, 0xF8u, 0xFFu };
 
     for (size_t i = 0; i < sizeof(allowed); i++)
     {
@@ -213,7 +213,7 @@ static void test_admin_cal_active_guards_and_vendor_cmds(CuTest * tc)
         { 0xF0, 0x69, 0, 0, 0, 0, 0, 0 },
         { 0xF0, 0x67, 0x00, 0, 0, 0, 0, 0 },
         { 0xF0, 0x67, 0x14, 0, 0, 0, 0, 0 },
-        { 0xF0, 0x67, 0x25, 0, 0, 0, 0, 0 }
+        { 0xF0, 0x67, 0x27, 0, 0, 0, 0, 0 }
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
     {
@@ -343,6 +343,87 @@ static void test_admin_pause_cmd(CuTest * tc)
     CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
 }
 
+static void test_admin_raw_stream_cmd(CuTest * tc)
+{
+    ble_irt_admin_decoded_t dec;
+
+    CuAssertIntEquals(tc, 20, (int)BLE_IRT_ADMIN_STREAM_MAX_LEN);
+    CuAssertIntEquals(tc, 0x25, (int)BLE_IRT_ADMIN_SUBPAGE_RAW_STREAM);
+
+    /* Valid masks 0x00..0x03 -> SET_PARAM_RAW_STREAM when idle, ERR_BUSY_CAL when calibrating */
+    for (uint8_t flags = 0x00u; flags <= 0x03u; flags++)
+    {
+        uint8_t cmd[8] = { 0xF0, 0x67, 0x25, flags, 0xFF, 0xFF, 0xFF, 0xFF };
+        ble_irt_admin_decode_cmd(cmd, 8u, false, &dec);
+        CuAssertIntEquals(tc, (int)BLE_IRT_ADMIN_ACTION_SET_PARAM_RAW_STREAM, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ACK_OK, (int)dec.status);
+
+        ble_irt_admin_decode_cmd(cmd, 8u, true, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL, (int)dec.status);
+    }
+
+    /* Invalid flags (> 0x03) -> ERR_INVALID_PARAM when idle, ERR_BUSY_CAL when calibrating */
+    const uint8_t bad_flags[] = { 0x04u, 0x80u, 0xFFu };
+    for (size_t i = 0; i < sizeof(bad_flags); i++)
+    {
+        uint8_t cmd[8] = { 0xF0, 0x67, 0x25, bad_flags[i], 0xFF, 0xFF, 0xFF, 0xFF };
+        ble_irt_admin_decode_cmd(cmd, 8u, false, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
+
+        ble_irt_admin_decode_cmd(cmd, 8u, true, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL, (int)dec.status);
+    }
+
+    /* Bad length -> ERR_INVALID_PARAM */
+    uint8_t short_cmd[4] = { 0xF0, 0x67, 0x25, 0x03 };
+    ble_irt_admin_decode_cmd(short_cmd, sizeof(short_cmd), false, &dec);
+    CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+    CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
+}
+
+static void test_admin_ant_erg_diag_cmd(CuTest * tc)
+{
+    ble_irt_admin_decoded_t dec;
+
+    CuAssertIntEquals(tc, 0x26, (int)BLE_IRT_ADMIN_SUBPAGE_ANT_ERG_DIAG);
+
+    /* Valid values 0 (OFF) / 1 (ON) -> SET_PARAM_ANT_ERG_DIAG when idle, ERR_BUSY_CAL when calibrating */
+    for (uint8_t val = 0u; val <= 1u; val++)
+    {
+        uint8_t cmd[8] = { 0xF0, 0x67, 0x26, val, 0xFF, 0xFF, 0xFF, 0xFF };
+        ble_irt_admin_decode_cmd(cmd, 8u, false, &dec);
+        CuAssertIntEquals(tc, (int)BLE_IRT_ADMIN_ACTION_SET_PARAM_ANT_ERG_DIAG, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ACK_OK, (int)dec.status);
+
+        ble_irt_admin_decode_cmd(cmd, 8u, true, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL, (int)dec.status);
+    }
+
+    /* Invalid values -> ERR_INVALID_PARAM when idle, ERR_BUSY_CAL checked first when calibrating */
+    const uint8_t bad_vals[] = { 0x02u, 0x80u, 0xFFu };
+    for (size_t i = 0; i < sizeof(bad_vals); i++)
+    {
+        uint8_t cmd[8] = { 0xF0, 0x67, 0x26, bad_vals[i], 0xFF, 0xFF, 0xFF, 0xFF };
+        ble_irt_admin_decode_cmd(cmd, 8u, false, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
+
+        ble_irt_admin_decode_cmd(cmd, 8u, true, &dec);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+        CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_BUSY_CAL, (int)dec.status);
+    }
+
+    /* Bad length -> ERR_INVALID_PARAM */
+    uint8_t short_cmd[4] = { 0xF0, 0x67, 0x26, 0x01 };
+    ble_irt_admin_decode_cmd(short_cmd, sizeof(short_cmd), false, &dec);
+    CuAssertIntEquals(tc, BLE_IRT_ADMIN_ACTION_NONE, (int)dec.action);
+    CuAssertIntEquals(tc, BLE_IRT_ADMIN_STATUS_ERR_INVALID_PARAM, (int)dec.status);
+}
+
 CuSuite * cu_getsuite_ble_irt_admin(void)
 {
     CuSuite * suite = CuSuiteNew();
@@ -354,5 +435,7 @@ CuSuite * cu_getsuite_ble_irt_admin(void)
     SUITE_ADD_TEST(suite, test_admin_ant_channels_cmd);
     SUITE_ADD_TEST(suite, test_admin_ble_cps_cmd);
     SUITE_ADD_TEST(suite, test_admin_pause_cmd);
+    SUITE_ADD_TEST(suite, test_admin_raw_stream_cmd);
+    SUITE_ADD_TEST(suite, test_admin_ant_erg_diag_cmd);
     return suite;
 }

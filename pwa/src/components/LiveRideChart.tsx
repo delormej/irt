@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { RideSample } from '../hooks/useAntDevice';
 import { SpeedIcon } from './m3/Icons';
 
@@ -140,6 +141,8 @@ interface LiveRideChartProps {
   showServo: boolean;
   showTarget?: boolean;
   showPmPower?: boolean;
+  /** Expand SVG viewBox to match container dimensions cleanly via ResizeObserver. */
+  fillContainer?: boolean;
 }
 
 export function LiveRideChart({
@@ -150,19 +153,65 @@ export function LiveRideChart({
   showServo,
   showTarget = true,
   showPmPower = false,
+  fillContainer = false,
 }: LiveRideChartProps) {
-  const width = 800;
-  const height = 240;
-  const padL = 48;
-  const padR = showSpeed && showCadence ? 68 : 44;
-  const padT = 16;
-  const padB = 26;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    if (!fillContainer) {
+      setMeasuredSize(null);
+      return;
+    }
+    const el = wrapRef.current;
+    if (!el) return;
+
+    const update = (rawW: number, rawH: number) => {
+      if (rawW <= 0 || rawH <= 0) return;
+      const nextW = Math.max(240, Math.round(rawW));
+      const nextH = Math.max(140, Math.round(rawH));
+      setMeasuredSize((prev) =>
+        prev && prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+      );
+    };
+
+    const rect = el.getBoundingClientRect();
+    update(rect.width, rect.height);
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      update(entry.contentRect.width, entry.contentRect.height);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fillContainer, samples.length >= 2]);
+
+  const width = fillContainer && measuredSize ? measuredSize.width : 800;
+  const height = fillContainer && measuredSize ? measuredSize.height : 240;
+  const isCompactWidth = fillContainer && width < 480;
+  const padL = isCompactWidth ? 42 : 48;
+  const padR =
+    showSpeed && showCadence
+      ? isCompactWidth
+        ? 58
+        : 68
+      : showSpeed || showCadence
+        ? isCompactWidth
+          ? 36
+          : 44
+        : fillContainer
+          ? 14
+          : 44;
+  const padT = fillContainer ? 12 : 16;
+  const padB = fillContainer ? 22 : 26;
+  const plotW = Math.max(1, width - padL - padR);
+  const plotH = Math.max(1, height - padT - padB);
 
   if (samples.length < 2) {
     return (
-      <div className="md-chart-empty">
+      <div className={`md-chart-empty${fillContainer ? ' is-fill' : ''}`}>
         <SpeedIcon size={28} />
         <div>
           Waiting for live telemetry samples… Connect to a roller and spin to see the realtime
@@ -235,9 +284,10 @@ export function LiveRideChart({
   );
 
   return (
-    <div className="md-chart-wrap">
+    <div ref={wrapRef} className={`md-chart-wrap${fillContainer ? ' is-fill' : ''}`}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio={fillContainer ? 'xMidYMid meet' : undefined}
         className="md-ride-svg"
         role="img"
         aria-label="Live ride telemetry chart"
@@ -289,7 +339,7 @@ export function LiveRideChart({
               )}
               {showCadence && (
                 <text
-                  x={showSpeed ? padL + plotW + 34 : padL + plotW + 8}
+                  x={showSpeed ? padL + plotW + (isCompactWidth ? 29 : 34) : padL + plotW + 8}
                   y={y + 4}
                   textAnchor="start"
                   fill="var(--md-ext-color-cadence)"

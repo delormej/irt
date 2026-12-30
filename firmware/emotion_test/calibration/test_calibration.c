@@ -50,6 +50,11 @@ uint32_t timestamp_get(void)
     return s_now_2048 & 0xFFFFFu;
 }
 
+uint32_t timestamp_raw_rtc1_get(void)
+{
+    return (s_now_2048 << 4u) & 0xFFFFFFu;
+}
+
 // ---------------------------------------------------------------------------
 // Calibration ops test doubles
 // ---------------------------------------------------------------------------
@@ -394,7 +399,7 @@ static void test_locked_constants_and_mag_lut(CuTest* tc)
 {
     CuAssertIntEquals(tc, 108, (int)sizeof(user_profile_t));
     CuAssertIntEquals(tc, 40, (int)sizeof(mag_calibration_factors_t));
-    CuAssertIntEquals(tc, 21, (int)PROFILE_VERSION);
+    CuAssertIntEquals(tc, 22, (int)PROFILE_VERSION);
     CuAssertIntEquals(tc, 2, (int)MAG_CAL_VERSION);
 
     CuAssertDblEquals(tc, 11.2, (double)ROLLER_INERTIA_KG, 1e-5);

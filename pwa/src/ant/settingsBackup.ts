@@ -17,6 +17,7 @@ import {
 } from './irtProtocol';
 
 import { GearConfig } from '../model/gearEstimator';
+import { RideMetadata, cleanRideMetadata, formatRideMetadataSummary } from './rideMetadata';
 
 export interface IrtSettingsBackup {
   schemaVersion: 1;
@@ -34,6 +35,7 @@ export interface IrtSettingsBackup {
     magCal?: FecMagCal;
   };
   gearConfig?: GearConfig;
+  rideMetadata?: RideMetadata;
 }
 
 export function buildSettingsBackup(params: {
@@ -45,7 +47,9 @@ export function buildSettingsBackup(params: {
   fecPowerAdjust: FecPowerAdjustSettings | null;
   fecMagCal?: FecMagCal | null;
   gearConfig?: GearConfig | null;
+  rideMetadata?: RideMetadata | null;
 }): IrtSettingsBackup {
+  const cleanedRideMetadata = cleanRideMetadata(params.rideMetadata);
   return {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
@@ -62,6 +66,7 @@ export function buildSettingsBackup(params: {
       ...(params.fecMagCal ? { magCal: params.fecMagCal } : {}),
     },
     ...(params.gearConfig ? { gearConfig: params.gearConfig } : {}),
+    ...(cleanedRideMetadata ? { rideMetadata: cleanedRideMetadata } : {}),
   };
 }
 
@@ -164,6 +169,11 @@ export function formatBackupSummary(backup: IrtSettingsBackup): string {
     lines.push(
       `Gearing: ${rings} × ${cogs} (wheel=${backup.gearConfig.wheelCircumferenceMm} mm)`,
     );
+  }
+
+  const cleanedMeta = cleanRideMetadata(backup.rideMetadata);
+  if (cleanedMeta) {
+    lines.push(`Ride Metadata: ${formatRideMetadataSummary(cleanedMeta)}`);
   }
 
   return lines.join('\n');

@@ -26,6 +26,8 @@ import {
   decodeBikePowerData,
   decodeBootDiagnostics,
   decodeCommandStatus,
+  decodeErgDiagF6,
+  decodeErgDiagF7,
   decodeFeCapabilities,
   decodeFecCalibrationProgress,
   decodeFecCalibrationResponse,
@@ -42,6 +44,7 @@ import {
   detectMidSessionReboot,
 } from './irtProtocol';
 import { PacketLogEntry } from './webusbAnt';
+import { RideMetadata, cleanRideMetadata } from './rideMetadata';
 
 export type PacketSource = 'trainer' | 'power_meter' | 'scan' | 'other';
 export type RecordingMode = 'stream' | 'memory';
@@ -64,7 +67,7 @@ export interface SessionMetadata {
   fecPowerAdjust: FecPowerAdjustSettings | null;
   fecMagCal?: FecMagCal | null;
   bootDiagnostics?: BootDiagnostics | null;
-  rideMetadata?: Record<string, unknown>;
+  rideMetadata?: RideMetadata | null;
 }
 
 export interface SessionStartRecord {
@@ -84,7 +87,7 @@ export interface SessionStartRecord {
   fecPowerAdjust?: FecPowerAdjustSettings;
   fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
-  rideMetadata?: Record<string, unknown>;
+  rideMetadata?: RideMetadata;
 }
 
 export interface SessionMetaRecord {
@@ -104,7 +107,7 @@ export interface SessionMetaRecord {
   fecPowerAdjust?: FecPowerAdjustSettings;
   fecMagCal?: FecMagCal;
   bootDiagnostics?: BootDiagnostics;
-  rideMetadata?: Record<string, unknown>;
+  rideMetadata?: RideMetadata;
 }
 
 export interface BleEventRecord {
@@ -127,6 +130,16 @@ export interface BleEventInput {
   hex: string;
   decoded?: string;
   note?: string;
+}
+
+export interface RawStreamRecord {
+  v: 1;
+  type: 'stream';
+  src: 'trainer_admin_stream';
+  t_ms: number;
+  elapsedMs: number;
+  page: 0xf8 | 0xf9;
+  hex: string;
 }
 
 export interface PacketLogRecord {
@@ -269,6 +282,12 @@ export function decodeAntPacketForLog(
     if (page === AntPage.IRT_MAG_CAL && source !== 'power_meter') {
       return stripUndefined(decodeFecMagCal(data) as unknown as Record<string, unknown>);
     }
+    if (page === AntPage.IRT_ERG_DIAG && source !== 'power_meter') {
+      return stripUndefined(decodeErgDiagF6(data) as unknown as Record<string, unknown>);
+    }
+    if (page === AntPage.IRT_ERG_CONTEXT && source !== 'power_meter') {
+      return stripUndefined(decodeErgDiagF7(data) as unknown as Record<string, unknown>);
+    }
     if (
       page === AntPage.WIND_RESISTANCE &&
       source !== 'power_meter' &&
@@ -330,6 +349,7 @@ export function decodeAntPacketForLog(
 }
 
 function packOptionalMeta(meta: SessionMetadata) {
+  const cleanedRideMeta = cleanRideMetadata(meta.rideMetadata);
   return {
     trainer: meta.trainer,
     powerMeter: meta.powerMeter,
@@ -343,9 +363,7 @@ function packOptionalMeta(meta: SessionMetadata) {
     ...(meta.fecPowerAdjust ? { fecPowerAdjust: meta.fecPowerAdjust } : {}),
     ...(meta.fecMagCal ? { fecMagCal: meta.fecMagCal } : {}),
     ...(meta.bootDiagnostics ? { bootDiagnostics: meta.bootDiagnostics } : {}),
-    ...(meta.rideMetadata && Object.keys(meta.rideMetadata).length > 0
-      ? { rideMetadata: meta.rideMetadata }
-      : {}),
+    ...(cleanedRideMeta ? { rideMetadata: cleanedRideMeta } : {}),
   };
 }
 
@@ -424,6 +442,23 @@ export function buildBleEventRecord(
   return rec;
 }
 
+export function buildRawStreamRecord(
+  page: 0xf8 | 0xf9,
+  hex: string,
+  tMs: number,
+  startedMs: number,
+): RawStreamRecord {
+  return {
+    v: 1,
+    type: 'stream',
+    src: 'trainer_admin_stream',
+    t_ms: tMs,
+    elapsedMs: Math.max(0, tMs - startedMs),
+    page,
+    hex,
+  };
+}
+
 export function buildSessionEndRecord(
   endedMs: number,
   startedMs: number,
@@ -498,13 +533,19 @@ export class AntSessionRecorder {
    */
   async start(
     meta: SessionMetadata,
-    options?: { preferStream?: boolean; nowMs?: number; filenamePrefix?: string },
+    options?: {
+      preferStream?: boolean;
+      fallbackToMemoryOnNoGesture?: boolean;
+      nowMs?: number;
+      filenamePrefix?: string;
+    },
   ): Promise<boolean> {
     if (this.active) {
       throw new Error('Recording is already active');
     }
 
     const preferStream = options?.preferStream ?? true;
+    const fallbackToMemoryOnNoGesture = options?.fallbackToMemoryOnNoGesture ?? false;
     const nowMs = options?.nowMs ?? Date.now();
     const prefix =
       options?.filenamePrefix ?? (meta.transport === 'ble' ? 'irt-ble-log' : 'irt-ant-log');
@@ -536,7 +577,16 @@ export class AntSessionRecorder {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return false;
         }
-        throw err;
+        if (
+          fallbackToMemoryOnNoGesture &&
+          err instanceof DOMException &&
+          (err.name === 'SecurityError' || err.name === 'NotAllowedError')
+        ) {
+          writable = null;
+          mode = 'memory';
+        } else {
+          throw err;
+        }
       }
     }
 
@@ -599,6 +649,12 @@ export class AntSessionRecorder {
     if (!this.active) return;
     this.packetCount += 1;
     this.enqueueLine(JSON.stringify(buildBleEventRecord(event, nowMs, this.startedMs)));
+  }
+
+  recordRawStream(page: 0xf8 | 0xf9, hex: string, tMs = Date.now()): void {
+    if (!this.active) return;
+    this.packetCount += 1;
+    this.enqueueLine(JSON.stringify(buildRawStreamRecord(page, hex, tMs, this.startedMs)));
   }
 
   recordMarker(label: string, details?: Record<string, unknown>, nowMs = Date.now()): void {

@@ -25,6 +25,8 @@ import {
   BootDiagnostics,
   ChannelPeriod,
   DeviceType,
+  ErgDiagContext,
+  ErgDiagState,
   FecCalibrationProgress,
   FecCalibrationResponse,
   FecCapabilities,
@@ -52,6 +54,8 @@ import {
   decodeBleCpsFromSettings,
   decodeBootDiagnostics,
   decodeCommandStatus,
+  decodeErgDiagF6,
+  decodeErgDiagF7,
   decodeFeCapabilities,
   decodeFecCalibrationProgress,
   decodeFecCalibrationResponse,
@@ -67,6 +71,7 @@ import {
   decodeWindResistance,
   deriveSpinDownUiStage,
   detectMidSessionReboot,
+  encodeAntErgDiagWrite,
   encodeBasicResistance,
   encodeBlinkLed,
   encodeDeviceSleep,
@@ -96,6 +101,7 @@ import {
   supportsStandardWindSpeed,
 } from '../ant/irtProtocol';
 import { IrtSettingsBackup } from '../ant/settingsBackup';
+import { RideMetadata } from '../ant/rideMetadata';
 import { getMagnetSpec, MagnetType } from '../model/magnetServoModel';
 import {
   ANT_CHANNEL_POWER_METER,
@@ -324,6 +330,26 @@ export async function executeAntWriteBleCps(opts: {
   await opts.sendPayload(
     payload,
     `Write BLE CPS (0x1818=${opts.enabled ? 'On' : 'Off'})`,
+  );
+  const delayMs = opts.verifyDelayMs ?? 400;
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  await opts
+    .requestPage?.(encodeRequestDataPage(AntPage.IRT_SETTINGS), 2, 'Verify 0xF2')
+    .catch(() => {});
+}
+
+export async function executeAntWriteAntErgDiag(opts: {
+  enabled: boolean;
+  sendPayload: (payload: Uint8Array, label: string) => Promise<void>;
+  requestPage?: (payload: Uint8Array, retries: number, note: string) => Promise<unknown>;
+  verifyDelayMs?: number;
+}): Promise<void> {
+  const payload = encodeAntErgDiagWrite(opts.enabled);
+  await opts.sendPayload(
+    payload,
+    `Write ANT+ ERG Diagnostics (0xF6/0xF7=${opts.enabled ? 'On' : 'Off'})`,
   );
   const delayMs = opts.verifyDelayMs ?? 400;
   if (delayMs > 0) {
@@ -773,6 +799,8 @@ export function useAntDevice() {
   const [fecCapabilities, setFecCapabilities] = useState<FecCapabilities | null>(null);
   const [fecCommandStatus, setFecCommandStatus] = useState<FecCommandStatus | null>(null);
   const [bootDiagnostics, setBootDiagnostics] = useState<BootDiagnostics | null>(null);
+  const [ergDiagF6, setErgDiagF6] = useState<ErgDiagState | null>(null);
+  const [ergDiagF7, setErgDiagF7] = useState<ErgDiagContext | null>(null);
   const [rebootDetectedInSession, setRebootDetectedInSession] = useState(false);
   const [spinDownMode, setSpinDownMode] = useState<SpinDownMode | null>(null);
   const [spinDownRequested, setSpinDownRequested] = useState(false);
@@ -798,6 +826,7 @@ export function useAntDevice() {
   const fecCapabilitiesRef = useRef<FecCapabilities | null>(null);
   const fecCommandStatusRef = useRef<FecCommandStatus | null>(null);
   const bootDiagnosticsRef = useRef<BootDiagnostics | null>(null);
+  const rideMetadataRef = useRef<RideMetadata | null>(null);
   const spinDownModeRef = useRef<SpinDownMode | null>(null);
   const spinDownRequestedRef = useRef(false);
   const spinDownProgressRef = useRef<FecCalibrationProgress | null>(null);
@@ -823,6 +852,7 @@ export function useAntDevice() {
       fecPowerAdjust: fecPowerAdjustRef.current,
       fecMagCal: fecMagCalRef.current,
       bootDiagnostics: bootDiagnosticsRef.current,
+      rideMetadata: rideMetadataRef.current,
     }),
     [],
   );
@@ -875,10 +905,21 @@ export function useAntDevice() {
     [getSessionMetadata],
   );
 
+  const setRideMetadata = useCallback(
+    (meta: RideMetadata | null) => {
+      const prevJson = JSON.stringify(rideMetadataRef.current ?? null);
+      const nextJson = JSON.stringify(meta ?? null);
+      rideMetadataRef.current = meta;
+      if (prevJson !== nextJson) {
+        emitMetaIfActive();
+      }
+    },
+    [emitMetaIfActive],
+  );
+
   useEffect(() => {
     return recorderRef.current.subscribeLines(emitRawLogLine);
   }, [emitRawLogLine]);
-
   useEffect(() => {
     logPausedRef.current = logPaused;
   }, [logPaused]);
@@ -1453,6 +1494,24 @@ export function useAntDevice() {
         return;
       }
 
+      if (page === AntPage.IRT_ERG_DIAG) {
+        try {
+          setErgDiagF6(decodeErgDiagF6(data));
+        } catch {
+          // Ignore malformed 0xF6 payload safely
+        }
+        return;
+      }
+
+      if (page === AntPage.IRT_ERG_CONTEXT) {
+        try {
+          setErgDiagF7(decodeErgDiagF7(data));
+        } catch {
+          // Ignore malformed 0xF7 payload safely
+        }
+        return;
+      }
+
       if (page === AntPage.WIND_RESISTANCE) {
         const decoded = decodeWindResistance(data);
         fecWindResistanceRef.current = decoded;
@@ -1548,13 +1607,16 @@ export function useAntDevice() {
   }, []);
 
   const startRecording = useCallback(
-    async (preferStream = true) => {
+    async (preferStream = true, opts?: { fallbackToMemoryOnNoGesture?: boolean }): Promise<boolean> => {
       const rec = recorderRef.current;
-      if (rec.isRecording) return;
+      if (rec.isRecording) return true;
       setError(null);
       try {
-        const started = await rec.start(getSessionMetadata(), { preferStream });
-        if (!started) return; // User cancelled save picker
+        const started = await rec.start(getSessionMetadata(), {
+          preferStream,
+          fallbackToMemoryOnNoGesture: opts?.fallbackToMemoryOnNoGesture,
+        });
+        if (!started) return false; // User cancelled save picker
         setRecording(true);
         setRecordingMode(rec.currentMode);
         setRecordingFilename(rec.currentFilename);
@@ -1562,8 +1624,10 @@ export function useAntDevice() {
         const modeLabel =
           rec.currentMode === 'stream' ? 'streaming to' : 'buffering for download as';
         setStatusMessage(`Recording ANT+ log (${modeLabel} ${rec.currentFilename}).`);
+        return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
+        return false;
       }
     },
     [getSessionMetadata],
@@ -1598,6 +1662,8 @@ export function useAntDevice() {
     setFecCommandStatus(null);
     bootDiagnosticsRef.current = null;
     setBootDiagnostics(null);
+    setErgDiagF6(null);
+    setErgDiagF7(null);
     setRebootDetectedInSession(false);
     resetSpinDownState();
     resetWarmupTracker();
@@ -1880,6 +1946,8 @@ export function useAntDevice() {
         setFecCapabilities(null);
         setFecCommandStatus(null);
         setBootDiagnostics(null);
+        setErgDiagF6(null);
+        setErgDiagF7(null);
         setRebootDetectedInSession(false);
         resetSpinDownState();
         resetWarmupTracker();
@@ -2563,6 +2631,22 @@ export function useAntDevice() {
     [sendPayload],
   );
 
+  const writeAntErgDiag = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await executeAntWriteAntErgDiag({
+          enabled,
+          sendPayload,
+          requestPage: (payload, retries, note) =>
+            stickRef.current?.sendAcknowledged(payload, retries, note) ?? Promise.resolve(),
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [sendPayload],
+  );
+
   const writeFecPowerAdjust = useCallback(
     async (opts: {
       powerMeterId: number;
@@ -2822,6 +2906,8 @@ export function useAntDevice() {
     fecCapabilities,
     fecCommandStatus,
     bootDiagnostics,
+    ergDiagF6,
+    ergDiagF7,
     rebootDetectedInSession,
     spinDownStage,
     spinDownMode,
@@ -2850,6 +2936,7 @@ export function useAntDevice() {
     recordMarker,
     subscribeRawLogLine,
     getSessionMetadata,
+    setRideMetadata,
     moveServo,
     blinkLed,
     enterDfu,
@@ -2875,6 +2962,7 @@ export function useAntDevice() {
     writeFecMagnetType,
     writeFecAntChannels,
     writeFecBleCps,
+    writeAntErgDiag,
     writeFecPowerAdjust,
     writeFecUserConfig,
     restoreSettingsBackup,

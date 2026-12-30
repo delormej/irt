@@ -1,25 +1,26 @@
 # Phase 19 — Cycling Dynamics, Raw Capture Stream & Standing Loss Gating
 
-**Status:** 🚀 **Prioritized / Interleaved with Phase 20** *(promoted from Optional after Dec 30 standing-loss finding; see [Master Plan Critical Path](../master_plan.md#critical-path--power-accuracy--ride-feel))*
+**Status:** 🚧 **In Progress (Observe-First)** *(Step 1 of [Master Plan Critical Path](../master_plan.md#critical-path--power-accuracy--ride-feel) — observe-only streaming & live PWA standing validation first, zero firmware control changes until validated)*
 **Baseline:** `v2.9.6` (`IRT_V2_REV_A1_C_2_9_6.zip` · `.bin` `52,472 B` / `69,384 B` headroom under `121,856 B` DFU ceiling · **`736 B` free RAM** · `0` `__aeabi_d*` · `209/209` CuTest)
 **Target:** `irt_firmware` · `irt_pwa` · `irt_cli`
 **Research:** [Dec 30 Standing Loss (`+24 W`) & 4-Hz Ripple Validation](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md) · [Cycling Dynamics, Gear Detection & Shift Signals](../research/cycling-dynamics-and-gear-detection.md)
-**Shared Dependency:** [Phase 20.3 — Per-Tick Flywheel Capture Stream](phase-20-erg-pm-convergence.md#5-sub-phase-203--per-tick-flywheel-capture-stream-p1-medium-shared-with-19b) (`0xF8` built once for both phases) · **19D-Fast** (EMA `(d2v)^2` standing freeze gate) lands alongside **Phase 20.1 + 20.2** (observable via `0xF7` byte 6 `bit4`); **19B** (`0xF8`/`0xF9`) lands with **Phase 20.3**; **19D** offline accel separator/`P_surge` lands with **Phase 20.4b (A1/A10/A11)** and optional FW accel/`P_surge` upgrade with **Phase 20.6**
+**Shared Dependency:** [Phase 20.3 — Per-Tick Flywheel Capture Stream](phase-20-erg-pm-convergence.md#5-sub-phase-203--per-tick-flywheel-capture-stream-p1-medium-shared-with-19b) (`0xF8` built once for both phases) · **Step 1 (Observe-Only):** **19B** (`0xF8`/`0xF9`) + **PWA Live Standing Validation Pill** + observe-only `0xF7` byte 6 `bit4` ship FIRST alongside **Phase 20.1–20.3** (zero control changes) · **Step 2:** live validation rides + **19D** offline CLI separator & `P_surge` check alongside **Phase 20.0 + 20.4b** · **Step 4:** **19D (FW)** standing freeze gate & conditional `P_surge` enable after validation alongside **Phase 20.6** (or earlier once live rides prove the threshold)
 
 ---
 
-## 1. Goal & Why Now
+## 1. Goal & Why Observe-First
 
 Recent Dec 30 ride analysis ([report](../research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)) proved that out-of-the-saddle standing at `58–69 rpm` (`36–45 Nm`) introduces **`+24.0 W` (`+9.6%`)** of real physical loss upstream of the flywheel (matched `(speed, servo)` slice: seated `-0.60 ± 6.2 W` vs standing `+24.00 ± 11.7 W`). When PM-paired, this poisons `m_pm_offset_watts` and causes **`-13 to -34 W` post-standing ERG undershoot for `16–25 s`**.
 
 Existing 4-Hz `rms(d2v) > 0.20 m/s` flags standing with `92%` recall / `1.8%` FPR, and the on-board **MMA8652FC fore-aft accelerometer** (PCB floats with the roller frame; X-axis on production `BOARD_IRT_V2_REV_A1` / `IRT_REV_2A1_H`, Y-axis on `REV-A`) directly measures fore-aft sled surge to:
-1. Separate **standing** from **seated low-cadence grinding**.
-2. **Gate** `m_pm_offset_watts` (and future Phase 20 RLS `θ`) so standing loss never poisons the seated power model — starting immediately in **Phase 19D-Fast** (bundled with **Phase 20.2**) via a zero-hardware `16 B` EMA `(d2v)^2` freeze gate exposed on `0xF7` byte 6 `bit4`, then optionally upgrading with accel surge after **Phase 19D** offline validation.
-3. Evaluate whether a surge-loss compensation term **`P_surge(a_surge,rms)`** improves unpaired standing power accuracy.
+1. Separate **standing** from **seated low-cadence grinding** using real accelerometer + flywheel telemetry.
+2. **Validate standing detection live on the bike first (observe-only)** via the PWA Live Ride Standing Validation Pill and observe-only `0xF7` byte 6 `bit4` — **zero firmware control changes** (`m_pm_offset_watts` runs completely unmodified) until real validation rides and `19D` offline analysis prove standing vs seated-grind accuracy.
+3. **Gate** `m_pm_offset_watts` / Phase 20 RLS `θ` only after offline `19D` validation passes, and evaluate whether a conditional surge-loss term **`P_surge(a_surge,rms)`** improves unpaired standing power accuracy.
 
-**Promoted active scope:** **19D-Fast** (EMA `(d2v)^2` standing freeze gate bundled with Phase 20.2), **19B** (opt-in `0xF8` flywheel tick ring + `0xF9` MMA8652FC 50 Hz `F_READ=1` FIFO batch stream), and **19D** (standing detection, ERG/RLS gating & conditional `P_surge` modeling). **19C/19E** benefit automatically from `19B` data later. *(**19A** gear ratio & shift stats is already implemented in the PWA.)*
+**Active observe-first scope:** **19B** (opt-in `0xF8` flywheel tick ring + `0xF9` MMA8652FC 50 Hz `F_READ=1` FIFO batch stream + **PWA Live Ride Standing Validation Pill** + observe-only `0xF7` byte 6 `bit4` flag) ships **FIRST** alongside Phase `20.1–20.3`, followed by **19D (CLI)** live validation rides & offline analysis, and finally **19D (FW Gate)** once proven. **19C/19E** benefit automatically from `19B` data later. *(**19A** gear ratio & shift stats is already implemented in the PWA.)*
 
 **Explicit Non-Goals:**
+- Changing ERG or `m_pm_offset_watts` control behavior before live PWA validation rides + `19D` offline analysis confirm standing vs seated-grind separation (`0xF7` byte 6 `bit4` is strictly **observe-only** in Step 1).
 - Zwift virtual shifting (`00000001-19ca-4651-86e5-fa29dcdd09d1`) — proprietary protocol, ToS/breakage risk, RAM pressure.
 - Broadcasting real gear or standing state to Zwift — no FE-C/FTMS consumer field.
 - Left/right balance — no crank-phase reference.
@@ -33,9 +34,9 @@ Existing 4-Hz `rms(d2v) > 0.20 m/s` flags standing with `92%` recall / `1.8%` FP
 
 | Order | Sub-phase | Scope | Status | Key Output |
 |:---:|---|---|---|---|
-| **1 (w/ 20.2)** | **19D-Fast — EMA `(d2v)^2` Standing Freeze Gate** | FW (`resistance.c` + `0xF7`) | 🚀 Active plan | Zero-hardware `16 B` EMA of `(d2v)^2` vs `0.04f` freezes `m_pm_offset_watts` during standing (`0xF7` byte 6 `bit4 = standing_freeze`) |
-| **2 (w/ 20.3)** | **19B — Raw Dynamics Capture Stream (`0xF8` + `0xF9`)** | FW + PWA | 🚀 Active plan | Shared `0xF8` 48–64 entry tick ring (Phase 20.3) + `0xF9` MMA8652FC 50 Hz `F_READ=1` FIFO stream |
-| **3 (w/ 20.4b / 20.6)** | **19D — Accel Separator, Refined Gate & Conditional `P_surge`** | CLI → FW | 🚀 Active plan | Offline separator (`a_surge,rms` + `rms(d2v)`), optional accel gate upgrade & conditional `P_surge` alongside `20.6` |
+| **1 (w/ 20.1–20.3)** | **19B — Observe-Only Raw Stream (`0xF8` + `0xF9`) & Live Standing Pill** | FW + PWA | 🚧 In progress | Shared `0xF8` 48–64 entry tick ring (Phase 20.3), `0xF9` MMA8652FC 50 Hz `F_READ=1` FIFO stream, observe-only `0xF7` byte 6 `bit4` detector flag (**zero control change**), and Live Ride `"Standing? — Tap if NOT standing"` validation pill |
+| **2 (w/ 20.0 + 20.4b)** | **19D (Rides + CLI) — Live Validation & Offline Separator / `P_surge`** | Rider + CLI | 📝 Next after build | Labeled rides via tap-if-not-standing pill; offline classifier (`a_surge,rms` + `rms(d2v)`), gating replay, and `P_surge` validation |
+| **3 (w/ 20.6)** | **19D (FW Gate) — Validated Standing Freeze Gate & Conditional `P_surge`** | FW (`resistance.c`) | 📝 Planned *(after 19D CLI)* | Enable proven standing freeze gate on `m_pm_offset_watts` / RLS `θ` (`0xF7` `bit4` switches from observe-only to active freeze); conditionally add `P_surge` if validated *(may ship earlier once live rides prove threshold)* |
 | 4 | **19C — Roller Stability Score** | PWA (→ FW) | Future (via 19B) | Band-limited fore-aft surge RMS smoothness score |
 | 5 | **19E — Pedal Smoothness** | PWA (→ FW) | Future (via 19B) | Intra-stroke power smoothness from `0xF8` |
 | — | ~~19F — ERG Shift Feed-Forward~~ | — | ❌ Dropped | Superseded by Phase 20.7 fast flywheel inner loop |
@@ -106,7 +107,7 @@ Baseline free RAM at `v2.9.6`: **`736 B`** (`__StackLimit - __HeapLimit`). Stack
 
 | Component | Static RAM | Flash (est.) | Notes |
 |---|---:|---:|---|
-| Phase `20.2 + 19D-Fast`: `0xF6`/`0xF7` snapshot + EMA `(d2v)^2` gate | `~32 B` | `~450 B` | `16 B` snapshot + `16 B` EMA gate (`0` `sqrtf`) |
+| Phase `20.2`: `0xF6`/`0xF7` snapshot + observe-only EMA `(d2v)^2` flag | `~32 B` | `~450 B` | `16 B` snapshot + `16 B` observe-only detector (`0xF7` `bit4`, `0` `sqrtf`, zero control change) |
 | Phase `19B + 20.3`: `0xF8` tick ring (`48–64 × uint16_t`) + state | `106–138 B` | `~400 B` | Shared with Phase 20.3; `volatile` indices + `have_prev` |
 | Phase `19B + 20.3`: `0xF9` accel state (`seq`, `enabled`, `overrun`) | `4 B` | `~450 B` | `raw[48]` + `tx[20]` stack-allocated (`0 B` static buf) |
 | Phase `19B + 20.3`: `ble_irt_admin.c` `0xF0:0x67:0x25` + `notify_raw` | `0 B` | `~200 B` | `evt_char_add` `max_len = 20` |
@@ -117,32 +118,39 @@ Baseline free RAM at `v2.9.6`: **`736 B`** (`__StackLimit - __HeapLimit`). Stack
 
 ---
 
-## 4. PWA Recording & Quick-Marker Upgrades (Slice 2)
+## 4. PWA Live Standing Validation Pill & Recording Upgrades (Slice 2)
 
-1. **BLE `.jsonl` raw capture:** Record incoming `0xF8` and `0xF9` Admin notifications as raw hex lines (`src: "trainer_admin_stream"`, `page: 0xf8 | 0xf9`, `hex: "..."`, `t_ms`) so the browser does zero per-sample allocation/parsing during rides.
-2. **Quick-marker buttons** in Ride View: add **Seated**, **Standing**, and **Seated Grind** buttons emitting timestamped marker records into the `.jsonl` log (alongside existing Shift / Cadence / Sprint markers).
-3. **Debug live plot (toggleable):** lightweight canvas strip showing real-time `a_y,rms` (g) and 4-Hz `rms(d2v)` (m/s) with a dashed `0.20 m/s` reference line for bench/trainer sanity checks.
-4. **Vitest coverage:** packet framing/hex serialization tests for `0xF8`/`0xF9`, marker record emission, and stream start/stop state machine on disconnect.
+1. **Live Ride Standing Validation Pill (ergonomic tap-if-NOT-standing UX):**
+   - When the live standing detector triggers (from observe-only `0xF7` byte 6 `bit4` and/or real-time `0xF9` `a_surge,rms` + `0xF8` `d2v`), a **prominent, high-contrast pill button** pops up in Live Ride displaying:
+     - Label: **`"Standing? — Tap if NOT standing"`**
+     - Live telemetry stats right on the pill: **`a_surge,rms` (g)**, **`d2v` (m/s)**, **cadence (rpm)**, and **elapsed standing duration (s)**.
+   - **No tap = implicitly confirmed Standing (`confirmed_no_tap`):** on rollers, reaching for the screen while standing is unsafe/difficult, so keeping hands on the bars and NOT tapping automatically validates the bout when standing ends.
+   - **Tap = logged False Positive (`rejected_not_standing`):** when seated (e.g., seated low-cadence grind, gear shift, or weight shift), the rider can easily tap the big pill to dismiss it and flag the event as a false positive.
+   - **Structured logging:** emits a `standing_validation` marker record into the `.jsonl` log (`verdict: "confirmed_no_tap" | "rejected_not_standing"`, start/end timestamps, duration, peak/mean `a_surge,rms`, `d2v`, cadence, `0xF7` `bit4` state) alongside the raw `0xF8`/`0xF9` hex stream.
+2. **BLE `.jsonl` raw capture:** Record incoming `0xF8` and `0xF9` Admin notifications as raw hex lines (`src: "trainer_admin_stream"`, `page: 0xf8 | 0xf9`, `hex: "..."`, `t_ms`) so the browser does zero per-sample allocation/parsing during rides.
+3. **Manual quick-marker buttons** in Ride View: add **Seated**, **Standing**, and **Seated Grind** buttons emitting timestamped marker records into the `.jsonl` log (alongside Shift / Cadence / Sprint / Note markers) to mark deliberate protocol blocks or missed standing bouts (false negatives).
+4. **Debug live plot (toggleable):** lightweight canvas strip showing real-time `a_surge,rms` (g) and 4-Hz `rms(d2v)` (m/s) with a dashed `0.20 m/s` reference line for bench/trainer sanity checks.
+5. **Vitest coverage:** packet framing/hex serialization tests for `0xF8`/`0xF9`, Standing Validation Pill state machine (pop-up, implicit confirm on bout end, tap-to-reject `rejected_not_standing`, `standing_validation` marker payload), manual marker emission, and stream start/stop cleanup on disconnect.
 
 ---
 
 ## 5. Labeled Ride-Collection Protocol & Offline CLI Validation (Slice 3)
 
-### 5.1 Ride Protocol (with `0xF8` + `0xF9` streaming + PM paired)
+### 5.1 Ride Protocol (Observe-Only Build: `0xF6`–`0xF9` Streaming + PM Paired)
 
 1. **Warm-up:** 10 min seated, easy (`150–180 W`).
-2. **Block A — Seated Normal (3 × 90 s):** `200–250 W` ERG, `85–95 rpm` — press **Seated** marker.
-3. **Block B — Seated Low-Cadence Grind (3 × 60 s):** `200–250 W` ERG, `60–65 rpm` — press **Seated Grind** marker.
-4. **Block C — Standing (3 × 45–60 s):** `200–250 W` ERG, `58–68 rpm` — press **Standing** marker (separate each with ≥ 90 s seated recovery to observe `m_pm_offset_watts` poisoning/recovery).
+2. **Block A — Seated Normal (3 × 90 s):** `200–250 W` ERG, `85–95 rpm` — press **Seated** marker; tap the Standing Pill if it ever false-triggers (`rejected_not_standing`).
+3. **Block B — Seated Low-Cadence Grind (3 × 60 s):** `200–250 W` ERG, `60–65 rpm` — press **Seated Grind** marker; tap the Standing Pill on any false trigger.
+4. **Block C — Standing (3 × 45–60 s):** `200–250 W` ERG, `58–68 rpm` — keep hands on bars (no tap = implicitly confirmed standing via `standing_validation`, or tap **Standing** marker if the pill failed to fire); separate each bout with ≥ 90 s seated recovery so observe-only `0xF6`/`0xF7` captures unmodified `m_pm_offset_watts` poisoning and recovery.
 5. **Cool-down:** 5 min seated. Repeat ≥ 2 sessions (ideally 2 different bikes/tire pressures if available).
 
 ### 5.2 Offline Validation Criteria (`cli/`)
 
 New analysis subcommand (e.g., `uv run irt erg standing-analysis <jsonl…>`):
 
-1. **Classifier separation:** Compare `a_y,rms` (0.5–6 Hz band-limited), `rms(d2v)`, and combined `(a_y,rms, rms(d2v))` thresholds across labeled **Seated**, **Seated Grind**, and **Standing** segments. Target: **≥ 95% standing recall**, **≤ 3% FPR** (especially on **Seated Grind** blocks).
+1. **Classifier separation:** Compare `a_surge,rms` (0.5–6 Hz band-limited), `rms(d2v)`, observe-only `0xF7` `bit4`, and combined `(a_surge,rms, rms(d2v))` thresholds across `standing_validation` + manual **Seated**, **Seated Grind**, and **Standing** labels. Target: **≥ 95% standing recall**, **≤ 3% FPR** (especially on **Seated Grind** blocks).
 2. **Gating payoff:** Replay `m_pm_offset_watts` (and Phase 20 RLS `θ`) with and without the standing/surge gate. Target: eliminate the `-13 to -34 W` post-standing ERG undershoot (`≤ 5 W` peak post-standing bias).
-3. **`P_surge(a_y,rms)` evaluation:** Regress matched `(speed, servo)` standing residual `P_PM - P_model` against `a_y,rms`. Only promote `P_surge` to firmware if cross-session R² ≥ 0.4 and RMSE improves by ≥ 5 W during standing without hurting seated RMSE.
+3. **`P_surge(a_surge,rms)` evaluation:** Regress matched `(speed, servo)` standing residual `P_PM - P_model` against `a_surge,rms`. Only promote `P_surge` to firmware if cross-session R² ≥ 0.4 and RMSE improves by ≥ 5 W during standing without hurting seated RMSE.
 
 ---
 
@@ -150,11 +158,10 @@ New analysis subcommand (e.g., `uv run irt erg standing-analysis <jsonl…>`):
 
 | Slice | Phase | Scope | Acceptance Criteria |
 |---|---|---|---|
-| **Slice 0** | **19D-Fast** *(w/ 20.2)* | **FW EMA `(d2v)^2` standing freeze gate** (`resistance.c` + `0xF7` byte 6 `bit4 = standing_freeze`) | `16 B` EMA (`0` `sqrtf`) freezes `m_pm_offset_watts` during standing; observable via `0xF7`; CuTest + on-bike check |
-| **Slice 1** | **19B** *(w/ 20.3)* | **FW `0xF8` + `0xF9` + CuTest** (`speed.c`, `accelerometer.c/.h`, `ble_irt_admin.c`, codec) | `0xF0:0x67:0x25` command, `max_len = 20` raw notify, `0xF8` 48–64 entry ring + 24-bit saturation & `0xF9` 50 Hz `F_READ=1` packing CuTest pass; 60s bench shake confirms axis; sustained `30–45 km/h` BLE drop check; `0` `__aeabi_d*`; free RAM `≥ 560 B`; auto-stop & wake/sleep restore verified on hardware |
-| **Slice 2** | **19B** *(w/ 20.3)* | **PWA recorder, markers & debug plot + Vitest** | `webBluetoothFtms.ts` dispatches `buf[0] ∈ {0xF8, 0xF9}` before `decodeAdminEvent()`; raw hex logged with zero dropped UI frames; Seated / Standing / Seated Grind markers recorded; `npm test && npm run build` pass |
-| **Slice 3** | **19D** *(w/ 20.4b)* | **Labeled rides + offline CLI analysis** | ≥ 2 labeled sessions collected; classifier ROC + gating replay + `P_surge` regression report written |
-| **Slice 4** | **19D** *(w/ 20.6)* | **Optional accel gate upgrade & conditional `P_surge`** | Upgrade `resistance.c` standing/surge gate with accel surge if Slice 3 improves seated-grind FPR; only add `P_surge` if cross-session R² ≥ 0.4 & RMSE gain ≥ 5 W |
+| **Slice 1** | **19B (FW)** *(w/ 20.2 + 20.3 — Observe-Only)* | **FW `0xF8` + `0xF9` + observe-only `0xF7` `bit4` + CuTest** (`speed.c`, `accelerometer.c/.h`, `ble_irt_admin.c`, `resistance.c`) | **Zero control changes** (`m_pm_offset_watts` unmodified; `0xF7` byte 6 `bit4` observe-only); `0xF0:0x67:0x25` command, `max_len = 20` raw notify, `0xF8` 48–64 entry ring + 24-bit saturation & `0xF9` 50 Hz `F_READ=1` packing CuTest pass; 60s bench shake confirms axis; sustained `30–45 km/h` BLE drop check; `0` `__aeabi_d*`; free RAM `≥ 560 B`; auto-stop & wake/sleep restore verified on hardware |
+| **Slice 2** | **19B (PWA)** *(w/ 20.1 — Observe-Only)* | **PWA Live Standing Validation Pill, raw hex recorder, markers & debug plot + Vitest** | `webBluetoothFtms.ts` dispatches `buf[0] ∈ {0xF8, 0xF9}` before `decodeAdminEvent()`; prominent `"Standing? — Tap if NOT standing"` pill with live `a_surge,rms`/`d2v`/cadence/duration (no tap = implicit confirm, tap = `rejected_not_standing` in `standing_validation` `.jsonl` marker); raw hex logged with zero dropped UI frames; Seated / Standing / Seated Grind markers recorded; `npm test && npm run build` pass |
+| **Slice 3** | **19D (CLI)** *(w/ 20.0 + 20.4b)* | **Live validation rides + offline CLI analysis** | ≥ 2 labeled sessions collected using the Standing Validation Pill; classifier ROC (standing vs seated grind) + gating replay + `P_surge` regression report written |
+| **Slice 4** | **19D (FW Gate)** *(w/ 20.6 — or earlier once Slice 3 proves threshold)* | **Validated standing freeze gate & conditional `P_surge`** | Enable proven standing freeze gate in `resistance.c` (`0xF7` byte 6 `bit4` transitions from observe-only to active freeze on `m_pm_offset_watts` / RLS `θ`); only add `P_surge` if cross-session R² ≥ 0.4 & RMSE gain ≥ 5 W; free RAM `≥ 500 B` |
 
 ---
 
@@ -167,7 +174,7 @@ New analysis subcommand (e.g., `uv run irt erg standing-analysis <jsonl…>`):
 
 | # | Decision | Options | Needed by |
 |---|---|---|---|
-| D1 | Admin command opcode for stream start/stop | **Decided:** 8-byte `0xF0:0x67:0x25` (`IRT_MSG_SUBPAGE_RAW_STREAM = 37u`; avoids `0x66` `BLINK_LED` collision) | Decided |
+| D1 | Admin command opcode for stream start/stop | **Decided:** 8-byte `0xF0:0x67:0x25` (`IRT_MSG_SUBPAGE_RAW_STREAM = 37u`; avoids `0x66` `BLINK_LED` collision; `0x26` reserved for `20.2` ANT ERG diag) | Decided |
 | D2 | `REV-2A1` physical fore-aft axis verification | Default `#ifdef IRT_REV_2A1_H` X (byte 0) else Y (byte 1) — verify via 60s bench shake in Slice 1 | Slice 1 |
-| D3 | Standing gate signal in Phase 20.6 / 19D | Keep `19D-Fast` EMA `(d2v)^2` only (zero extra I2C) vs fuse `a_surge,rms` + `rms(d2v)` | Slice 3 |
+| D3 | Standing freeze gate signal in Slice 4 / Phase 20.6 | EMA `(d2v)^2` only (zero extra I2C) vs fused `a_surge,rms` + `rms(d2v)` — decided from Slice 3 live rides | Slice 3 |
 | D4 | `P_surge(a_surge,rms)` in firmware | Ship if cross-session R² ≥ 0.4 & RMSE gain ≥ 5 W / defer to PWA display only | Slice 3 |

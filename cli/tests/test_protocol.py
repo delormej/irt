@@ -20,6 +20,8 @@ from irt_cli.protocol import (
     IRT_SUBPAGE_MAGNET_TYPE,
     IRT_SUBPAGE_PAUSE,
     IRT_SUBPAGE_SLEEP,
+    IRT_MSG_SUBPAGE_ANT_ERG_DIAG,
+    IRT_MSG_SUBPAGE_RAW_STREAM,
     MIN_ANT_CHANNELS_FW,
     MIN_BLE_CPS_FW,
     MIN_GLOBAL_PAUSE_FW,
@@ -27,8 +29,12 @@ from irt_cli.protocol import (
     PAGE_COMMAND_STATUS,
     PAGE_FE_CAPABILITIES,
     PAGE_GENERAL_FE_DATA,
+    PAGE_IRT_ERG_ACTUATION,
+    PAGE_IRT_ERG_DIAG,
     PAGE_IRT_EXTRA_INFO,
     PAGE_IRT_MAG_CAL,
+    PAGE_IRT_RAW_ACCEL,
+    PAGE_IRT_RAW_TICKS,
     PAGE_IRT_SETTINGS,
     PAGE_IRT_SPECIFIC,
     PAGE_PRODUCT_INFO,
@@ -36,32 +42,47 @@ from irt_cli.protocol import (
     PAGE_SPECIFIC_TRAINER_DATA,
     PAGE_TARGET_POWER,
     PAGE_TRACK_RESISTANCE,
+    PAGE_TRAINER_TORQUE,
     PAGE_WIND_RESISTANCE,
     SETTING_ANT_BIKE_SPEED_BIT,
     SETTING_ANT_CTRL_BIT,
+    SETTING_ANT_ERG_DIAG_ENABLED,
     SETTING_BLE_CPS_BIT,
     AntChannelConfig,
     FeCapabilities,
+    IrtErgActuation,
+    IrtErgDiag,
     IrtMagCal,
+    IrtRawAccelF9,
+    IrtRawTicksF8,
     ProductInfo,
     TrackResistance,
+    TrainerTorqueData,
     WindResistance,
     decode_ant_channels_from_settings,
     decode_ble_cps_from_settings,
     decode_command_status,
     decode_fe_capabilities,
     decode_general_fe_data,
+    decode_irt_erg_actuation,
+    decode_irt_erg_diag,
     decode_irt_extra_info,
     decode_irt_mag_cal,
+    decode_irt_raw_accel_f9,
+    decode_irt_raw_ticks_f8,
     decode_irt_settings,
     decode_product_info,
     decode_specific_trainer_data,
+    decode_target_power,
     decode_track_resistance,
+    decode_trainer_torque,
     decode_wind_resistance,
+    encode_ant_erg_diag_cmd,
     encode_basic_resistance,
     encode_blink_led,
     encode_device_sleep,
     encode_pause_control,
+    encode_raw_stream_cmd,
     encode_request_data_page,
     encode_set_ant_channels,
     encode_set_ble_cps,
@@ -1323,5 +1344,156 @@ def test_cli_pause_resume_ble_flows(monkeypatch, capsys):
     state["send_error"] = RuntimeError("BLE Admin command rejected: ERR_BUSY_CAL (0x04)")
     assert main(["pause", "--ble", "--timeout", "0.5"]) == 1
     assert "ERR_BUSY_CAL" in capsys.readouterr().err
+
+
+def test_phase20_2_setting_ant_erg_diag_constant():
+    assert SETTING_ANT_ERG_DIAG_ENABLED == 0x0020
+    assert SETTING_ANT_ERG_DIAG_ENABLED == 32
+    assert IRT_MSG_SUBPAGE_ANT_ERG_DIAG == 0x26
+    assert IRT_MSG_SUBPAGE_ANT_ERG_DIAG == 38
+    assert PAGE_IRT_ERG_DIAG == 0xF6
+    assert PAGE_IRT_ERG_ACTUATION == 0xF7
+
+    assert encode_ant_erg_diag_cmd(True) == bytes([0xF0, 0x67, 0x26, 0x01, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert encode_ant_erg_diag_cmd(False) == bytes([0xF0, 0x67, 0x26, 0x00, 0xFF, 0xFF, 0xFF, 0xFF])
+    with pytest.raises(TypeError):
+        encode_ant_erg_diag_cmd(1)  # type: ignore[arg-type]
+
+
+def test_phase20_2_shared_golden_vector_1():
+    f6_raw = bytes([0xF6, 0xF8, 0x00, 0xFC, 0x00, 0x06, 0x07, 0x2A])
+    f6 = decode_irt_erg_diag(f6_raw)
+    assert isinstance(f6, IrtErgDiag)
+    assert f6.model_steady_watts == 248
+    assert f6.avg_pm_watts == 252
+    assert f6.pm_offset_watts == pytest.approx(12.0)
+    assert f6.gate_flags == 0x07
+    assert f6.adjust_seq == 42
+    assert f6.pm_paired is True
+    assert f6.pm_valid is True
+    assert f6.offset_updated is True
+    assert f6.servo_moving is False
+    assert f6.accel_reject is False
+    assert f6.speed_low is False
+    assert f6.deadband_hold is False
+    assert f6.power_limited is False
+
+    f7_raw = bytes([0xF7, 0xD3, 0x04, 0x25, 0x02, 0x21, 0x01, 0x2A])
+    f7 = decode_irt_erg_actuation(f7_raw)
+    assert isinstance(f7, IrtErgActuation)
+    assert f7.target_servo_pos == 1235
+    assert f7.drum_delta_t_c == pytest.approx(18.5)
+    assert f7.adjust_speed_mps == pytest.approx(8.45)
+    assert f7.erg_path == "pm_path"
+    assert f7.power_limit == 0
+    assert f7.standing_freeze is False
+    assert f7.adjust_seq == 42
+
+
+def test_phase20_2_shared_golden_vector_2():
+    f6_raw = bytes([0xF6, 0xF6, 0xFF, 0xFF, 0xFF, 0xF4, 0xA1, 0xFF])
+    f6 = decode_irt_erg_diag(f6_raw)
+    assert f6.model_steady_watts == -10
+    assert f6.avg_pm_watts is None
+    assert f6.pm_offset_watts == pytest.approx(-24.0)
+    assert f6.gate_flags == 0xA1
+    assert f6.adjust_seq == 255
+    assert f6.pm_paired is True
+    assert f6.pm_valid is False
+    assert f6.offset_updated is False
+    assert f6.servo_moving is False
+    assert f6.accel_reject is False
+    assert f6.speed_low is True
+    assert f6.deadband_hold is False
+    assert f6.power_limited is True
+
+    f7_raw = bytes([0xF7, 0xD0, 0x07, 0x00, 0x80, 0x0C, 0x1B, 0xFF])
+    f7 = decode_irt_erg_actuation(f7_raw)
+    assert f7.target_servo_pos == 2000
+    assert f7.drum_delta_t_c == pytest.approx(0.0)
+    assert f7.adjust_speed_mps == pytest.approx(3.2)
+    assert f7.erg_path == "paused"
+    assert f7.power_limit == 2
+    assert f7.standing_freeze is True
+    assert f7.adjust_seq == 255
+
+
+def test_phase20_2_erg_diag_page_validation_and_helpers():
+    # Wrong page ID or short payload raises ValueError
+    with pytest.raises(ValueError):
+        decode_irt_erg_diag(bytes([0xF7, 0, 0, 0, 0, 0, 0, 0]))
+    with pytest.raises(ValueError):
+        decode_irt_erg_actuation(bytes([0xF6, 0, 0, 0, 0, 0, 0, 0]))
+    with pytest.raises(ValueError):
+        decode_irt_erg_diag(bytes([0xF6, 0, 0]))
+
+    # Target power round-trip & trainer torque decode
+    encoded_tgt = encode_target_power(237.5)
+    assert decode_target_power(encoded_tgt) == pytest.approx(237.5)
+
+    tq = decode_trainer_torque([PAGE_TRAINER_TORQUE, 12, 5, 0x00, 0x04, 0x40, 0x01, 0x30])
+    assert isinstance(tq, TrainerTorqueData)
+    assert tq.event_count == 12
+    assert tq.wheel_ticks == 5
+    assert tq.wheel_period_2048 == 1024
+    assert tq.accumulated_torque_raw == 320
+
+
+def test_phase19b_20_3_raw_stream_command_and_golden_vectors():
+    assert IRT_MSG_SUBPAGE_RAW_STREAM == 0x25
+    assert IRT_MSG_SUBPAGE_RAW_STREAM == 37
+    assert PAGE_IRT_RAW_TICKS == 0xF8
+    assert PAGE_IRT_RAW_ACCEL == 0xF9
+
+    assert encode_raw_stream_cmd(False, False) == bytes([0xF0, 0x67, 0x25, 0x00, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert encode_raw_stream_cmd(True, False) == bytes([0xF0, 0x67, 0x25, 0x01, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert encode_raw_stream_cmd(False, True) == bytes([0xF0, 0x67, 0x25, 0x02, 0xFF, 0xFF, 0xFF, 0xFF])
+    assert encode_raw_stream_cmd(True, True) == bytes([0xF0, 0x67, 0x25, 0x03, 0xFF, 0xFF, 0xFF, 0xFF])
+    with pytest.raises(TypeError):
+        encode_raw_stream_cmd(1, False)  # type: ignore[arg-type]
+
+    # Shared Golden Test Vector: 0xF8 raw ticks
+    f8_raw = bytes([0xF8, 0x07, 0x83, 0x03, 0xE1, 0x00, 0xE4, 0x00, 0xFF, 0xFF])
+    f8 = decode_irt_raw_ticks_f8(f8_raw)
+    assert isinstance(f8, IrtRawTicksF8)
+    assert f8.seq == 7
+    assert f8.count == 3
+    assert f8.overflow is True
+    assert f8.overflow_count == 3
+    assert f8.intervals_rtc == (225, 228, 65535)
+
+    # Shared Golden Test Vector: 0xF9 raw accel
+    f9_raw = bytes([0xF9, 0x13, 0x04, 0x00, 0x00, 0x10, 0xE0, 0x40])
+    f9 = decode_irt_raw_accel_f9(f9_raw)
+    assert isinstance(f9, IrtRawAccelF9)
+    assert f9.seq == 19
+    assert f9.count == 4
+    assert f9.overrun is False
+    assert f9.odr_hz == 50
+    assert f9.fs_g == 2
+    assert f9.axis == "X"
+    assert f9.samples_raw == (0, 16, -32, 64)
+    assert f9.samples_g == pytest.approx((0.0, 0.25, -0.5, 1.0))
+
+    # 0xF9 4g / 100 Hz / Y axis / overrun=True
+    # cfg = (odr=1 << 4) | (axis=1 << 2) | (fs=1) = 0x15; count=2 + overrun=0x82
+    f9_4g = decode_irt_raw_accel_f9(bytes([0xF9, 0x01, 0x82, 0x15, 0x20, 0xE0]))
+    assert f9_4g.overrun is True
+    assert f9_4g.odr_hz == 100
+    assert f9_4g.fs_g == 4
+    assert f9_4g.axis == "Y"
+    assert f9_4g.samples_raw == (32, -32)
+    assert f9_4g.samples_g == pytest.approx((1.0, -1.0))
+
+    # Validation errors
+    with pytest.raises(ValueError):
+        decode_irt_raw_ticks_f8(bytes([0xF8, 0x00, 0x02]))  # too short
+    with pytest.raises(ValueError):
+        decode_irt_raw_ticks_f8(bytes([0xF8, 0x00, 0x09, 0x00] + [0] * 16))  # count > 8
+    with pytest.raises(ValueError):
+        decode_irt_raw_accel_f9(bytes([0xF9, 0x00, 0x02, 0x02, 0x00, 0x00]))  # bad fs_code=2
+    with pytest.raises(ValueError):
+        decode_irt_raw_accel_f9(bytes([0xF9, 0x00, 0x02, 0x0C, 0x00, 0x00]))  # bad axis_code=3
+
 
 

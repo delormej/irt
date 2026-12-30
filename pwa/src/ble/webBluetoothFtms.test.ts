@@ -30,6 +30,7 @@ import {
 } from './bleIrtAdminProtocol';
 import {
   BleGattLogEntry,
+  RawAdminStreamPacket,
   WebBluetoothFtmsClient,
   isExpectedDfuDisconnectError,
   isWebBluetoothFtmsSupported,
@@ -1129,6 +1130,52 @@ describe('WebBluetoothFtmsClient', () => {
     await expect(
       client.sendAdminPage(encodeFecWriteAntChannels({ bikeSpeedEnabled: false, remoteCtrlEnabled: false })),
     ).rejects.toThrow(/Busy calibrating.*0x04/i);
+
+    await client.disconnect();
+  });
+
+  it('dispatches raw 0xF8/0xF9 Admin stream frames to onRawStreamPacket BEFORE decodeAdminEvent without errors', async () => {
+    const fixture = createEmotionV220Fixture({ includeAdmin: true });
+    const rawPackets: RawAdminStreamPacket[] = [];
+    const adminEvents: IrtAdminEvent[] = [];
+    const gattLogs: BleGattLogEntry[] = [];
+
+    const client = new WebBluetoothFtmsClient(
+      {
+        onRawStreamPacket: (pkt) => rawPackets.push(pkt),
+        onAdminEvent: (evt) => adminEvents.push(evt),
+        onGattLog: (entry) => gattLogs.push(entry),
+      },
+      { bluetooth: fixture.bluetooth },
+    );
+    await client.connect();
+
+    // Emit 0xF8 (10 bytes, golden vector 1) & 0xF9 (8 bytes, golden vector 2) raw frames
+    fixture.adminEvtChar!.emitValue(
+      new Uint8Array([0xf8, 0x07, 0x83, 0x03, 0xe1, 0x00, 0xe4, 0x00, 0xff, 0xff]),
+    );
+    fixture.adminEvtChar!.emitValue(
+      new Uint8Array([0xf9, 0x13, 0x04, 0x00, 0x00, 0x10, 0xe0, 0x40]),
+    );
+    // Emit a normal 10-byte enveloped Admin DATA_PAGE (0xF6)
+    fixture.adminEvtChar!.emitValue(
+      encodeAdminEvent(
+        IRT_ADMIN_STATUS.DATA_PAGE,
+        9,
+        new Uint8Array([0xf6, 0xf8, 0x00, 0xfc, 0x00, 0x06, 0x07, 0x2a]),
+      ),
+    );
+
+    expect(rawPackets).toHaveLength(2);
+    expect(rawPackets[0].page).toBe(0xf8);
+    expect(rawPackets[0].hex).toBe('f8078303e100e400ffff');
+    expect(rawPackets[1].page).toBe(0xf9);
+    expect(rawPackets[1].hex).toBe('f91304000010e040');
+
+    // Enveloped 0xF6 still decoded normally; no malformed Admin event logs emitted for 0xF8/0xF9
+    expect(adminEvents).toHaveLength(1);
+    expect(adminEvents[0].pageId).toBe(0xf6);
+    expect(gattLogs.some((e) => e.note && /malformed/i.test(e.note))).toBe(false);
 
     await client.disconnect();
   });
