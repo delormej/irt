@@ -62,7 +62,7 @@ export const SETTINGS_REFERENCE: SettingReferenceEntry[] = [
     sourceDetail: 'Set manually to match physical magnet hardware (persists to flash)',
     defaultUnit: '0x00 = Large (30 mm), 0x01 = Small (17×10 mm), 0xFF = legacy / unknown',
     description:
-      'Selects the active eddy-current magnet lookup table and thermal peak speed (v_pk0): LARGE_30MM uses 800..1600 (v_pk0 = 7.195 m/s, Mag-ON hint 1140 ms); SMALL_17MM uses the Phase 13B/13C + 2026-12-29 refit 33-point curve over 800..1600 (v_pk0 = 9.790 m/s, Mag-ON hint 1670 ms, zero inner-rim droop to 800). Switching magnet type leaves saved servo_positions_t levels untouched; factory levels [2000, 1300, 1200, 1100, 1000, 900, 800] span 11%–100% of small-magnet peak braking cleanly.',
+      'Selects the active eddy-current magnet lookup table and thermal peak speed (v_pk0): LARGE_30MM uses 800..1600 (v_pk0 = 7.195 m/s, Mag-ON hint 1140 ms); SMALL_17MM uses the Phase 13B/13C + 2026-12-29 refit 33-point curve over 800..1600 (v_pk0 = 9.790 m/s, Mag-ON hint 1670 ms, zero inner-rim droop to 800). v_pk0 (7.195 m/s large / 9.790 m/s small) is a compile-time firmware ROM constant coupled to the active LUT (not stored in flash or sent on Page 0xF5). Switching magnet type leaves saved servo_positions_t levels untouched; factory levels [2000, 1300, 1200, 1100, 1000, 900, 800] span 11%–100% of small-magnet peak braking cleanly.',
   },
   {
     id: 'ant_channels',

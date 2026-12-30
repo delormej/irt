@@ -320,7 +320,6 @@ static void calibration_finalize_coast(irt_context_t* p_context, uint16_t spindo
         mag_calibration_factors_t old_mag = m_cal.p_profile->ca_mag_factors;
         m_cal.p_profile->ca_mag_factors.gap_offset = calibration_encode_gap_offset(kgap_hat);
         m_cal.p_profile->ca_mag_factors.version    = MAG_CAL_VERSION;
-        m_cal.p_profile->ca_mag_factors.v_pk0      = magnet_default_v_pk0(magnet_type_get());
 
         uint32_t err = NRF_SUCCESS;
         if (m_cal.p_ops != NULL && m_cal.p_ops->store_profile != NULL)

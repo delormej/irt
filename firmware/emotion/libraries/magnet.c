@@ -94,7 +94,6 @@ mag_calibration_factors_t magnet_get_default_factors(void)
 
 	ca_mag_factors.gap_offset  = 0;
 	ca_mag_factors.version     = MAG_CAL_VERSION;
-	ca_mag_factors.v_pk0       = MAG_V_PK0_MPS;
 	ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_LARGE_30MM;
 
 	return ca_mag_factors;
@@ -103,11 +102,6 @@ mag_calibration_factors_t magnet_get_default_factors(void)
 mag_type_e magnet_type_get(void)
 {
 	return (active_spec() == &MAG_SPEC_SMALL) ? MAG_TYPE_SMALL_17MM : MAG_TYPE_LARGE_30MM;
-}
-
-float magnet_default_v_pk0(mag_type_e mag_type)
-{
-	return (mag_type == MAG_TYPE_SMALL_17MM) ? MAG_SMALL_V_PK0_MPS : MAG_V_PK0_MPS;
 }
 
 uint16_t magnet_max_resistance_pos(void)
@@ -364,19 +358,8 @@ void magnet_encode_page_f5(const mag_calibration_factors_t* p_factors,
 
 	out_page[3] = (p_factors->version > 0xFEu) ? 0xFFu : (uint8_t)p_factors->version;
 
-	uint16_t raw_vpk = 0xFFFFu;
-	if (isfinite(p_factors->v_pk0) &&
-	    p_factors->v_pk0 > 0.0f &&
-	    p_factors->v_pk0 < 65.535f)
-	{
-		long v_mmps = lroundf(p_factors->v_pk0 * 1000.0f);
-		if (v_mmps > 0L && v_mmps < 65535L)
-		{
-			raw_vpk = (uint16_t)v_mmps;
-		}
-	}
-	out_page[4] = (uint8_t)(raw_vpk & 0xFFu);
-	out_page[5] = (uint8_t)(raw_vpk >> 8u);
+	out_page[4] = 0xFFu;
+	out_page[5] = 0xFFu;
 
 	uint8_t raw_dt = 0xFFu;
 	if (isfinite(drum_delta_t))

@@ -1,9 +1,63 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.9.3 down to 1.15.6 (newest first)
+Releases covered: 2.9.4 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.9.4  (2026-12-30)  [ROM-Only v_pk0 Cleanup & Page 0xF5 Simplification]
+--------------------------------------------------------------------------------
+Changed
+  - Removed `v_pk0` from flash persistence and Page `0xF5` wire telemetry —
+    `v_pk0` is strictly a compile-time ROM constant coupled to each 33-point
+    eddy-current LUT (`MAG_V_PK0_MPS = 7.195f` large 30 mm,
+    `MAG_SMALL_V_PK0_MPS = 9.790f` small 17 mm), never fitted or calibrated per
+    roller:
+      * `magnet.h`: replaced `float v_pk0;` at offset `4..7` of
+        `mag_calibration_factors_t` with `uint8_t reserved_legacy_vpk0[4];`
+        (40-byte ABI intact, `magnet_type` preserved at offset `8` — zero
+        flash migration or wipe of `gap_offset` / `magnet_type`). Removed
+        `magnet_default_v_pk0()`.
+      * `magnet.c`: deleted `magnet_default_v_pk0()` and `ca_mag_factors.v_pk0`
+        init; `magnet_encode_page_f5()` now always emits `0xFF, 0xFF` in
+        reserved bytes `4..5`. `eddy_speed_factor()` continues to use compiled
+        `spec->v_pk0` directly.
+      * `user_profile.c`: removed the `v2.9.2` boot-time `v_pk0` flash-heal
+        rewrite (`fabsf` check).
+      * `calibration.c` & `main.c`: removed `v_pk0` write-backs on Mag-ON
+        spin-down pass and `magnet_type` changes.
+  - Simplified PWA and CLI Page `0xF5` handling & improved documentation:
+      * PWA (`irtProtocol.ts`, `SpinDownCalibrationCard.tsx`, `App.tsx`):
+        removed `FecMagCal.vPk0Mps`, `hasStaleVPk0Mismatch()`, and the Bench
+        `v_pk0` readout/warning chip; bytes `4–5` are ignored (both `0xFFFF`
+        and legacy values).
+      * PWA (`ServoModelExplorerView.tsx`, `SettingsReferenceCard.tsx`):
+        documented `v_pk0` (`7.195` / `9.790 m/s`) explicitly as a fixed
+        compile-time firmware ROM constant coupled to the active LUT.
+      * CLI (`protocol.py`, `cli.py`, `model/models.py`): removed
+        `IrtMagCal.v_pk0_mps` and `_format_mag_cal()` `v_pk0_mps=...`; noted
+        ROM-only semantics in model docstrings.
+      * Docs (`firmware/README.md`, `README.md`, `docs/hardware-reference.md`,
+        `plans/master_plan.md`): updated Magnet Calibration & `v_pk0`
+        Architecture, both supported magnets in Hardware Reference, and added
+        Phase 22 (Research Spike) for S310 RF link budget / ANT+ TX power.
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_9_4`):
+      * `.bin`: `52,352 B` (`-272 B` vs `2.9.3`'s `52,624 B`; `69,504 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `52,855 B` (`firmware/emotion/_build/IRT_V2_REV_A1_C_2_9_4.zip`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `880 B` (`0 B` vs `2.9.3`'s
+        `880 B`; `__HeapLimit=0x20003410`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`.
+  - Automated tests: `209/209` firmware CuTest passing (`test_magnet`,
+    `test_calibration`, `test_ant_fec`, `test_resistance` updated); clean
+    debug build passing, clean release restored in `_build/`. PWA: `28/28`
+    test files (`439/439` tests) passing and production build clean. CLI:
+    `79/79` pytest passing.
+  - Live hardware smoke test: skipped (no roller awake on BLE or ANT+ during
+    release).
 
 --------------------------------------------------------------------------------
 Version 2.9.3  (2026-12-30)  [Async ANT BP Close Fix & Guardrailed HardFault Recovery]

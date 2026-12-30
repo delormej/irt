@@ -462,7 +462,7 @@ describe('planSettingsBackupRestore', () => {
         ...baseBackup,
         fec: {
           irtSettings: { drag: 0.015728, rr: 15.018, servoOffset: 0, settingsFlags: 0 },
-          magCal: { gapOffset: 120, kGap: 1.12, uninitialized: false, version: 2, vPk0Mps: 7.195 },
+          magCal: { gapOffset: 120, kGap: 1.12, uninitialized: false, version: 2 },
         },
       },
       true,

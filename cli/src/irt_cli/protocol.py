@@ -173,7 +173,6 @@ class IrtMagCal:
     k_gap: float
     uninitialized: bool
     version: int | None
-    v_pk0_mps: float | None
     drum_delta_t_c: float | None
     magnet_type: str | None = None
 
@@ -330,8 +329,7 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
         k_gap = max(0.25, min(2.50, 1.0 + gap_offset / 1000.0))
 
     version = None if data[3] == 0xFF else data[3]
-    raw_v_pk0 = data[4] | (data[5] << 8)
-    v_pk0_mps = None if raw_v_pk0 == 0xFFFF else raw_v_pk0 / 1000.0
+    # Bytes 4–5 are reserved (0xFFFF) on FW >= 2.9.4; legacy v_pk0 bytes are ignored.
     drum_delta_t_c = None if data[6] == 0xFF else data[6] * 0.5
     magnet_type = MAGNET_TYPE_CODES.get(data[7])
 
@@ -340,7 +338,6 @@ def decode_irt_mag_cal(data: Sequence[int]) -> IrtMagCal:
         k_gap=k_gap,
         uninitialized=uninitialized,
         version=version,
-        v_pk0_mps=v_pk0_mps,
         drum_delta_t_c=drum_delta_t_c,
         magnet_type=magnet_type,
     )

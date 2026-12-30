@@ -11,7 +11,7 @@ Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUS
   - [Hardware Reference & Diagrams](docs/hardware-reference.md) — Flywheel dimensions, belt ratios, drum thermal ODE, servo specs, and Big vs. Small magnet carrier reference.
   - [Zwift Pairing Guide & Gotchas](docs/zwift-pairing-guide.md) — Why Power Source must be paired first, how to pair a separate power meter with e-Motion resistance control, and BLE/ANT+ troubleshooting.
 - **Component Guides:**
-  - [Firmware Build & Architecture](firmware/README.md) · [Firmware Changelog](firmware/CHANGELOG.txt)
+  - [Firmware Build, Flash ABI & `v_pk0` Architecture](firmware/README.md#magnet-calibration--v_pk0-architecture) · [Firmware Changelog](firmware/CHANGELOG.txt)
   - [PWA Guide](pwa/README.md) · [Python CLI & Model Analysis](cli/README.md)
   - [Engineering Master Plan & Research](plans/master_plan.md)
 

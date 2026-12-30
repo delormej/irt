@@ -1047,7 +1047,7 @@ describe('WebBluetoothFtmsClient', () => {
     const readRsp = await client.requestAdminPage(AntPage.IRT_MAG_CAL);
     const decoded = decodeFecMagCal(readRsp.page);
     expect(decoded.magnetType).toBe('small');
-    expect(decoded.vPk0Mps).toBe(8.458);
+    expect('vPk0Mps' in decoded).toBe(false);
 
     busyCalibrating = true;
     await expect(client.sendAdminPage(encodeFecWriteMagnetType('large'))).rejects.toThrow(

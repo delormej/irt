@@ -1371,7 +1371,6 @@ static void test_mag_on_kgap_small_magnet_e2e(CuTest* tc)
 {
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
-    s_profile.ca_mag_factors.v_pk0       = MAG_SMALL_V_PK0_MPS;
     s_profile.ca_rr                      = 15.018f;
     magnet_init(&s_profile.ca_mag_factors);
 
@@ -1755,13 +1754,14 @@ static void test_phase16_coast_ready_timeout_monotonic_after_engage(CuTest* tc)
 }
 
 // ---------------------------------------------------------------------------
-// 27. v2.9.2 regression: Mag-ON small-magnet ignores stale v_pk0 and heals it on pass
+// 27. v2.9.4 regression: Mag-ON small-magnet ignores reserved legacy v_pk0 bytes
 // ---------------------------------------------------------------------------
-static void test_mag_on_kgap_small_magnet_heals_stale_vpk0(CuTest* tc)
+static void test_mag_on_kgap_small_magnet_ignores_reserved_vpk0(CuTest* tc)
 {
     setup_fixture(1000u, 20.0f);
     s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
-    s_profile.ca_mag_factors.v_pk0       = 8.458f; // stale flash v_pk0
+    const float legacy_vpk = 8.458f;
+    memcpy(s_profile.ca_mag_factors.reserved_legacy_vpk0, &legacy_vpk, sizeof(legacy_vpk));
     s_profile.ca_rr                      = 15.018f;
     magnet_init(&s_profile.ca_mag_factors);
 
@@ -1790,8 +1790,14 @@ static void test_mag_on_kgap_small_magnet_heals_stale_vpk0(CuTest* tc)
     calibration_tx_state_get(&tx);
     CuAssertTrue(tc, tx.success);
     CuAssertDblEquals(tc, 1.00, (double)magnet_k_gap(), 0.02);
-    CuAssertDblEquals(tc, (double)MAG_SMALL_V_PK0_MPS, (double)s_profile.ca_mag_factors.v_pk0, 1e-5);
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)s_profile.ca_mag_factors.magnet_type);
+
+    uint8_t page_f5[8];
+    magnet_fill_page_f5(page_f5);
+    CuAssertIntEquals(tc, 0xF5, (int)page_f5[0]);
+    CuAssertIntEquals(tc, 0xFF, (int)page_f5[4]);
+    CuAssertIntEquals(tc, 0xFF, (int)page_f5[5]);
+    CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)page_f5[7]);
 
     for (int i = 0; i < 3; i++) calibration_on_response_sent();
     CuAssertIntEquals(tc, CAL_STATE_IDLE, (int)calibration_state_get());
@@ -1828,7 +1834,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_phase16_post_engage_repedal_immediate_abort_and_park);
     SUITE_ADD_TEST(suite, test_phase16_slow_soft_coast_fails_cleanly);
     SUITE_ADD_TEST(suite, test_phase16_coast_ready_timeout_monotonic_after_engage);
-    SUITE_ADD_TEST(suite, test_mag_on_kgap_small_magnet_heals_stale_vpk0);
+    SUITE_ADD_TEST(suite, test_mag_on_kgap_small_magnet_ignores_reserved_vpk0);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

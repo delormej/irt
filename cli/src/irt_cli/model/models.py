@@ -28,7 +28,11 @@ LARGE_TARGET_TIME_MAG_ON_MS = 1140
 
 @dataclass(frozen=True)
 class MagnetSpec:
-    """Magnet-type geometry, cold rollover speed, Mag-ON timing, and LUT descriptor."""
+    """Magnet-type geometry, cold rollover speed, Mag-ON timing, and LUT descriptor.
+
+    ``v_pk0`` is a fixed hardware-variant ROM constant coupled to ``lut_a10``
+    (not persisted in roller flash or Page ``0xF5`` on FW ``>= 2.9.4``).
+    """
 
     magnet_type: str
     max_res_pos: int
@@ -207,7 +211,11 @@ def compute_accel_power(t: np.ndarray, v: np.ndarray, m_eff: float, window_s: fl
 
 @dataclass
 class EddyCurrentModel:
-    """New separable eddy-current + inertia + optional 1-state virtual drum thermal model."""
+    """New separable eddy-current + inertia + optional 1-state virtual drum thermal model.
+
+    ``v_pk0`` is a fixed hardware-variant ROM constant coupled to ``lut_a10``
+    (not persisted in roller flash or Page ``0xF5`` on FW ``>= 2.9.4``).
+    """
 
     k_drag: float
     f_rr: float

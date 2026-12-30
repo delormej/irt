@@ -9,7 +9,6 @@ import {
 } from '../ant/irtProtocol';
 import { mpsToDisplaySpeed, SpeedUnit } from '../ant/speedUnits';
 import {
-  getMagnetSpec,
   LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS,
   LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS,
   MAG_LARGE_TARGET_TIME_MAG_ON_MS,
@@ -117,26 +116,6 @@ export function inferSpinDownV2FromTargetTimeMs(
   targetSpinDownTimeMs: number,
 ): boolean {
   return mode === 'mag_on' ? targetSpinDownTimeMs <= 1725 : targetSpinDownTimeMs <= 4500;
-}
-
-/**
- * Detect when the connected roller's reported `v_pk0` (Page 0xF5) disagrees with the
- * expected cold peak-force speed for the active magnet type (tolerance ±0.05 m/s).
- */
-export function hasStaleVPk0Mismatch(
-  fecMagCal: FecMagCal | null,
-  magnetType?: MagnetType,
-): { mismatch: boolean; expectedVPk0: number; actualVPk0: number | null } {
-  const effective: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
-  const expectedVPk0 = getMagnetSpec(effective).vPk0Mps;
-  if (fecMagCal?.vPk0Mps === undefined) {
-    return { mismatch: false, expectedVPk0, actualVPk0: null };
-  }
-  return {
-    mismatch: Math.abs(fecMagCal.vPk0Mps - expectedVPk0) > 0.05,
-    expectedVPk0,
-    actualVPk0: fecMagCal.vPk0Mps,
-  };
 }
 
 /**
@@ -450,7 +429,6 @@ export function SpinDownCalibrationCard({
   const effectiveAverageThree = averageThree && canAverageThree;
 
   const effectiveMagnetType: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
-  const vPk0Check = hasStaleVPk0Mismatch(fecMagCal, effectiveMagnetType);
   const { isSpinDownV2, targetSpeedMps, targetSpinDownMs, coastStopSpeedMps } =
     resolveSpinDownParams({
       mode: effectiveMode,
@@ -879,19 +857,6 @@ export function SpinDownCalibrationCard({
             <InfoIcon size={18} />
           </span>
           <span>{unsupportedReason}</span>
-        </div>
-      )}
-
-      {vPk0Check.mismatch && vPk0Check.actualVPk0 !== null && (
-        <div className="md-banner warn" role="alert">
-          <span className="md-banner-icon">
-            <WarningIcon size={18} />
-          </span>
-          <span>
-            Flash v_pk0 ({vPk0Check.actualVPk0.toFixed(3)} m/s) does not match expected{' '}
-            {vPk0Check.expectedVPk0.toFixed(3)} m/s for {getMagnetSpec(effectiveMagnetType).label}{' '}
-            — update firmware to v2.9.2+ or re-select Magnet Type before calibrating.
-          </span>
         </div>
       )}
 

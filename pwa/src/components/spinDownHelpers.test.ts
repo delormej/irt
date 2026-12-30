@@ -18,7 +18,6 @@ import {
   formatSpinDownSpeed,
   formatWarmupEta,
   getCoastDescriptionPrefix,
-  hasStaleVPk0Mismatch,
   inferSpinDownV2FromTargetTimeMs,
   resolveSpinDownParams,
 } from './SpinDownCalibrationCard';
@@ -654,79 +653,13 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(magnetRef).toBeDefined();
     expect(magnetRef!.description).toContain('Mag-ON hint 1140 ms');
     expect(magnetRef!.description).toContain('v_pk0 = 9.790 m/s, Mag-ON hint 1670 ms');
+    expect(magnetRef!.description).toContain('compile-time firmware ROM constant');
+    expect(magnetRef!.description).toContain('not stored in flash or sent on Page 0xF5');
     expect(magnetRef!.description).not.toContain('1830 ms');
     expect(magnetRef!.description).not.toContain('2230 ms');
   });
 
-  it('detects stale flash v_pk0 mismatch across small, large, and missing values', () => {
-    // Null / undefined v_pk0 never triggers mismatch
-    expect(hasStaleVPk0Mismatch(null)).toEqual({
-      mismatch: false,
-      expectedVPk0: 7.195,
-      actualVPk0: null,
-    });
-    expect(
-      hasStaleVPk0Mismatch(
-        { gapOffset: 0, kGap: 1.0, uninitialized: true, magnetType: 'small' },
-        'small',
-      ),
-    ).toEqual({
-      mismatch: false,
-      expectedVPk0: 9.79,
-      actualVPk0: null,
-    });
-
-    // Matching values (exact and within ±0.05 m/s tolerance)
-    expect(
-      hasStaleVPk0Mismatch(
-        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 9.79 },
-        'small',
-      ),
-    ).toEqual({
-      mismatch: false,
-      expectedVPk0: 9.79,
-      actualVPk0: 9.79,
-    });
-    expect(
-      hasStaleVPk0Mismatch({
-        gapOffset: 0,
-        kGap: 1.0,
-        uninitialized: false,
-        magnetType: 'large',
-        vPk0Mps: 7.24,
-      }),
-    ).toEqual({
-      mismatch: false,
-      expectedVPk0: 7.195,
-      actualVPk0: 7.24,
-    });
-
-    // Stale small magnet flash v_pk0 (e.g. 8.458 m/s or old 9.377 m/s)
-    expect(
-      hasStaleVPk0Mismatch(
-        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 8.458 },
-        'small',
-      ),
-    ).toEqual({
-      mismatch: true,
-      expectedVPk0: 9.79,
-      actualVPk0: 8.458,
-    });
-
-    // Large magnet mismatch (uses explicit magnetType override when provided)
-    expect(
-      hasStaleVPk0Mismatch(
-        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 9.79 },
-        'large',
-      ),
-    ).toEqual({
-      mismatch: true,
-      expectedVPk0: 7.195,
-      actualVPk0: 9.79,
-    });
-  });
-
-  it('renders ~10 min warmup copy and v_pk0 mismatch alert when flash v_pk0 is stale', () => {
+  it('renders ~10 min warmup copy without legacy v_pk0 mismatch alerts', () => {
     const baseProps = {
       connected: true,
       busy: false,
@@ -748,7 +681,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
       onClearResult: vi.fn(),
     };
 
-    const staleHtml = renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       createElement(SpinDownCalibrationCard, {
         ...baseProps,
         magnetType: 'small',
@@ -757,30 +690,12 @@ describe('SpinDownCalibrationCard pure helpers', () => {
           kGap: 1.0,
           uninitialized: false,
           magnetType: 'small',
-          vPk0Mps: 8.458,
         },
       }),
     );
-    expect(staleHtml).toContain('~10 min');
-    expect(staleHtml).toContain('Warm up (~10 min)');
-    expect(staleHtml).toContain(
-      'Flash v_pk0 (8.458 m/s) does not match expected 9.790 m/s for Small (17 mm)',
-    );
-    expect(staleHtml).toContain('update firmware to v2.9.2+ or re-select Magnet Type');
-
-    const okHtml = renderToStaticMarkup(
-      createElement(SpinDownCalibrationCard, {
-        ...baseProps,
-        magnetType: 'small',
-        fecMagCal: {
-          gapOffset: 0,
-          kGap: 1.0,
-          uninitialized: false,
-          magnetType: 'small',
-          vPk0Mps: 9.79,
-        },
-      }),
-    );
-    expect(okHtml).not.toContain('Flash v_pk0');
+    expect(html).toContain('~10 min');
+    expect(html).toContain('Warm up (~10 min)');
+    expect(html).not.toContain('Flash v_pk0');
+    expect(html).not.toContain('v_pk0 mismatch');
   });
 });

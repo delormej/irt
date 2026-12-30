@@ -425,7 +425,7 @@ describe('AntSessionRecorder', () => {
   });
 
   it('decodes Page 0xF5 magnet calibration packets for trainer and ignores them for power_meter', () => {
-    // GV-2: gap_offset=+120, version=2, v_pk0=7.195, drum_delta_t=15.0
+    // GV-2: gap_offset=+120, version=2, legacy bytes 4–5 ignored, drum_delta_t=15.0
     const gv2 = new Uint8Array([0xf5, 0x78, 0x00, 0x02, 0x1b, 0x1c, 0x1e, 0xff]);
     const trainerDecoded = decodeAntPacketForLog(gv2, DeviceType.FEC, 'trainer');
     expect(trainerDecoded).toEqual({
@@ -433,7 +433,6 @@ describe('AntSessionRecorder', () => {
       kGap: 1.12,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 15.0,
     });
 
@@ -449,7 +448,6 @@ describe('AntSessionRecorder', () => {
       kGap: 1.0,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 0.0,
     };
     const updatedMagCal = {
@@ -457,7 +455,6 @@ describe('AntSessionRecorder', () => {
       kGap: 1.12,
       uninitialized: false,
       version: 2,
-      vPk0Mps: 7.195,
       drumDeltaTC: 15.0,
     };
 

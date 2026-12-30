@@ -1278,7 +1278,6 @@ static void test_small_magnet_resistance_range_and_validation(CuTest* tc)
 {
     setup_fixture(0, false);
     s_profile.ca_mag_factors.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
-    s_profile.ca_mag_factors.v_pk0       = MAG_SMALL_V_PK0_MPS;
     magnet_init(&s_profile.ca_mag_factors);
 
     // Clamps requested position below 800 to 800.

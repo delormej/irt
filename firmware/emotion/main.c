@@ -1404,7 +1404,6 @@ static void on_set_parameter(uint8_t* buffer)
 			}
 			mp_user_profile->ca_mag_factors.magnet_type = mag_type;
 			mp_user_profile->ca_mag_factors.version     = MAG_CAL_VERSION;
-			mp_user_profile->ca_mag_factors.v_pk0       = magnet_default_v_pk0((mag_type_e)mag_type);
 			LOG("[MAIN] on_set_parameter magnet_type:%u\r\n", mag_type);
 			magnet_init(&mp_user_profile->ca_mag_factors);
 			user_profile_store();

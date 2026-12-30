@@ -120,10 +120,7 @@ import { useGearEstimator } from './hooks/useGearEstimator';
 import { normalizeGearConfig } from './model/gearConfigStorage';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
-import {
-  hasStaleVPk0Mismatch,
-  SpinDownCalibrationCard,
-} from './components/SpinDownCalibrationCard';
+import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
 import {
   BatteryChargingIcon,
   BikeIcon,
@@ -4672,26 +4669,6 @@ export function App() {
                                 : trainer.fecMagCal.magnetType === 'small'
                                   ? ' · Small (17 mm)'
                                   : ' · Legacy / unknown magnet'}
-                              {trainer.fecMagCal.vPk0Mps !== undefined
-                                ? ` · v_pk0 = ${trainer.fecMagCal.vPk0Mps.toFixed(3)} m/s`
-                                : ''}
-                              {(() => {
-                                const check = hasStaleVPk0Mismatch(
-                                  trainer.fecMagCal,
-                                  trainer.fecMagCal.magnetType,
-                                );
-                                return check.mismatch && check.actualVPk0 !== null ? (
-                                  <span
-                                    className="md-chip warn sm"
-                                    style={{ marginLeft: 8 }}
-                                    role="alert"
-                                    title={`Expected ${check.expectedVPk0.toFixed(3)} m/s — update firmware to v2.9.2+ or re-select Magnet Type`}
-                                  >
-                                    <WarningIcon size={13} /> v_pk0 mismatch (expected{' '}
-                                    {check.expectedVPk0.toFixed(3)} m/s)
-                                  </span>
-                                ) : null;
-                              })()}
                               {trainer.fecMagCal.version !== undefined
                                 ? ` · Eddy v${trainer.fecMagCal.version}`
                                 : ''}
