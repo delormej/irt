@@ -56,6 +56,7 @@ import {
   describeResetReasons,
   formatBootUptime,
 } from './ant/bootDiagnosticsInfo';
+import { compareDiscoveredAntDevices, getAntSignalInfo } from './ant/signalQuality';
 import {
   KPH_PER_MPS,
   convertSpeedInput,
@@ -169,33 +170,7 @@ const DEVICE_TYPE_LABELS: Record<number, string> = {
   [DeviceType.STRIDE_SPEED_DISTANCE]: 'Stride Speed & Distance (0x7C)',
 };
 
-function getSignalInfo(device: {
-  rssiDbm?: number;
-  rssiAgc?: number;
-}): { level: 1 | 2 | 3 | 4; tier: string; title: string } | null {
-  if (device.rssiDbm !== undefined) {
-    const level: 1 | 2 | 3 | 4 =
-      device.rssiDbm >= -55 ? 4 : device.rssiDbm >= -68 ? 3 : device.rssiDbm >= -80 ? 2 : 1;
-    const tier = level === 4 ? 'Strong' : level === 3 ? 'Good' : level === 2 ? 'Fair' : 'Weak';
-    return {
-      level,
-      tier,
-      title: `Scan signal: ${device.rssiDbm} dBm (${tier})`,
-    };
-  }
-  if (device.rssiAgc !== undefined) {
-    // AGC = receiver gain needed to normalize the signal: lower AGC = stronger / closer.
-    const level: 1 | 2 | 3 | 4 =
-      device.rssiAgc <= 105.0 ? 4 : device.rssiAgc <= 106.5 ? 3 : device.rssiAgc <= 108.0 ? 2 : 1;
-    const tier = level === 4 ? 'Strong' : level === 3 ? 'Good' : level === 2 ? 'Fair' : 'Weak';
-    return {
-      level,
-      tier,
-      title: `${tier} scan signal (AGC ${device.rssiAgc.toFixed(1)})`,
-    };
-  }
-  return null;
-}
+const getSignalInfo = getAntSignalInfo;
 
 type NavTab = 'ride' | 'calibration' | 'explorer' | 'bench' | 'firmware';
 type ThemeMode = 'dark' | 'light';
@@ -913,15 +888,7 @@ export function App() {
         ant.powerMeterDevice?.deviceType === d.deviceType;
       return !isActiveRoller && !isActivePm;
     })
-    .sort((a, b) => {
-      // Higher dBm = stronger; lower AGC gain = stronger (negate AGC so higher score = stronger).
-      const aScore =
-        a.rssiDbm !== undefined ? a.rssiDbm : a.rssiAgc !== undefined ? -a.rssiAgc : -999;
-      const bScore =
-        b.rssiDbm !== undefined ? b.rssiDbm : b.rssiAgc !== undefined ? -b.rssiAgc : -999;
-      if (bScore !== aScore) return bScore - aScore;
-      return a.deviceId - b.deviceId;
-    });
+    .sort(compareDiscoveredAntDevices);
 
   const appPmId = ant.powerMeterDevice?.deviceId ?? null;
   const isPmLinkedToRoller = Boolean(

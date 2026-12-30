@@ -27,8 +27,12 @@ export interface DiscoveredAntDevice {
   lastSeenMs: number;
   /** Signed signal strength in dBm (ANT RSSI measurement type 0x20; higher = stronger). */
   rssiDbm?: number;
-  /** Receiver AGC gain reading (ANT RSSI measurement type 0x10, e.g. ANTUSB-m; lower gain = stronger/closer signal). */
+  /** Receiver AGC gain reading (ANT RSSI measurement type 0x10, e.g. ANTUSB-m; raw debug only, not reliable for proximity). */
   rssiAgc?: number;
+  /** Rolling broadcast packet reception rate in Hz (computed during active scan). */
+  packetRateHz?: number;
+  /** Rolling link quality percentage 0..100 derived from packetRateHz vs expected ~4 Hz rate. */
+  linkQualityPct?: number;
 }
 
 /**

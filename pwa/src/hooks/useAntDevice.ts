@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AntEventCode } from '../ant/framer';
 import {
+  AntRxHistoryEntry,
+  PRR_WINDOW_MS,
+  computePacketLinkQuality,
+} from '../ant/signalQuality';
+import {
   AntSessionRecorder,
   PacketRecordContext,
   RecordingMode,
@@ -700,6 +705,7 @@ export function useAntDevice() {
   const scanningRef = useRef(false);
   const logPausedRef = useRef(false);
   const recorderRef = useRef<AntSessionRecorder>(new AntSessionRecorder());
+  const rxHistoryRef = useRef<Map<string, AntRxHistoryEntry>>(new Map());
 
   const [webUsbSupported] = useState(() => isWebUsbSupported());
   const [fileSystemSaveSupported] = useState(() => isFileSystemSaveSupported());
@@ -820,6 +826,39 @@ export function useAntDevice() {
 
   useEffect(() => {
     scanningRef.current = scanning;
+  }, [scanning]);
+
+  // Periodically refresh rolling PRR link quality while scanning so quiet devices decay.
+  useEffect(() => {
+    if (!scanning) return;
+    const id = window.setInterval(() => {
+      const nowMs = Date.now();
+      const cutoffMs = nowMs - PRR_WINDOW_MS;
+      setDiscovered((prev) => {
+        if (prev.length === 0) return prev;
+        let changed = false;
+        const next = prev.map((d) => {
+          const entry = rxHistoryRef.current.get(`${d.deviceId}-${d.deviceType}`);
+          if (!entry) return d;
+          entry.timestampsMs = entry.timestampsMs.filter((t) => t >= cutoffMs);
+          const lq = computePacketLinkQuality(entry, nowMs);
+          if (
+            lq?.packetRateHz === d.packetRateHz &&
+            lq?.linkQualityPct === d.linkQualityPct
+          ) {
+            return d;
+          }
+          changed = true;
+          return {
+            ...d,
+            packetRateHz: lq?.packetRateHz,
+            linkQualityPct: lq?.linkQualityPct,
+          };
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
   }, [scanning]);
 
   useEffect(() => {
@@ -1045,11 +1084,33 @@ export function useAntDevice() {
   const handlePage = useCallback(
     (data: Uint8Array, extended?: DiscoveredAntDevice, channel = ANT_CHANNEL_TRAINER) => {
       if (extended) {
+        const key = `${extended.deviceId}-${extended.deviceType}`;
+        const nowMs = extended.lastSeenMs;
+        const cutoffMs = nowMs - PRR_WINDOW_MS;
+        let entry = rxHistoryRef.current.get(key);
+        if (!entry) {
+          entry = { firstSeenMs: nowMs, timestampsMs: [nowMs] };
+          rxHistoryRef.current.set(key, entry);
+        } else {
+          entry.timestampsMs = entry.timestampsMs.filter((t) => t >= cutoffMs);
+          entry.timestampsMs.push(nowMs);
+        }
+        const linkQuality = computePacketLinkQuality(entry, nowMs);
+
         setDiscovered((prev) => {
           const idx = prev.findIndex(
             (d) => d.deviceId === extended.deviceId && d.deviceType === extended.deviceType,
           );
-          if (idx === -1) return [...prev, extended];
+          if (idx === -1) {
+            return [
+              ...prev,
+              {
+                ...extended,
+                packetRateHz: linkQuality?.packetRateHz,
+                linkQualityPct: linkQuality?.linkQualityPct,
+              },
+            ];
+          }
           const existing = prev[idx];
           let rssiDbm = existing.rssiDbm;
           if (extended.rssiDbm !== undefined) {
@@ -1066,7 +1127,13 @@ export function useAntDevice() {
                 : extended.rssiAgc;
           }
           const copy = [...prev];
-          copy[idx] = { ...extended, rssiDbm, rssiAgc };
+          copy[idx] = {
+            ...extended,
+            rssiDbm,
+            rssiAgc,
+            packetRateHz: linkQuality?.packetRateHz,
+            linkQualityPct: linkQuality?.linkQualityPct,
+          };
           return copy;
         });
         return;
@@ -1484,6 +1551,7 @@ export function useAntDevice() {
       setStickConnected(false);
       setScanning(false);
       scanningRef.current = false;
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       activeDeviceRef.current = null;
       setActiveDevice(null);
@@ -1585,6 +1653,7 @@ export function useAntDevice() {
       setStickConnected(true);
       setStickName(stick.productName);
       clearRollerData();
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       await stick.startScan();
       scanningRef.current = true;
@@ -1610,6 +1679,7 @@ export function useAntDevice() {
       setStickConnected(false);
       setScanning(false);
       scanningRef.current = false;
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       activeDeviceRef.current = null;
       setActiveDevice(null);
@@ -1663,6 +1733,7 @@ export function useAntDevice() {
       pmCadenceSourcePageRef.current = null;
       setPowerMeterTelemetry(null);
       clearRollerData();
+      rxHistoryRef.current.clear();
       setDiscovered([]);
       await stick.startScan();
       scanningRef.current = true;
