@@ -1,40 +1,43 @@
-# Master Plan: Inside Ride e-Motion Eddy-Current Power & Resistance Model Revamp
+# Master Plan: Inside Ride e-Motion
 
-**Current Milestone:** **Phase 13 (13A / 13B / 13C, `v2.6.1`)** complete — next up: **Phase 18** / **Phase 14**  
 **Target Components:** `pwa/` (Data Collection & Calibration Lab), `cli/` (`irt_cli` + `irt_cli.model`), nRF51 Firmware (`firmware/emotion/`, `firmware/bootloader/`)  
 **nRF51 SoftDevice:** S310 v2.0.1 (FWID `0x005D`, nRF51 SDK 7.2) — staying pinned; only S310 v3.0.0 (EOL) exists newer with no critical fixes justifying the OTA/SDK-migration risk ([SoftDevice Update Assessment](research/nrf51-softdevice-s310-update-assessment.md))
-
----
-
-## Objective
-
-Replace the legacy Inside Ride e-Motion firmware power/resistance model (linear-in-speed with negative y-intercept, two interpolated 3rd-order polynomials in servo position, Cardano cubic root solver, additive gap offset bug, no rotational inertia, and no thermal compensation) with a **simpler, physically grounded, and empirically validated model**:
-
-$$\begin{aligned}
-P_{\text{base}}(v) &= \bigl(K_{\text{drag}}\, v^2 + F_{\text{rr}}\bigr)\, v \\
-P_{\text{mag}}(x, v, T) &= k_{\text{gap}} \cdot A(x) \cdot \frac{v^2}{\bigl(v_{\text{pk}}(T)^2 + v^2\bigr)^\alpha} \\
-P_{\text{accel}}(v_k, v_{k-1}, \Delta t) &= \frac{1}{2}\, M_{\text{eff}}\, \frac{v_k^2 - v_{k-1}^2}{\Delta t} \\
-P_{\text{total}} &= \max\!\Bigl(0,\; P_{\text{base}}(v_k) + P_{\text{mag}}(x, v_k, T) + P_{\text{accel}}\Bigr)
-\end{aligned}$$
-
-With 1-state virtual drum thermal tracking (validated in Phase 2 & 2B):
-
-$$\frac{d(\Delta T)}{dt} = \frac{P_{\text{mag}} - (h_0 + h_1 v)\,\Delta T}{C_{\text{drum}}}, \qquad v_{\text{pk}}(T) = v_{\text{pk},0}\,\bigl(1 + \alpha_{\text{Al}}\,\Delta T\bigr)$$
 
 ---
 
 ## Phase Progress Tracker
 
 > Completed and irrelevant phases are periodically swept into [archived_plans.md](archived_plans.md).
+>
+> **Why Phase 19 & Phase 20 are interleaved:** Phase 19B (`0xF8` RTC1 flywheel tick ring + `0xF9` MMA8652FC Y-axis FIFO) and Phase 19D (standing/surge gate & conditional `P_surge`) are tightly coupled to Phase 20 (ERG ↔ PM convergence, diagnostics, digital twin, RLS `θ`, fast flywheel inner loop). Building `0xF8`/`0xF9` and `0xF6`/`0xF7` once feeds both standing-loss gating and fast ERG control without duplicate work.
+
+### Critical Path — Power Accuracy & Ride Feel
+
+| Done | Phase | Target | Status | Plan Document | Key Outcome / Gate |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| `[ ]` | **Phase 20.0 + 20.4a** — Baseline Rides & Offline Replay | Rider · `irt_cli` | 🚀 **Start now (no FW code)** | [phase-20-erg-pm-convergence.md](phases/phase-20-erg-pm-convergence.md) | Log `v2.9.6` baseline rides (ANT mode + PM recorded) and run offline model replay / A0 baseline metrics in `irt_cli` |
+| `[ ]` | **Phase 20.1 + 20.2 + 19D-Fast** — ERG Diagnostics (`0xF6`/`0xF7`), EMA Standing Freeze Gate & PWA Logging | `irt_firmware` · `irt_pwa` | 🚀 **Next build (low risk)** | [phase-20](phases/phase-20-erg-pm-convergence.md) · [phase-19](phases/phase-19-cycling-dynamics-and-standing-loss.md) | Diag pages `0xF6`/`0xF7` (`~16 B` RAM, `~300–500 B` flash, `0` `__aeabi_d*`), bundled zero-hardware `16 B` EMA `(d2v)^2` standing freeze gate (`0xF7` byte 6 `bit4 = standing_freeze`) eliminating the 16–25 s post-standing ERG undershoot with live observability, PWA metadata/quick-markers (`Seated`/`Standing`/`Seated Grind`/`Shift`/`Cadence`/`Sprint`/`Note`), and `erg_characterization` workout |
+| `[ ]` | **Phase 20.4b (A2–A9)** — Correction Model & Lag Gates (H2–H9) | `irt_cli` | 📝 Planned *(after 20.2)* | [phase-20-erg-pm-convergence.md](phases/phase-20-erg-pm-convergence.md) | Run A2–A9 (`τ`, BIC model selection, `θ` stability, RLS replay, thermal, hysteresis, `v_now`) — **unblocks Phase 20.6 (`RLS θ`) without waiting for `0xF8`/`0xF9`** |
+| `[ ]` | **Phase 19B + 20.3** — Opt-In Raw Capture (`0xF8`/`0xF9`) | `irt_firmware` · `irt_pwa` | 📝 Planned *(after 20.2; parallel w/ 20.4b A2–A9)* | [phase-19](phases/phase-19-cycling-dynamics-and-standing-loss.md) · [phase-20](phases/phase-20-erg-pm-convergence.md) | Opt-in BLE Admin (`0xF0:0x67:0x25`, `max_len = 20`) raw streams: `0xF8` 48–64 entry RTC1 tick ring (drained in `main()`, saturating 24-bit delta) + `0xF9` MMA8652FC **50 Hz `F_READ=1`** (`CTRL_REG1 = 0xA3`, `F_SETUP = 0x50`, X-axis on `IRT_REV_2A1_H`, stack-allocated I2C/TX buffer, `CTRL_REG4 = 0x00`, non-fatal TWI). Cumulative RAM through `19B + 20.3`: `~142–174 B` (`~562–594 B` free); `~21–24 notify/s` drop-on-full. *(19A PWA gear estimator already shipped.)* |
+| `[ ]` | **Phase 19D + 20.4b (A1/A10/A11)** — Standing Accel Separator, `P_surge` & Ripple PSD (H1) | `irt_cli` | 📝 Planned *(after 19B + 20.3)* | [phase-19](phases/phase-19-cycling-dynamics-and-standing-loss.md) · [phase-20](phases/phase-20-erg-pm-convergence.md) | Offline CLI standing/grind separator (`a_surge,rms` + `rms(d2v)`), conditional `P_surge(a_surge,rms)` validation ([Dec 30 Report](research/dec30-v292-validation-2s-vs-3s-and-standing-loss.md)), plus A1/A10/A11 (decides H1 stroke-sync vs fixed window for Phase 20.7) |
+| `[ ]` | **Phase 20.5** — Digital Twin / Controller Simulator | `irt_cli` | 📝 Planned *(parallel after 20.4a)* | [phase-20-erg-pm-convergence.md](phases/phase-20-erg-pm-convergence.md) | Offline controller tuning and regression simulation before risking on-bike rides (depends only on `20.4a`, runs in parallel with `20.1–20.4b` and `19B`) |
+| `[ ]` | **Phase 20.6 (+ 19D Accel Upgrade)** — Structured RLS `θ` & Persistence | `irt_firmware` | 📝 Planned *(after 20.4b H3/H5 pass)* | [phase-20](phases/phase-20-erg-pm-convergence.md) · [phase-19](phases/phase-19-cycling-dynamics-and-standing-loss.md) | Replace RAM-only scalar `m_pm_offset_watts` with persisted per-PM `θ` (stack-buffered multi-PM flash I/O + `~40 B` active `θ`/`P[6]`, `+ v_now` fix, gated by `19D-Fast` EMA standing gate; optionally upgrade gate with `19D` accel / `P_surge` after `19D` offline validation). Post-`20.6`/`20.7` RAM gate: `≥ 500 B` free |
+| `[ ]` | **Phase 20.7 + 20.8** — Fast 4 Hz Flywheel Inner Loop & Release Verification | `irt_firmware` · `irt_pwa` · `irt_cli` | 📝 Planned *(after 20.4b H1 + 20.5 + 20.6)* | [phase-20-erg-pm-convergence.md](phases/phase-20-erg-pm-convergence.md) | Fast flywheel inner loop (stroke-sync averaging gated on H1), acceptance verification (T5 settle ≤ 3 s, 3 s RMSE ≤ 4 W, ≥ 80% within ±5 W), and PWA ERG-quality view ([Research](research/erg-pm-model-convergence.md)) |
+
+### Supporting / Parallel Tracks
 
 | Done | Phase | Target Version | Status | Plan Document | Key Outcome / Gate |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| `[ ]` | **Phase 12 (Future)** — Hosted Calibration Analysis API | TBD | 💡 Idea | [phase-12-hosted-calibration-api.md](phases/phase-12-hosted-calibration-api.md) | Wrap `irt-cli[analysis]` (`irt_cli.model`, formerly `python/model_v2/`) as a REST API (e.g., Cloud Run) callable from the PWA |
+| `[ ]` | **Phase 12 (In progress)** — Hosted Calibration Analysis API | TBD | 🚧 In progress | [phase-12-hosted-calibration-api.md](phases/phase-12-hosted-calibration-api.md) | Wrap `irt-cli[analysis]` (`irt_cli.model`, formerly `python/model_v2/`) as a REST API (e.g., Cloud Run) callable from the PWA |
 | `[ ]` | **Phase 14** — Single-Source Docs, Deep-Linking & Mono-Repo CI | Post-`v2.1.4` | 📝 Planned | [phase-14-single-source-docs-and-ci.md](phases/phase-14-single-source-docs-and-ci.md) | Extract `docs/reference/{settings,model_params}.json`, `scripts/gen-docs.mjs` → `docs/settings-reference.md`, PWA `#settings`/`#model` deep links, doc links, `.github/workflows/ci.yml`, and web-sized hardware photos *(promoted from Phase 7)* |
-| `[ ]` | **Phase 19 (Optional)** — Cycling Dynamics & Gear Insights | `irt_pwa` (19A); FW later | 💡 Idea *(nice-to-have)* | [phase-19-optional-cycling-dynamics-enhancements.md](phases/phase-19-optional-cycling-dynamics-enhancements.md) | Ranked by usefulness × ease: **19A** PWA-only real gear ratio / gear ID / shift & time-in-gear stats (speed × crank cadence, self-calibrated `C_wheel`, ~1 s shift latency) recommended first; later 19B opt-in accel + flywheel-tick capture stream → 19C roller stability score, 19D seated/standing, 19E pedal smoothness (PCB floats with frame ✅); 19F shift feed-forward dropped in favor of a future flywheel-only fast-ERG loop; prerequisite: external cadence source (BLE PM; optional CSC `0x1816`); Zwift virtual shifting out of scope ([Research](research/cycling-dynamics-and-gear-detection.md)) |
-| `[ ]` | **Phase 20** — ERG ↔ Power-Meter Model Convergence & Fast Flywheel ERG | `irt_firmware` · `irt_pwa` · `irt_cli` | 📝 Planned *(20.0 ride logging starts now — no code)* | [phase-20-erg-pm-convergence.md](phases/phase-20-erg-pm-convergence.md) | Bold goal: PM reading on the ERG target as fast/close as rider stochasticity allows. Flywheel = fast sensor, PM = slow truth tuning a persisted per-PM θ (replaces the RAM-only scalar `m_pm_offset_watts`, which can't fit the zone-dependent bias). P0: log `v2.9.0` baseline rides (ANT mode + PM recorded) + offline replay/baseline (`irt_cli`); P1: PWA metadata + `erg_characterization` workout, FW diag pages `0xF6`/`0xF7`, per-tick flywheel capture (shared with 19B), hypothesis analyses H1–H11; P2: digital twin + structured RLS θ; P3: fast 4 Hz flywheel inner loop (stroke-sync averaging gated on H1). Targets: T5 settle ≤ 3 s, 3 s RMSE ≤ 4 W, ≥ 80% within ±5 W ([Research](research/erg-pm-model-convergence.md)) |
-| `[ ]` | **Phase 21** — Raspberry Pi 1 Model B HIL Ride-Replay Rig (Optical Ticks + Synced ANT+ PM) | `irt_cli` (`hil`) · Bench Pi 1B | 📝 Planned | [phase-21-pi1b-hil-ride-replay.md](phases/phase-21-pi1b-hil-ride-replay.md) | Headless Pi 1B (`armhf`, rev-independent 26-pin `GPIO 17`/`18`) running **Python 3 + `pigpiod` DMA + `openant`** (chosen over Go: DMA & ANT+ stick crystal already handle real-time pacing, reuses `irt_cli` & `openant`). Replays `.jsonl` (ANT/BLE) & `.csv` logs in sync: open-drain `PIN_FLYWHEEL` ticks (`Schottky` diode, double-buffered `wave_chain`) + single-stick dual-channel ANT+ (Ch 0 TX Bike Power `0x0B` @ `4.00 Hz` + optional Ch 1 RX FE-C `0x11`) + optional `PIN_SERVO_SIGNAL` PWM capture (`±1–5 µs`); zero firmware changes ([Assessment](research/flywheel-tick-hil-simulator-assessment.md)) |
-| `[ ]` | **Phase 23 (Deferred Research)** — `C3` Skin-Effect Eddy-Current Kernel (`α = 0.75`, `sqrtf`) | `irt_firmware` · `irt_pwa` · `irt_cli` | 💡 Deferred *(evaluate with Phase 20)* | [Phase 13D §5](research/phase-13d-small-mag-dec29-validation-and-refit.md#5-cross-dataset-k_drag--0015728-refit-c1-shipped-in-v292-vs-future-c3) | Optional future upgrade from Pure Smythe `α = 1.0` (`C1`) to `v^1.5` skin-effect `α = 0.75` (`sqrtf`): lowered 6-session small-magnet RMSE `4.23 → 3.91 W` (`4.46 → 3.96 W` Mag-ON) and flattened the `7–11 mph` low-speed climb residual from `-6.5 W` to `±0.5 W`; deferred to keep `v2.9.2+` low-risk until evaluated alongside Phase 20 and cross-checked on large magnets |
+| `[ ]` | **Phase 21** — Raspberry Pi 1 Model B HIL Ride-Replay Rig (Optical Ticks + Synced ANT+ PM) | `irt_cli` (`hil`) · Bench Pi 1B | 📝 Planned | [phase-21-pi1b-hil-ride-replay.md](phases/phase-21-pi1b-hil-ride-replay.md) | Headless Pi 1B (`armhf`, rev-independent 26-pin `GPIO 17`/`18`) running **Python 3 + `pigpiod` DMA + `openant`**. Replays `.jsonl` (ANT/BLE) & `.csv` logs in sync: open-drain `PIN_FLYWHEEL` ticks + single-stick dual-channel ANT+ (Ch 0 TX Bike Power `0x0B` @ `4.00 Hz` + optional Ch 1 RX FE-C `0x11`) + optional `PIN_SERVO_SIGNAL` PWM capture; zero firmware changes ([Assessment](research/flywheel-tick-hil-simulator-assessment.md)) |
+
+### Optional / Deferred Research
+
+| Done | Phase | Target | Status | Plan Document | Key Outcome / Gate |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| `[ ]` | **Phase 19C / 19E (Optional)** — Roller Stability Score & Pedal Smoothness | `irt_pwa` (→ FW) | 💡 Future *(via 19B data)* | [phase-19-cycling-dynamics-and-standing-loss.md](phases/phase-19-cycling-dynamics-and-standing-loss.md) | Band-limited fore-aft surge RMS smoothness (**19C**) and intra-stroke power smoothness from `0xF8` (**19E**). *19F dropped (superseded by Phase 20.7).* |
+| `[ ]` | **Phase 23 (Deferred Research)** — `C3` Skin-Effect Eddy-Current Kernel (`α = 0.75`, `sqrtf`) | `irt_firmware` · `irt_pwa` · `irt_cli` | 💡 Deferred *(evaluate with Phase 20)* | [Phase 13D §5](research/phase-13d-small-mag-dec29-validation-and-refit.md#5-cross-dataset-k_drag--0015728-refit-c1-shipped-in-v292-vs-future-c3) | Optional future upgrade from Pure Smythe `α = 1.0` (`C1`) to `v^1.5` skin-effect `α = 0.75` (`sqrtf`): lowered 6-session small-magnet RMSE `4.23 → 3.91 W` (`4.46 → 3.96 W` Mag-ON) and flattened the `7–11 mph` low-speed climb residual from `-6.5 W` to `±0.5 W`; deferred until evaluated alongside Phase 20 and cross-checked on large magnets |
 
 ---
 

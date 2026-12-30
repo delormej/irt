@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-28  
 **Baseline:** Firmware `v2.8.0` (`.bin` `50,976 B`, `70,880 B` DFU headroom, `896 B` free RAM), PWA `irt_pwa` (BLE FTMS + secondary BLE CPS power meter)  
-**Status:** 💡 Research only — no code changes. Actionable work is staged in [Phase 19 — Optional Cycling Dynamics & Gear Insights](../phases/phase-19-optional-cycling-dynamics-enhancements.md).
+**Status:** 💡 Research only — no code changes. Actionable work is staged in [Phase 19 — Cycling Dynamics & Standing Loss Gating](../phases/phase-19-cycling-dynamics-and-standing-loss.md).
 
 ---
 

@@ -1,7 +1,7 @@
 # Dec 30 Ride Analysis — `v2.9.2` Validation, `2s` vs `3s` ERG, Crash Forensics & Out-of-the-Saddle Power Loss
 
 **Date:** 2026-12-30  
-**Firmware Tested:** `v2.9.2` (roller `#14927`, small 17×10 mm magnet, Quarq PM `#40894`); crashes addressed in `v2.9.3` (current release `v2.9.5`)  
+**Firmware Tested:** `v2.9.2` (roller `#14927`, small 17×10 mm magnet, Quarq PM `#40894`); crashes addressed in `v2.9.3` (current release `v2.9.6`)  
 **Logs (gitignored under `data/`):**
 - `data/CRASH-irt-ant-log-2026-12-30_09-16-45.jsonl` (`6.0 min`, `1,882` packets — Crash #1 at `t = 211.5 s`)
 - `data/irt-ant-log-2026-12-30_09-27-59.jsonl` (`104.0 min`, `44,704` packets — spin-downs, `18.2 min` unpaired `3s/3s` ERG, silent re-pair & `2s/2s` switch at `31.0 min`, Crash #2 at `47.2 min`, `47.1 min` post-reboot `2s/2s` PM-paired ERG, two long out-of-the-saddle blocks)
@@ -9,7 +9,7 @@
 
 **Related Plans & Research:**
 - [Phase 13D Small-Magnet Dec 29 Validation & Refit](phase-13d-small-mag-dec29-validation-and-refit.md)
-- [Phase 19 — Optional Cycling Dynamics & Gear Insights](../phases/phase-19-optional-cycling-dynamics-enhancements.md) ([Research](cycling-dynamics-and-gear-detection.md))
+- [Phase 19 — Cycling Dynamics, Raw Capture Stream & Standing Loss Gating](../phases/phase-19-cycling-dynamics-and-standing-loss.md) ([Research](cycling-dynamics-and-gear-detection.md))
 - [Phase 20 — ERG ↔ Power-Meter Model Convergence](../phases/phase-20-erg-pm-convergence.md) ([Research](erg-pm-model-convergence.md))
 
 ---
