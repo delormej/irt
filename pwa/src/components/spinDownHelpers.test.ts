@@ -18,6 +18,7 @@ import {
   formatSpinDownSpeed,
   formatWarmupEta,
   getCoastDescriptionPrefix,
+  hasStaleVPk0Mismatch,
   inferSpinDownV2FromTargetTimeMs,
   resolveSpinDownParams,
 } from './SpinDownCalibrationCard';
@@ -45,6 +46,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1140)).toBe(true);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1380)).toBe(true);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1630)).toBe(true);
+    expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1670)).toBe(true);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1725)).toBe(true);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1726)).toBe(false);
     expect(inferSpinDownV2FromTargetTimeMs('mag_on', 1830)).toBe(false);
@@ -101,7 +103,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     ).toEqual({
       isSpinDownV2: true,
       targetSpeedMps: 12.07,
-      targetSpinDownMs: 1630,
+      targetSpinDownMs: 1670,
       coastStopSpeedMps: 4.0,
     });
     expect(
@@ -159,7 +161,7 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     ).toEqual({
       isSpinDownV2: true,
       targetSpeedMps: 12.07,
-      targetSpinDownMs: 1630,
+      targetSpinDownMs: 1670,
       coastStopSpeedMps: 4.0,
     });
 
@@ -358,21 +360,21 @@ describe('SpinDownCalibrationCard pure helpers', () => {
   it('computes warmup countdown ETA, progress percentage, and handles stopped/complete states', () => {
     const start = computeWarmupCountdown(0, 6.7056); // 15.0 mph
     expect(start.progressPct).toBe(0);
-    expect(start.remainingTicks).toBe(35_000);
-    expect(start.remainingMeters).toBeCloseTo(2012.5, 0);
-    expect(start.etaSeconds).toBeCloseTo(300.1, 0);
-    expect(formatWarmupEta(start.etaSeconds)).toBe('5:01');
+    expect(start.remainingTicks).toBe(70_000);
+    expect(start.remainingMeters).toBeCloseTo(4025.0, 0);
+    expect(start.etaSeconds).toBeCloseTo(600.2, 0);
+    expect(formatWarmupEta(start.etaSeconds)).toBe('10:01');
 
-    const mid = computeWarmupCountdown(17_500, 8.9408); // 20.0 mph, halfway
+    const mid = computeWarmupCountdown(35_000, 8.9408); // 20.0 mph, halfway
     expect(mid.progressPct).toBe(50);
-    expect(mid.etaSeconds).toBeCloseTo(112.5, 0);
-    expect(formatWarmupEta(mid.etaSeconds)).toBe('1:53');
+    expect(mid.etaSeconds).toBeCloseTo(225.1, 0);
+    expect(formatWarmupEta(mid.etaSeconds)).toBe('3:46');
 
     const stopped = computeWarmupCountdown(10_000, 0.4);
     expect(stopped.etaSeconds).toBeNull();
     expect(formatWarmupEta(stopped.etaSeconds)).toBe('—');
 
-    const done = computeWarmupCountdown(40_000, 0);
+    const done = computeWarmupCountdown(75_000, 0);
     expect(done.progressPct).toBe(100);
     expect(done.remainingTicks).toBe(0);
     expect(done.etaSeconds).toBe(0);
@@ -647,12 +649,138 @@ describe('SpinDownCalibrationCard pure helpers', () => {
     expect(legacyCoastMagOn).toContain('7.2 kph');
   });
 
-  it('documents updated Phase 16 / 13C Mag-ON hint times in SettingsReferenceCard', () => {
+  it('documents updated Phase 16 / 13C / v2.9.2 Mag-ON hint times in SettingsReferenceCard', () => {
     const magnetRef = SETTINGS_REFERENCE.find((entry) => entry.id === 'magnet_type');
     expect(magnetRef).toBeDefined();
     expect(magnetRef!.description).toContain('Mag-ON hint 1140 ms');
-    expect(magnetRef!.description).toContain('Mag-ON hint 1630 ms');
+    expect(magnetRef!.description).toContain('v_pk0 = 9.790 m/s, Mag-ON hint 1670 ms');
     expect(magnetRef!.description).not.toContain('1830 ms');
     expect(magnetRef!.description).not.toContain('2230 ms');
+  });
+
+  it('detects stale flash v_pk0 mismatch across small, large, and missing values', () => {
+    // Null / undefined v_pk0 never triggers mismatch
+    expect(hasStaleVPk0Mismatch(null)).toEqual({
+      mismatch: false,
+      expectedVPk0: 7.195,
+      actualVPk0: null,
+    });
+    expect(
+      hasStaleVPk0Mismatch(
+        { gapOffset: 0, kGap: 1.0, uninitialized: true, magnetType: 'small' },
+        'small',
+      ),
+    ).toEqual({
+      mismatch: false,
+      expectedVPk0: 9.79,
+      actualVPk0: null,
+    });
+
+    // Matching values (exact and within ±0.05 m/s tolerance)
+    expect(
+      hasStaleVPk0Mismatch(
+        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 9.79 },
+        'small',
+      ),
+    ).toEqual({
+      mismatch: false,
+      expectedVPk0: 9.79,
+      actualVPk0: 9.79,
+    });
+    expect(
+      hasStaleVPk0Mismatch({
+        gapOffset: 0,
+        kGap: 1.0,
+        uninitialized: false,
+        magnetType: 'large',
+        vPk0Mps: 7.24,
+      }),
+    ).toEqual({
+      mismatch: false,
+      expectedVPk0: 7.195,
+      actualVPk0: 7.24,
+    });
+
+    // Stale small magnet flash v_pk0 (e.g. 8.458 m/s or old 9.377 m/s)
+    expect(
+      hasStaleVPk0Mismatch(
+        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 8.458 },
+        'small',
+      ),
+    ).toEqual({
+      mismatch: true,
+      expectedVPk0: 9.79,
+      actualVPk0: 8.458,
+    });
+
+    // Large magnet mismatch (uses explicit magnetType override when provided)
+    expect(
+      hasStaleVPk0Mismatch(
+        { gapOffset: 0, kGap: 1.0, uninitialized: false, magnetType: 'small', vPk0Mps: 9.79 },
+        'large',
+      ),
+    ).toEqual({
+      mismatch: true,
+      expectedVPk0: 7.195,
+      actualVPk0: 9.79,
+    });
+  });
+
+  it('renders ~10 min warmup copy and v_pk0 mismatch alert when flash v_pk0 is stale', () => {
+    const baseProps = {
+      connected: true,
+      busy: false,
+      speedUnit: 'mph' as const,
+      warmupTicks: 0,
+      fecSettings: null,
+      previousRr: null,
+      previousKGap: null,
+      skipWarmup: false,
+      stage: 'idle' as const,
+      activeMode: null,
+      progress: null,
+      response: null,
+      refreshingSettings: false,
+      onSpeedUnitChange: vi.fn(),
+      onStartMagOff: vi.fn(async () => {}),
+      onStartMagOnKGap: vi.fn(async () => {}),
+      onAbort: vi.fn(async () => {}),
+      onClearResult: vi.fn(),
+    };
+
+    const staleHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        magnetType: 'small',
+        fecMagCal: {
+          gapOffset: 0,
+          kGap: 1.0,
+          uninitialized: false,
+          magnetType: 'small',
+          vPk0Mps: 8.458,
+        },
+      }),
+    );
+    expect(staleHtml).toContain('~10 min');
+    expect(staleHtml).toContain('Warm up (~10 min)');
+    expect(staleHtml).toContain(
+      'Flash v_pk0 (8.458 m/s) does not match expected 9.790 m/s for Small (17 mm)',
+    );
+    expect(staleHtml).toContain('update firmware to v2.9.2+ or re-select Magnet Type');
+
+    const okHtml = renderToStaticMarkup(
+      createElement(SpinDownCalibrationCard, {
+        ...baseProps,
+        magnetType: 'small',
+        fecMagCal: {
+          gapOffset: 0,
+          kGap: 1.0,
+          uninitialized: false,
+          magnetType: 'small',
+          vPk0Mps: 9.79,
+        },
+      }),
+    );
+    expect(okHtml).not.toContain('Flash v_pk0');
   });
 });

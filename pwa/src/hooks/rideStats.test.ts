@@ -165,4 +165,55 @@ describe('RideStatsAccumulator', () => {
     expect(samples[0].powerW).toBe(25);
     expect(samples[samples.length - 1].powerW).toBe(MAX_RIDE_SAMPLES + 24);
   });
+
+  it('tracks external power meter rolling averages, max, and samples separately from roller power', () => {
+    const acc = new RideStatsAccumulator();
+    const base = 200_000;
+
+    // First 2s: roller only (no PM connected yet)
+    acc.push({ nowMs: base, instantPowerW: 150, speedMps: 8 });
+    acc.push({ nowMs: base + 1000, instantPowerW: 160, speedMps: 8 });
+    expect(acc.getStats().pmPowerAvg3s).toBeNull();
+    expect(acc.getStats().pmPowerAvg10s).toBeNull();
+    expect(acc.getStats().pmPowerAvg30s).toBeNull();
+    expect(acc.getStats().pmMaxPowerW).toBeNull();
+    expect(acc.getSamples()[0].pmPowerW).toBeNull();
+
+    // Next 3s: PM connected, reporting higher power than roller
+    acc.push({ nowMs: base + 2000, instantPowerW: 180, pmPowerW: 200, speedMps: 8 });
+    acc.push({ nowMs: base + 3000, instantPowerW: 180, pmPowerW: 210, speedMps: 8 });
+    acc.push({ nowMs: base + 4000, instantPowerW: 180, pmPowerW: 220, speedMps: 8 });
+
+    const stats = acc.getStats();
+    expect(stats.powerAvg3s).toBe(175); // roller: [160, 180, 180, 180] = 700/4 = 175
+    expect(stats.maxPowerW).toBe(180);
+    expect(stats.pmPowerAvg3s).toBe(210); // pm: [200, 210, 220] = 630/3 = 210
+    expect(stats.pmPowerAvg10s).toBe(210);
+    expect(stats.pmPowerAvg30s).toBe(210);
+    expect(stats.pmMaxPowerW).toBe(220);
+    expect(acc.getSamples()[4].pmPowerW).toBe(220);
+
+    // Zero watts coasting from connected PM is recorded as 0, not null
+    acc.push({ nowMs: base + 5000, instantPowerW: 100, pmPowerW: 0, speedMps: 7 });
+    expect(acc.getSamples()[5].pmPowerW).toBe(0);
+    expect(acc.getStats().pmMaxPowerW).toBe(220);
+    expect(acc.getStats().pmPowerAvg3s).toBe(158); // [200, 210, 220, 0] = 630/4 = 157.5 -> 158
+  });
+
+  it('prefers pmPowerAvg3s over roller powerAvg3s for ERG on-target adherence when PM is present', () => {
+    const acc = new RideStatsAccumulator();
+    const t0 = 300_000;
+
+    // Target 200 W => tolerance ±10 W (190..210 W)
+    // Roller reports 150 W (off target), PM reports 200 W (on target)
+    acc.push({ nowMs: t0, instantPowerW: 150, pmPowerW: 200, mode: 'erg', target: 200 });
+    acc.push({ nowMs: t0 + 1000, instantPowerW: 150, pmPowerW: 205, mode: 'erg', target: 200 });
+    // PM missing at t+2s -> falls back to roller power (150 W, off target)
+    acc.push({ nowMs: t0 + 2000, instantPowerW: 150, mode: 'erg', target: 200 });
+    // Roller missing but PM present -> still counts using PM power (200 W, on target)
+    acc.push({ nowMs: t0 + 3000, pmPowerW: 200, mode: 'erg', target: 200 });
+
+    expect(acc.getStats().ergSamplesTotal).toBe(4);
+    expect(acc.getStats().ergSamplesOnTarget).toBe(3);
+  });
 });

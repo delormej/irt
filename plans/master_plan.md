@@ -64,7 +64,7 @@ $$\frac{d(\Delta T)}{dt} = \frac{P_{\text{mag}} - (h_0 + h_1 v)\,\Delta T}{C_{\t
 - **Effective rotational inertia:** `ROLLER_INERTIA_KG = 11.2f` kg (fixed hardware constant)
 - **Eddy-current curve (Pure Smythe `α = 1.0`):**
   - **Large (30 mm):** `v_pk0 = 7.195` m/s (`16.09 mph`), 33-point monotonic `uint16_t` LUT `MAG_LUT_A10[33]` (`800..1600`, step `25`, `5997..0` ×10), Mag-ON `1100` target `1140 ms`
-  - **Small (17×10 mm, `v2.6.1`):** `v_pk0 = 9.377` m/s (`20.98 mph`), 33-point monotonic `uint16_t` LUT `MAG_LUT_SMALL_A10[33]` (`800..1600`, step `25`, `4902..0` ×10, zero inner-rim droop to `800`), Mag-ON `1100` target `1630 ms`
+  - **Small (17×10 mm, `v2.9.2`):** `v_pk0 = 9.790` m/s (`21.90 mph`), 33-point monotonic `uint16_t` LUT `MAG_LUT_SMALL_A10[33]` (`800..1600`, step `25`, `5245..0` ×10, zero inner-rim droop to `800`), Mag-ON `1100` target `1670 ms`
 - **Per-unit calibration:** Multiplicative `k_gap` (default `1.00`) paired with mechanical `servo_offset` (`ACTUAL_SERVO_POS`)
 - **Virtual drum thermal ODE:** `C_drum = 2383.0f` J/K, `h0 = 1.14f` W/K, `h1 = 0.504f` W/(K·m/s), `alpha_Al = 0.0040f` /K
 
@@ -97,6 +97,7 @@ To avoid duplicating calibration/settings documentation and interactive model lo
   - [Phase 5 On-Bike Verification Ride Report (`v2.0.2`)](research/v2-0-2-verification-ride-report.md)
   - [Phase 13B Pre-Sweep Small-Magnet Ride Analysis (`v2.4.0`)](research/phase-13b-small-mag-ride-analysis.md)
   - [Phase 13B Small-Magnet Sweep Analysis (`v2.6.0`)](research/phase-13b-small-mag-sweep-analysis.md)
+  - [Phase 13D Small-Magnet Dec 29 Validation & Refit (`v2.9.2`)](research/phase-13d-small-mag-dec29-validation-and-refit.md)
   - [Cycling Dynamics, Gear Detection & Shift Signals (Phase 19 research)](research/cycling-dynamics-and-gear-detection.md)
   - [ERG ↔ Power-Meter Model Convergence (Phase 20 research)](research/erg-pm-model-convergence.md)
   - [Flywheel Tick HIL Simulator Assessment (Phase 21 research)](research/flywheel-tick-hil-simulator-assessment.md)

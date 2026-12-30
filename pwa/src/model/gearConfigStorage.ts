@@ -67,7 +67,7 @@ export interface GearCsvSample {
   gearRatio: number | null;
   gearFront: number | null;
   gearRear: number | null;
-  shiftEvent: 'front' | 'rear' | null;
+  shiftEvent: 'front' | 'rear' | 'ring_swap' | null;
 }
 
 export function buildGearRideCsv(samples: readonly GearCsvSample[]): string {

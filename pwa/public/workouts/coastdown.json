@@ -3,7 +3,7 @@
   "id": "coastdown",
   "name": "Coastdowns (Base Curve & Inertia)",
   "shortName": "Coastdowns",
-  "description": "5 min Mag-OFF tire warm-up, then 3× spin-up to ≥25 mph & coast to ≤8 mph with magnet parked (2000), then 2× with magnet at 1100.",
+  "description": "10 min Mag-OFF tire warm-up, then 3× spin-up to ≥25 mph & coast to ≤8 mph with magnet parked (2000), then 2× with magnet at 1100.",
   "purpose": "Measures base drag/rolling resistance P_base(v) and effective rotational mass M_eff.",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "repeat": 3,

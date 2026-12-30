@@ -141,7 +141,7 @@ export function buildMagOffSpinDownPayload(skipWarmup = false): {
 
 /**
  * Infer spin-down calibration mode from an ANT+ FE-C Page 0x02 target spin-down time.
- * Separates all Mag-ON targets (1140 / 1380 / 1630 ms on v2.6.0+, 1830 / 2230 ms on v2.1.1–v2.5.1,
+ * Separates all Mag-ON targets (1140 / 1380 / 1630 / 1670 ms on v2.6.0+, 1830 / 2230 ms on v2.1.1–v2.5.1,
  * 2360 ms on v2.1.0) from all Mag-OFF targets (4250 ms on v2.6.0+, 5720 ms on <= v2.5.1)
  * with >= 640 ms margin on both sides.
  */
@@ -496,7 +496,7 @@ export function planSettingsBackupRestore(
  * (`CALIBRATION_WARMUP_TICKS`, `CALIBRATION_WARMUP_DECAY_PER_TICK` at 4 Hz,
  * `CALIBRATION_FLYWHEEL_TICKS_PER_M`).
  */
-export const CALIBRATION_WARMUP_TICKS = 35_000;
+export const CALIBRATION_WARMUP_TICKS = 70_000;
 export const CALIBRATION_WARMUP_DECAY_PER_SEC = 29 * 4; // 116 ticks/s idle cool-down
 export const CALIBRATION_FLYWHEEL_TICKS_PER_M = 17.391304;
 
@@ -1074,14 +1074,18 @@ export function useAntDevice() {
   const recordRidePoint = useCallback((now: number) => {
     const t = latestTelemetryRef.current;
     const ex = latestExtraRef.current;
-    const pmCadence =
-      pmConnectionStateRef.current === 'connected'
-        ? pmLatestTelemetryRef.current?.cadenceRpm
-        : undefined;
+    const pmConnected = pmConnectionStateRef.current === 'connected';
+    const pmCadence = pmConnected
+      ? pmLatestTelemetryRef.current?.cadenceRpm
+      : undefined;
+    const pmPowerW = pmConnected
+      ? pmLatestTelemetryRef.current?.instantPowerW
+      : undefined;
 
     const update = rideStatsAccRef.current.push({
       nowMs: now,
       instantPowerW: t.instantPowerW,
+      pmPowerW,
       speedMps: t.speedMps,
       cadenceRpm: pmCadence ?? t.cadenceRpm ?? null,
       servoPos: ex?.servoPosition ?? null,

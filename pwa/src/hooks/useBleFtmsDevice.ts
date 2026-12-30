@@ -661,6 +661,8 @@ export function useBleFtmsDevice() {
   const readingCalRef = useRef(false);
   const latestTelemetryRef = useRef<TrainerTelemetry>({});
   const externalPowerMeterRef = useRef<DeviceRef | null>(null);
+  const externalPowerMeterPowerRef = useRef<number | undefined>(undefined);
+  const externalPowerMeterCadenceRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     logPausedRef.current = logPaused;
@@ -884,8 +886,9 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: data.speedMps,
-      cadenceRpm: data.cadenceRpm ?? null,
+      cadenceRpm: externalPowerMeterCadenceRef.current ?? data.cadenceRpm ?? null,
       servoPos: latestExtraRef.current?.servoPosition ?? null,
       target: ergTargetWRef.current ?? latestExtraRef.current?.target ?? null,
       mode: trainerModeRef.current,
@@ -910,8 +913,9 @@ export function useBleFtmsDevice() {
     const update = rideStatsAccRef.current.push({
       nowMs: Date.now(),
       instantPowerW: data.instantPowerW,
+      pmPowerW: externalPowerMeterPowerRef.current,
       speedMps: nextTelemetry.speedMps,
-      cadenceRpm: null,
+      cadenceRpm: externalPowerMeterCadenceRef.current ?? null,
       servoPos: null,
       target: null,
       mode: null,
@@ -1351,6 +1355,14 @@ export function useBleFtmsDevice() {
       }
     },
     [emitMetaIfActive],
+  );
+
+  const setExternalPowerMeterPower = useCallback(
+    (powerW: number | undefined, cadenceRpm?: number | undefined) => {
+      externalPowerMeterPowerRef.current = powerW;
+      externalPowerMeterCadenceRef.current = cadenceRpm;
+    },
+    [],
   );
 
   const connect = useCallback(async () => {
@@ -2330,6 +2342,7 @@ export function useBleFtmsDevice() {
     getSessionMetadata,
     recordExternalBleEvent,
     setExternalPowerMeter,
+    setExternalPowerMeterPower,
     statusMessage,
     error,
     busy,

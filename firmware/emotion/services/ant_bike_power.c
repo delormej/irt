@@ -106,6 +106,14 @@ typedef struct
 	uint16_t		timestamp_128;
 } power_event_t;
 
+typedef enum
+{
+	BP_CH_STATE_IDLE = 0u,		// Channel unassigned / closed
+	BP_CH_STATE_ASSIGNED,		// Channel assigned & configured, ready for ant_bp_rx_start()
+	BP_CH_STATE_OPEN,			// Channel open (searching or tracking)
+	BP_CH_STATE_CLOSING			// sd_ant_channel_close() issued; awaiting EVENT_CHANNEL_CLOSED
+} bp_ch_state_e;
+
 /**@brief Maintain a buffer of events.
  *
  */
@@ -114,6 +122,10 @@ static event_fifo_t m_power_only_fifo;
 static uint16_t m_ctf_last_rx_128 = 0u;
 static uint16_t m_ant_power_meter_id = 0; // tracks when a power meter is connected.
 static uint8_t m_last_power_page[8] = { 0xFF }; // buffer for holding last power message received.
+static uint8_t m_ch_state = BP_CH_STATE_IDLE;
+static bool m_pending_reopen = false;
+static bool m_pending_start = false;
+static uint16_t m_pending_device_id = 0u;
 
 /**@brief	Clears the buffer holding the last power message.
  * 
@@ -123,6 +135,18 @@ static void resetLastPowerPage()
 	memset(m_last_power_page, 0xFF, 
 		sizeof(uint8_t) * sizeof(m_last_power_page));
 }
+
+static void bp_reset_rx_data(void)
+{
+	m_ant_power_meter_id = 0u;
+	resetLastPowerPage();
+	ctf_clear();
+	m_ctf_last_rx_128 = 0u;
+	ant_bp_avg_power_reset();
+}
+
+static uint32_t bp_channel_configure(uint16_t device_id);
+static uint32_t bp_channel_open_now(void);
 
 /**@brief Parses ant data page to combine bits for power in watts.
  *
@@ -287,28 +311,79 @@ void ant_bp_rx_handle(ant_evt_t * p_ant_evt)
 	{
 		case EVENT_RX_SEARCH_TIMEOUT:
 		case EVENT_RX_FAIL_GO_TO_SEARCH:
+			if (m_ch_state != BP_CH_STATE_OPEN)
+			{
+				break;
+			}
 			// Timed out looking for a power meter.
-			m_ant_power_meter_id = 0;
-			m_on_bp_power_data(BP_MSG_DEVICE_SEARCH_TIME_OUT, 0); 
+			bp_reset_rx_data();
+			if (m_on_bp_power_data != NULL)
+			{
+				m_on_bp_power_data(BP_MSG_DEVICE_SEARCH_TIME_OUT, 0);
+			}
 			BP_LOG("[BP] SEARCH TIMEOUT!\r\n");
-			resetLastPowerPage();
-			ctf_clear();
-			m_ctf_last_rx_128 = 0u;
-			ant_bp_avg_power_reset();
 			break;
 
 		case EVENT_CHANNEL_CLOSED:
-			// Channel was closed.
-			// Make a callback here which sets irt_context_t.power_meter_paired = false;
-			m_ant_power_meter_id = 0;
-			m_on_bp_power_data(BP_MSG_DEVICE_CLOSED, 0); 
+		{
+			uint8_t hw_status = STATUS_ASSIGNED_CHANNEL;
+			if (m_ch_state == BP_CH_STATE_OPEN &&
+				sd_ant_channel_status_get(ANT_BP_RX_CHANNEL, &hw_status) == NRF_SUCCESS &&
+				(hw_status == STATUS_SEARCHING_CHANNEL || hw_status == STATUS_TRACKING_CHANNEL))
+			{
+				// Stale queued EVENT_CHANNEL_CLOSED from a prior session; new channel is actively open.
+				break;
+			}
+
+			bool should_reopen = m_pending_reopen;
+			bool should_start  = m_pending_start;
+			uint16_t reopen_id = m_pending_device_id;
+
+			m_pending_reopen = false;
+			m_pending_start = false;
+			m_pending_device_id = 0u;
+
+			bp_reset_rx_data();
 			BP_LOG("[BP] CHANNEL CLOSED!\r\n");
-			ctf_clear();
-			m_ctf_last_rx_128 = 0u;
-			ant_bp_avg_power_reset();
+
+			if (should_reopen)
+			{
+				// Channel is now STATUS_ASSIGNED_CHANNEL; reconfigure and reopen for the queued PM ID.
+				m_ch_state = BP_CH_STATE_ASSIGNED;
+				uint32_t err = bp_channel_configure(reopen_id);
+				if (err == NRF_SUCCESS && should_start)
+				{
+					err = bp_channel_open_now();
+				}
+				if (err != NRF_SUCCESS)
+				{
+					m_ch_state = BP_CH_STATE_IDLE;
+					(void)sd_ant_channel_unassign(ANT_BP_RX_CHANNEL);
+					if (m_on_bp_power_data != NULL)
+					{
+						m_on_bp_power_data(BP_MSG_DEVICE_CLOSED, 0);
+					}
+				}
+			}
+			else
+			{
+				m_ch_state = BP_CH_STATE_IDLE;
+				(void)sd_ant_channel_unassign(ANT_BP_RX_CHANNEL);
+				if (m_on_bp_power_data != NULL)
+				{
+					m_on_bp_power_data(BP_MSG_DEVICE_CLOSED, 0);
+				}
+			}
 			break;
+		}
 
 		case EVENT_RX:
+			// Drop any queued RX frames arriving after a close was requested or while idle.
+			if (m_ch_state != BP_CH_STATE_OPEN)
+			{
+				break;
+			}
+
 			// If this is the first message, grab the power meter Id.
 			if (m_ant_power_meter_id == 0) 
 			{
@@ -354,44 +429,64 @@ void ant_bp_rx_handle(ant_evt_t * p_ant_evt)
 }
 
 /**@brief	Close & unassign if the channel is open or in use.
+ *          S310 closes open ANT channels asynchronously; unassign happens on EVENT_CHANNEL_CLOSED.
  *
  */
 uint32_t ant_bp_rx_close()
 {
-	uint8_t status;
+	uint8_t status = STATUS_UNASSIGNED_CHANNEL;
 	uint32_t err;
 	
-	// Reset power meter id state.
-	m_ant_power_meter_id = 0;
-	ctf_clear();
-	m_ctf_last_rx_128 = 0u;
-	ant_bp_avg_power_reset();
+	// Cancel any deferred reopen and clear stale power meter state immediately.
+	m_pending_reopen = false;
+	m_pending_start = false;
+	m_pending_device_id = 0u;
+	bp_reset_rx_data();
 
 	err = sd_ant_channel_status_get(ANT_BP_RX_CHANNEL, &status);
-	// throw a real exception here if this fails because it shouldn't.
-	APP_ERROR_CHECK(err);
+	if (err != NRF_SUCCESS)
+	{
+		BP_LOG("[BP] Error getting bp channel status: %lu\r\n", (unsigned long)err);
+		return err;
+	}
 
 	switch (status)
 	{
 		case STATUS_SEARCHING_CHANNEL:
 		case STATUS_TRACKING_CHANNEL:
-			BP_LOG("[BP] Closing previously opened bp channel.\r\n");
-			err = sd_ant_channel_close(ANT_BP_RX_CHANNEL);
-			if (err != NRF_SUCCESS) 
+			if (m_ch_state != BP_CH_STATE_CLOSING)
 			{
-				// Disregard any error, but log it here.  By recalling this method
-				// it should change state. The case to protect against is infinite
-				// recursion.  ANT should eventually change state out of search/track
-				// at which point it would no longer fall into this case.
-
-				BP_LOG("[BP] Error attempt to close previously opened bp channel.%i\r\n",
-					err);
+				BP_LOG("[BP] Closing previously opened bp channel (status=%u).\r\n", status);
+				err = sd_ant_channel_close(ANT_BP_RX_CHANNEL);
+				if (err == NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE)
+				{
+					// Channel may have closed asynchronously right before sd_ant_channel_close().
+					if (sd_ant_channel_status_get(ANT_BP_RX_CHANNEL, &status) == NRF_SUCCESS)
+					{
+						if (status == STATUS_ASSIGNED_CHANNEL)
+						{
+							(void)sd_ant_channel_unassign(ANT_BP_RX_CHANNEL);
+							m_ch_state = BP_CH_STATE_IDLE;
+							return NRF_SUCCESS;
+						}
+						if (status == STATUS_UNASSIGNED_CHANNEL)
+						{
+							m_ch_state = BP_CH_STATE_IDLE;
+							return NRF_SUCCESS;
+						}
+					}
+					BP_LOG("[BP] Close returned WRONG_STATE with status=%u\r\n", status);
+					return err;
+				}
+				else if (err != NRF_SUCCESS)
+				{
+					BP_LOG("[BP] Error closing previously opened bp channel: %lu\r\n",
+						(unsigned long)err);
+					return err;
+				}
 			}
-			// Recursively call this function to further unassign or try again.
-			return ant_bp_rx_close();
-
-			// TODO: Guard against indefinite recursion, i.e. max 4 calls? 
-			// TODO: Decrement a recursion counter here? 
+			// Wait asynchronously for EVENT_CHANNEL_CLOSED; never recurse or busy-wait.
+			m_ch_state = BP_CH_STATE_CLOSING;
 			break;
 			
 		case STATUS_ASSIGNED_CHANNEL:
@@ -399,24 +494,110 @@ uint32_t ant_bp_rx_close()
 			err = sd_ant_channel_unassign(ANT_BP_RX_CHANNEL);
 			if (err != NRF_SUCCESS) 
 			{
-				BP_LOG("[BP] Error unassigning previously used bp channel: %i.\r\n",
-					err);
+				BP_LOG("[BP] Error unassigning previously used bp channel: %lu.\r\n",
+					(unsigned long)err);
 				return err;
 			}
+			m_ch_state = BP_CH_STATE_IDLE;
 			break;
 
 		case STATUS_UNASSIGNED_CHANNEL:
-			// Do nothing.
+			m_ch_state = BP_CH_STATE_IDLE;
 			break;
 
 		default:
 			// do nothing if the channel status is not one of the above states.
-			BP_LOG("[BP] Unexpected channel state: %i.\r\n", status);	
+			BP_LOG("[BP] Unexpected channel state: %u.\r\n", status);	
+			m_ch_state = BP_CH_STATE_IDLE;
 			break;
 	}
 
 	// If we got this far, it was a success.
 	return NRF_SUCCESS;
+}
+
+static uint32_t bp_channel_configure(uint16_t device_id)
+{
+	uint8_t status = STATUS_UNASSIGNED_CHANNEL;
+	uint32_t err_code = sd_ant_channel_status_get(ANT_BP_RX_CHANNEL, &status);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	if (status == STATUS_UNASSIGNED_CHANNEL)
+	{
+		err_code = sd_ant_channel_assign(ANT_BP_RX_CHANNEL,
+		                                 ANT_BP_CHANNEL_TYPE,
+		                                 ANTPLUS_NETWORK_NUMBER,
+		                                 ANT_BP_EXT_ASSIGN);
+		if (err_code != NRF_SUCCESS)
+		{
+			return err_code;
+		}
+	}
+	else if (status != STATUS_ASSIGNED_CHANNEL)
+	{
+		return NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE;
+	}
+
+	err_code = sd_ant_channel_id_set(ANT_BP_RX_CHANNEL,
+	                                 device_id,
+	                                 ANT_BP_DEVICE_TYPE,
+	                                 ANT_BP_TRANS_TYPE);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	#define LOW_PRI_SEARCH_TIMEOUT         	0xFE	// 2.5s * 254 = ~10.6 minutes cooperative LP search
+	#define HI_PRI_SEARCH_TIMEOUT 			0x00	// Disabled: avoids 7.5s exclusive RX blackout of BLE adv
+
+	// Search cooperatively at low priority so BLE advertising and ANT+ FE-C stay uninterrupted.
+	err_code = sd_ant_channel_low_priority_rx_search_timeout_set(ANT_BP_RX_CHANNEL, LOW_PRI_SEARCH_TIMEOUT);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	err_code = sd_ant_channel_rx_search_timeout_set(ANT_BP_RX_CHANNEL, HI_PRI_SEARCH_TIMEOUT);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	err_code = sd_ant_channel_radio_freq_set(ANT_BP_RX_CHANNEL, ANTPLUS_RF_FREQ);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	err_code = sd_ant_channel_period_set(ANT_BP_RX_CHANNEL, ANT_BP_MSG_PERIOD);
+	if (err_code != NRF_SUCCESS)
+	{
+		return err_code;
+	}
+
+	m_ch_state = BP_CH_STATE_ASSIGNED;
+	BP_LOG("[BP] Attempting to open Bike Power channel with ANT device id: %i\r\n",
+		device_id);
+
+	return NRF_SUCCESS;
+}
+
+static uint32_t bp_channel_open_now(void)
+{
+	uint32_t err_code = sd_ant_channel_open(ANT_BP_RX_CHANNEL);
+	if (err_code == NRF_SUCCESS)
+	{
+		m_ch_state = BP_CH_STATE_OPEN;
+		ant_bp_avg_power_reset();
+	}
+	else
+	{
+		BP_LOG("[BP] Error opening bp channel: %lu\r\n", (unsigned long)err_code);
+	}
+	return err_code;
 }
 
 /**@brief Initialize the module with callback and power meter device id to search for.
@@ -430,57 +611,24 @@ uint32_t ant_bp_rx_init(bp_evt_handler_t on_bp_power_data, uint16_t device_id)
     m_on_bp_power_data = on_bp_power_data;
     
 	// Because this function can be called multiple times with new power meter connections,
-	// unassign any previous use.
-	ant_bp_rx_close();
-
-    err_code = sd_ant_channel_assign(ANT_BP_RX_CHANNEL,
-                                     ANT_BP_CHANNEL_TYPE,
-                                     ANTPLUS_NETWORK_NUMBER,
-                                     ANT_BP_EXT_ASSIGN);
-    
+	// close any previous use first (asynchronously if currently open).
+	err_code = ant_bp_rx_close();
 	if (err_code != NRF_SUCCESS)
 	{
-		// If in the wrong state, just exit.
-		// NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE
 		return err_code;
 	}
 
-    err_code = sd_ant_channel_id_set(ANT_BP_RX_CHANNEL,
-                                     device_id,
-                                     ANT_BP_DEVICE_TYPE,
-                                     ANT_BP_TRANS_TYPE);
-	
-	if (err_code != NRF_SUCCESS)
+	if (m_ch_state == BP_CH_STATE_CLOSING)
 	{
-		// If in the wrong state, just exit.
-		// NRF_ANT_ERROR_CHANNEL_IN_WRONG_STATE
-		return err_code;
+		// Defer reconfiguration/open until S310 delivers EVENT_CHANNEL_CLOSED.
+		m_pending_reopen = true;
+		m_pending_start = false;
+		m_pending_device_id = device_id;
+		BP_LOG("[BP] Deferring Bike Power init for ANT device id: %u\r\n", device_id);
+		return NRF_SUCCESS;
 	}
-    
-	//
-	// Errors in these two methods indicate invalid params, so throw exception as 
-	// we shouldn't see these conditions.
-	//
-	#define LOW_PRI_SEARCH_TIMEOUT         	0xFE	// 2.5s * 254 = ~10.6 minutes cooperative LP search
-	#define HI_PRI_SEARCH_TIMEOUT 			0x00	// Disabled: avoids 7.5s exclusive RX blackout of BLE adv
 
-	// Search cooperatively at low priority so BLE advertising and ANT+ FE-C stay uninterrupted.
-    err_code = sd_ant_channel_low_priority_rx_search_timeout_set(ANT_BP_RX_CHANNEL, LOW_PRI_SEARCH_TIMEOUT);
-    APP_ERROR_CHECK(err_code);
-
-    err_code = sd_ant_channel_rx_search_timeout_set(ANT_BP_RX_CHANNEL, HI_PRI_SEARCH_TIMEOUT);
-    APP_ERROR_CHECK(err_code);
-
-    err_code = sd_ant_channel_radio_freq_set(ANT_BP_RX_CHANNEL, ANTPLUS_RF_FREQ);
-    APP_ERROR_CHECK(err_code);
-    
-    err_code = sd_ant_channel_period_set(ANT_BP_RX_CHANNEL, ANT_BP_MSG_PERIOD);
-    APP_ERROR_CHECK(err_code);
-
-	BP_LOG("[BP] Attempting to open Bike Power channel with ANT device id: %i\r\n",
-		device_id);
-
-	return NRF_SUCCESS;
+	return bp_channel_configure(device_id);
 }
 
 /**@brief Opens the channel and begins to search.
@@ -488,10 +636,23 @@ uint32_t ant_bp_rx_init(bp_evt_handler_t on_bp_power_data, uint16_t device_id)
  */
 void ant_bp_rx_start(void)
 {
-    uint32_t err_code = sd_ant_channel_open(ANT_BP_RX_CHANNEL);
-    APP_ERROR_CHECK(err_code);
+	if (m_ch_state == BP_CH_STATE_CLOSING)
+	{
+		if (m_pending_reopen)
+		{
+			m_pending_start = true;
+			ant_bp_avg_power_reset();
+		}
+		return;
+	}
 
-	ant_bp_avg_power_reset();
+	if (m_ch_state != BP_CH_STATE_ASSIGNED)
+	{
+		BP_LOG("[BP] Ignoring ant_bp_rx_start in state %u\r\n", (unsigned)m_ch_state);
+		return;
+	}
+
+	(void)bp_channel_open_now();
 }
 
 void ant_bp_avg_power_reset()

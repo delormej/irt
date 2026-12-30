@@ -355,8 +355,8 @@ static void test_magnet_encode_page_f5(CuTest* tc)
     magnet_encode_page_f5(&f, NAN, page);
     assert_page_bytes(tc, page, gv4);
 
-    // GV-5: Small 17x10 mm magnet (gap_offset=0, version=2, v_pk0=9.377 -> 0x24A1, drum_delta_t=0.0, magnet_type=1).
-    static const uint8_t gv5[8] = { 0xF5u, 0x00u, 0x00u, 0x02u, 0xA1u, 0x24u, 0x00u, 0x01u };
+    // GV-5: Small 17x10 mm magnet (gap_offset=0, version=2, v_pk0=9.790 -> 0x263E, drum_delta_t=0.0, magnet_type=1).
+    static const uint8_t gv5[8] = { 0xF5u, 0x00u, 0x00u, 0x02u, 0x3Eu, 0x26u, 0x00u, 0x01u };
     f = magnet_get_default_factors();
     f.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
     f.v_pk0 = MAG_SMALL_V_PK0_MPS;
@@ -466,6 +466,16 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
         CuAssertDblEquals(tc, expected_sf, eddy_speed_factor(7.0f, 0.0f), 1e-5);
     }
 
+    // Stale flash v_pk0 (e.g. 8.458f from an older build) is ignored by eddy_speed_factor() for large magnet.
+    {
+        f = magnet_get_default_factors();
+        f.magnet_type = (uint8_t)MAG_TYPE_LARGE_30MM;
+        f.v_pk0 = 8.458f;
+        magnet_init(&f);
+        float expected_large_sf = (7.0f * 7.0f) / (MAG_V_PK0_MPS * MAG_V_PK0_MPS + 7.0f * 7.0f);
+        CuAssertDblEquals(tc, expected_large_sf, eddy_speed_factor(7.0f, 0.0f), 1e-5);
+    }
+
     // MAG_TYPE_SMALL_17MM selects MAG_SPEC_SMALL.
     f = magnet_get_default_factors();
     f.magnet_type = (uint8_t)MAG_TYPE_SMALL_17MM;
@@ -475,14 +485,14 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
 
     CuAssertIntEquals(tc, (int)MAG_TYPE_SMALL_17MM, (int)magnet_type_get());
     CuAssertIntEquals(tc, 800, (int)magnet_max_resistance_pos());
-    CuAssertIntEquals(tc, 1630, (int)magnet_target_time_mag_on_ms());
+    CuAssertIntEquals(tc, 1670, (int)magnet_target_time_mag_on_ms());
 
-    // Flat saturation below 800 at 490.2 W; exact LUT anchors; 0.0 W >= 1600.
+    // Flat saturation below 800 at 524.5 W; exact LUT anchors; 0.0 W >= 1600.
     for (uint16_t pos = 700u; pos <= MAG_SMALL_MAX_RES_POS; pos++)
     {
-        CuAssertDblEquals(tc, 490.2, eddy_a_of_x(pos), 1e-4);
+        CuAssertDblEquals(tc, 524.5, eddy_a_of_x(pos), 1e-4);
     }
-    CuAssertDblEquals(tc, 252.0, eddy_a_of_x(1100u), 1e-4);
+    CuAssertDblEquals(tc, 252.6, eddy_a_of_x(1100u), 1e-4);
     CuAssertDblEquals(tc, 1.0, eddy_a_of_x(1575u), 1e-4);
     CuAssertDblEquals(tc, 0.0, eddy_a_of_x(MAGNET_POSITION_MIN_RESISTANCE), 1e-6);
     CuAssertDblEquals(tc, 0.0, eddy_a_of_x(MAGNET_POSITION_OFF), 1e-6);
@@ -496,8 +506,8 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
         prev = curr;
     }
 
-    // eddy_speed_factor() falls back to MAG_SMALL_V_PK0_MPS (9.377) on NaN/<=1.0f/Inf.
-    const float bad_vpk[] = { NAN, 0.0f, 1.0f, INFINITY };
+    // eddy_speed_factor() always uses compiled MAG_SMALL_V_PK0_MPS (9.790), ignoring NaN/<=1.0f/Inf/stale flash v_pk0.
+    const float bad_vpk[] = { NAN, 0.0f, 1.0f, INFINITY, 8.458f };
     const float expected_small_sf = (8.0f * 8.0f) / (MAG_SMALL_V_PK0_MPS * MAG_SMALL_V_PK0_MPS + 8.0f * 8.0f);
     for (size_t i = 0; i < sizeof(bad_vpk) / sizeof(bad_vpk[0]); i++)
     {
@@ -520,7 +530,7 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
             uint16_t pos = magnet_position(v, w, &target);
             if (x == MAG_SMALL_MAX_RES_POS && target == TARGET_SPEED_TOO_LOW)
             {
-                // At exact max_res_pos (4902.0), float32 (w / sf) * 10 can round up 1 ULP.
+                // At exact max_res_pos (5245.0), float32 (w / sf) * 10 can round up 1 ULP.
                 CuAssertIntEquals(tc, MAG_SMALL_MAX_RES_POS, (int)pos);
             }
             else
@@ -545,7 +555,7 @@ static void test_small_magnet_spec_and_lut(CuTest* tc)
     magnet_init(&f);
     CuAssertDblEquals(tc, w_base * 0.80f, magnet_watts(9.0f, 1100u), 1e-3);
 
-    // Thermal shift at delta_t = 25 C uses small v_pk0 (9.377).
+    // Thermal shift at delta_t = 25 C uses small v_pk0 (9.790).
     f.gap_offset = 0;
     magnet_init(&f);
     const float v_th = 7.5f;

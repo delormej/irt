@@ -3,7 +3,7 @@
   "id": "verification_ride",
   "name": "Phase 5.2 Mixed Verification Ride",
   "shortName": "Verification Ride",
-  "description": "Mixed verification ride: 5 min Mag-OFF tire warm-up, build & 8 mph check, sweet-spot intervals, ERG steps (150→220→275→140 W), 3× 30+ mph sprints with abrupt coastdowns, and thermal check.",
+  "description": "Mixed verification ride: 10 min Mag-OFF tire warm-up, build & 8 mph check, sweet-spot intervals, ERG steps (150→220→275→140 W), 3× 30+ mph sprints with abrupt coastdowns, and thermal check.",
   "purpose": "Verifies 6–35 mph power accuracy, sprint surge & 0 W coastdown drop, smooth ERG hold, thermal drift, and zero mid-ride faults.",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300
+      "durationSec": 600
     },
     {
       "id": "verify_warmup_build",

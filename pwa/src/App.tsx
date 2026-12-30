@@ -109,6 +109,7 @@ import {
   RideViewProps,
   SURFACE_PRESETS,
   formatRiderWindCoeff,
+  resolvePmPairedToRoller,
   resolveRideCadence,
   toggleAeroBikeWindCoeff,
 } from './components/RideView';
@@ -122,7 +123,10 @@ import { useGearEstimator } from './hooks/useGearEstimator';
 import { normalizeGearConfig } from './model/gearConfigStorage';
 import { ServoModelExplorerView } from './components/ServoModelExplorerView';
 import { SettingsReferenceModal } from './components/SettingsReferenceCard';
-import { SpinDownCalibrationCard } from './components/SpinDownCalibrationCard';
+import {
+  hasStaleVPk0Mismatch,
+  SpinDownCalibrationCard,
+} from './components/SpinDownCalibrationCard';
 import {
   BatteryChargingIcon,
   BikeIcon,
@@ -354,6 +358,31 @@ export function App() {
           gear_front: est.gearFront,
           gear_rear: est.gearRear,
           shift_event: est.shiftEvent,
+        });
+      }
+    },
+    onGearOverride: (override) => {
+      if (trainer.recording) {
+        trainer.recordMarker('gear_ring_swap', {
+          reason: override.reason,
+          previous_front: override.previousFront,
+          previous_rear: override.previousRear,
+          previous_label: override.previousLabel,
+          previous_ratio: Number(override.previousRatio.toFixed(4)),
+          gear_front: override.newFront,
+          gear_rear: override.newRear,
+          gear_label: override.newLabel,
+          gear_ratio: Number(override.newRatio.toFixed(4)),
+          raw_ratio: override.rawRatio !== null ? Number(override.rawRatio.toFixed(4)) : null,
+          calibrated_ratio:
+            override.calibratedRatio !== null ? Number(override.calibratedRatio.toFixed(4)) : null,
+          development_m:
+            override.developmentM !== null ? Number(override.developmentM.toFixed(3)) : null,
+          speed_mps: override.speedMps !== null ? Number(override.speedMps.toFixed(3)) : null,
+          cadence_rpm: override.cadenceRpm,
+          power_w: override.powerW,
+          scale_factor: Number(override.scaleFactor.toFixed(5)),
+          measured_wheel_circumference_mm: override.measuredWheelCircumferenceMm,
         });
       }
     },
@@ -1384,6 +1413,10 @@ export function App() {
     powerMeterConnectionState: trainer.powerMeterConnectionState,
     powerMeterTelemetry: trainer.powerMeterTelemetry,
     powerMeterLabel: isBleMode ? (blePm.deviceName ?? undefined) : undefined,
+    pmPairedToRoller: resolvePmPairedToRoller({
+      extraInfo: trainer.extraInfo,
+      isPmLinkedToRoller: !isBleMode && isPmLinkedToRoller,
+    }),
     busy: trainer.busy,
     screenAwake: wakeLock.active,
     extraInfo: trainer.extraInfo,
@@ -1459,6 +1492,7 @@ export function App() {
     gearEstimate: gear.gearEstimate,
     gearCanExportCsv: gear.csvSampleCount > 0,
     onExportGearCsv: gear.exportGearCsv,
+    onSwapGearRing: gear.swapFrontRing,
     cloudStreaming: cloud.isStreaming,
     cloudAnalysis: cloud.latestSnapshot,
     recording: trainer.recording,
@@ -3072,7 +3106,7 @@ export function App() {
                               Skip warmup (bench override)
                             </div>
                             <div className="md-cal-advanced-row-desc">
-                              Bypasses the ~5 min tire warmup requirement. Use only when rollers are
+                              Bypasses the ~10 min tire warmup requirement. Use only when rollers are
                               already warm or on a test bench.
                             </div>
                           </div>
@@ -4727,6 +4761,23 @@ export function App() {
                               {trainer.fecMagCal.vPk0Mps !== undefined
                                 ? ` · v_pk0 = ${trainer.fecMagCal.vPk0Mps.toFixed(3)} m/s`
                                 : ''}
+                              {(() => {
+                                const check = hasStaleVPk0Mismatch(
+                                  trainer.fecMagCal,
+                                  trainer.fecMagCal.magnetType,
+                                );
+                                return check.mismatch && check.actualVPk0 !== null ? (
+                                  <span
+                                    className="md-chip warn sm"
+                                    style={{ marginLeft: 8 }}
+                                    role="alert"
+                                    title={`Expected ${check.expectedVPk0.toFixed(3)} m/s — update firmware to v2.9.2+ or re-select Magnet Type`}
+                                  >
+                                    <WarningIcon size={13} /> v_pk0 mismatch (expected{' '}
+                                    {check.expectedVPk0.toFixed(3)} m/s)
+                                  </span>
+                                ) : null;
+                              })()}
                               {trainer.fecMagCal.version !== undefined
                                 ? ` · Eddy v${trainer.fecMagCal.version}`
                                 : ''}

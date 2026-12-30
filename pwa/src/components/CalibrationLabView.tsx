@@ -364,7 +364,10 @@ export function CalibrationLabView({
 
   const powerBandStatus = (() => {
     if (!currentStep || effectiveTargetPowerW === null) return null;
-    const liveWatts = telemetry.instantPowerW;
+    const liveWatts =
+      pmConnected && powerMeterTelemetry?.instantPowerW !== undefined
+        ? powerMeterTelemetry.instantPowerW
+        : telemetry.instantPowerW;
     if (liveWatts === undefined) return null;
     const tol = currentStep.powerToleranceW ?? 15;
     const low = effectiveTargetPowerW - tol;

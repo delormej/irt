@@ -43,6 +43,12 @@
   --md-ext-color-warning-container: #ffdea6;
   --md-ext-color-on-warning-container: #281800;
 
+  /* Custom Semantic: Cadence */
+  --md-ext-color-cadence: #b83b6e;
+  --md-ext-color-on-cadence: #ffffff;
+  --md-ext-color-cadence-container: #ffd8e4;
+  --md-ext-color-on-cadence-container: #3e001f;
+
   /* Surfaces (M3 Tonal Surface Hierarchy) */
   --md-sys-color-surface-dim: #d5dbdc;
   --md-sys-color-surface: #f5fafb;
@@ -109,6 +115,12 @@
   --md-ext-color-on-warning: #432c00;
   --md-ext-color-warning-container: #604100;
   --md-ext-color-on-warning-container: #ffdea6;
+
+  /* Custom Semantic: Cadence */
+  --md-ext-color-cadence: #f28bb2;
+  --md-ext-color-on-cadence: #5e1133;
+  --md-ext-color-cadence-container: #7c2649;
+  --md-ext-color-on-cadence-container: #ffd8e4;
 
   /* Surfaces (M3 Tonal Surface Hierarchy) */
   --md-sys-color-surface-dim: #0e1416;

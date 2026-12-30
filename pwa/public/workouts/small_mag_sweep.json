@@ -3,7 +3,7 @@
   "id": "small_mag_sweep",
   "name": "Phase 13B Small-Magnet (17×10 mm) Unclamped Sweep",
   "shortName": "13B Small Mag",
-  "description": "5 min Mag-OFF tire warm-up, 20 s Mag-OFF holds (10–25 mph), 3× Mag-OFF coastdowns, unhurried interleaved Mag-ON holds across 800..1500 (including 825 & 875 to pin x_peak) & 10–30 mph with speed-triggered Mag-OFF ramp-ups before every 20/25/30 mph block, and 2× Mag-ON 1100 coastdowns. IMPORTANT: Temporarily set magnet_type = LARGE_30MM before riding so 800–875 are not clamped to 900; switch back to SMALL_17MM afterward.",
+  "description": "10 min Mag-OFF tire warm-up, 20 s Mag-OFF holds (10–25 mph), 3× Mag-OFF coastdowns, unhurried interleaved Mag-ON holds across 800..1500 (including 825 & 875 to pin x_peak) & 10–30 mph with speed-triggered Mag-OFF ramp-ups before every 20/25/30 mph block, and 2× Mag-ON 1100 coastdowns. IMPORTANT: Temporarily set magnet_type = LARGE_30MM before riding so 800–875 are not clamped to 900; switch back to SMALL_17MM afterward.",
   "purpose": "Collects unclamped Phase 13B reference-PM data across 800..1500 to lock final MAG_LUT_SMALL_A10, x_peak, cold v_pk0, and Mag-ON spin-down time for the 17×10 mm magnet.",
   "defaults": {
     "standaloneRollerPm": true,
@@ -18,7 +18,7 @@
       "targetServo": 2000,
       "targetSpeedMph": 15,
       "speedToleranceMph": 2,
-      "durationSec": 300,
+      "durationSec": 600,
       "cues": [
         {
           "offsetSec": 1,

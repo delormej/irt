@@ -9,6 +9,7 @@ import {
 } from '../ant/irtProtocol';
 import { mpsToDisplaySpeed, SpeedUnit } from '../ant/speedUnits';
 import {
+  getMagnetSpec,
   LEGACY_MAG_LARGE_TARGET_TIME_MAG_ON_MS,
   LEGACY_MAG_SMALL_TARGET_TIME_MAG_ON_MS,
   MAG_LARGE_TARGET_TIME_MAG_ON_MS,
@@ -109,13 +110,33 @@ export interface ResolvedSpinDownParams {
  * Infer whether a live Page 0x02 target spin-down time corresponds to Phase 16 (4.0 m/s floor)
  * or legacy (2.0 m/s floor) firmware:
  *   - Mag-OFF: <= 4500 ms (4250 ms) => v2, else legacy (5720 ms)
- *   - Mag-ON:  <= 1725 ms (1140 / 1380 / 1630 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
+ *   - Mag-ON:  <= 1725 ms (1140 / 1380 / 1630 / 1670 ms) => v2, else legacy (1830 / 2230 / 2360 ms)
  */
 export function inferSpinDownV2FromTargetTimeMs(
   mode: SpinDownMode,
   targetSpinDownTimeMs: number,
 ): boolean {
   return mode === 'mag_on' ? targetSpinDownTimeMs <= 1725 : targetSpinDownTimeMs <= 4500;
+}
+
+/**
+ * Detect when the connected roller's reported `v_pk0` (Page 0xF5) disagrees with the
+ * expected cold peak-force speed for the active magnet type (tolerance ±0.05 m/s).
+ */
+export function hasStaleVPk0Mismatch(
+  fecMagCal: FecMagCal | null,
+  magnetType?: MagnetType,
+): { mismatch: boolean; expectedVPk0: number; actualVPk0: number | null } {
+  const effective: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
+  const expectedVPk0 = getMagnetSpec(effective).vPk0Mps;
+  if (fecMagCal?.vPk0Mps === undefined) {
+    return { mismatch: false, expectedVPk0, actualVPk0: null };
+  }
+  return {
+    mismatch: Math.abs(fecMagCal.vPk0Mps - expectedVPk0) > 0.05,
+    expectedVPk0,
+    actualVPk0: fecMagCal.vPk0Mps,
+  };
 }
 
 /**
@@ -429,6 +450,7 @@ export function SpinDownCalibrationCard({
   const effectiveAverageThree = averageThree && canAverageThree;
 
   const effectiveMagnetType: MagnetType = magnetType ?? fecMagCal?.magnetType ?? 'large';
+  const vPk0Check = hasStaleVPk0Mismatch(fecMagCal, effectiveMagnetType);
   const { isSpinDownV2, targetSpeedMps, targetSpinDownMs, coastStopSpeedMps } =
     resolveSpinDownParams({
       mode: effectiveMode,
@@ -860,6 +882,19 @@ export function SpinDownCalibrationCard({
         </div>
       )}
 
+      {vPk0Check.mismatch && vPk0Check.actualVPk0 !== null && (
+        <div className="md-banner warn" role="alert">
+          <span className="md-banner-icon">
+            <WarningIcon size={18} />
+          </span>
+          <span>
+            Flash v_pk0 ({vPk0Check.actualVPk0.toFixed(3)} m/s) does not match expected{' '}
+            {vPk0Check.expectedVPk0.toFixed(3)} m/s for {getMagnetSpec(effectiveMagnetType).label}{' '}
+            — update firmware to v2.9.2+ or re-select Magnet Type before calibrating.
+          </span>
+        </div>
+      )}
+
       {multiRunNotice && (
         <div className="md-banner info" role="status">
           <span className="md-banner-icon">
@@ -896,7 +931,7 @@ export function SpinDownCalibrationCard({
               </div>
               <p className="md-sd-mode-when">Run after changing tires, pressure, or season.</p>
               <div className="md-sd-mode-meta tabular">
-                <span>~5 min</span>
+                <span>~10 min</span>
                 {fecSettings && (
                   <>
                     <span>·</span>
@@ -938,7 +973,7 @@ export function SpinDownCalibrationCard({
               <div className="md-sd-mode-meta tabular">
                 {canSpinDownMagOn ? (
                   <>
-                    <span>~5 min</span>
+                    <span>~10 min</span>
                     <span>·</span>
                     <span>Run after Rolling Resistance</span>
                     {fecMagCal && (
@@ -973,7 +1008,7 @@ export function SpinDownCalibrationCard({
               <div className="md-sd-step-preview-item">
                 <span className="md-sd-step-num">1</span>
                 <div>
-                  <div className="md-sd-step-preview-title">Warm up (~5 min)</div>
+                  <div className="md-sd-step-preview-title">Warm up (~10 min)</div>
                   <div className="md-sd-step-preview-desc">
                     Pedal easy around {warmupSpeedLabel} until warm.
                   </div>
@@ -1293,7 +1328,7 @@ export function SpinDownCalibrationCard({
               </span>
               {hasDetailedTelemetry ? (
                 <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
-                  {speedUnit === 'mph' ? '1.25 mi total' : '2.01 km total'}
+                  {speedUnit === 'mph' ? '2.50 mi total' : '4.03 km total'}
                 </span>
               ) : targetWindowLabel ? (
                 <span className="tabular" style={{ fontSize: '0.78rem', fontWeight: 500 }}>
@@ -1313,7 +1348,7 @@ export function SpinDownCalibrationCard({
                   </>
                 ) : (
                   <>
-                    Pedal steadily (~5 min warmup around <strong>{warmupSpeedLabel}</strong>), then
+                    Pedal steadily (~10 min warmup around <strong>{warmupSpeedLabel}</strong>), then
                     build to <strong>{targetWindowLabel ?? targetSpeedLabel}</strong> until the
                     screen switches to <strong>STOP PEDALING &amp; COAST</strong>. Warmup tick count
                     and temperature require ANT+ USB or IRT Admin BLE.
