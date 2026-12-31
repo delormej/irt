@@ -163,6 +163,7 @@ describe('Phase 19B + 20.3 Raw Capture Stream (0xF0:0x67:0x25, 0xF8 ticks, 0xF9 
   it('suppresses error banner on ERR_UNSUPPORTED when setRawStream runs with { silent: true }', async () => {
     const onSuccess = vi.fn();
     const onError = vi.fn();
+    const onUnsupportedSilent = vi.fn();
 
     // Silent connect-time probe against older pre-19B firmware -> returns false, no onError, no throw
     const okSilent = await runBleSetRawStream({
@@ -173,11 +174,14 @@ describe('Phase 19B + 20.3 Raw Capture Stream (0xF0:0x67:0x25, 0xF8 ticks, 0xF9 
       },
       onSuccess,
       onError,
+      onUnsupported: onUnsupportedSilent,
     });
     expect(okSilent).toBe(false);
     expect(onSuccess).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
+    expect(onUnsupportedSilent).toHaveBeenCalledTimes(1);
 
+    const onUnsupportedExplicit = vi.fn();
     // Explicit non-silent toggle reports error and rejects
     await expect(
       runBleSetRawStream({
@@ -188,9 +192,11 @@ describe('Phase 19B + 20.3 Raw Capture Stream (0xF0:0x67:0x25, 0xF8 ticks, 0xF9 
         },
         onSuccess,
         onError,
+        onUnsupported: onUnsupportedExplicit,
       }),
     ).rejects.toThrow(/0x02/);
     expect(onError).toHaveBeenCalledTimes(1);
+    expect(onUnsupportedExplicit).toHaveBeenCalledTimes(1);
   });
 
   it('resets rawStreamConfig to { ticks: false, accel: false } when spin-down calibration becomes active', () => {

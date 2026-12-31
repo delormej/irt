@@ -35,6 +35,7 @@ import {
   encodeWheelCircumference,
   formatHexBytes,
   formatPowerMeterDeviceId,
+  hasRealPowerMeterSerial,
   formatShortUuid,
 } from './bleFtmsProtocol';
 
@@ -565,6 +566,16 @@ describe('bleFtmsProtocol — Generic FTMS Table 4.9, CPS 0x2A63, DIS 0x180A & F
     expect(formatPowerMeterDeviceId('dev-a')).toBeGreaterThan(0);
     expect(formatPowerMeterDeviceId('dev-a')).toBeLessThanOrEqual(0xffff);
     expect(formatPowerMeterDeviceId('dev-a')).not.toBe(formatPowerMeterDeviceId('dev-b'));
+
+    // Real DIS serial vs synthetic FNV-1a BLE hash detection
+    expect(hasRealPowerMeterSerial({ serialNumber: 40894 })).toBe(true);
+    expect(hasRealPowerMeterSerial({ serialNumber: 40894.5 })).toBe(false);
+    expect(hasRealPowerMeterSerial({ serialNumber: 0 })).toBe(false);
+    expect(hasRealPowerMeterSerial({ serialNumber: 0xffff })).toBe(false);
+    expect(hasRealPowerMeterSerial({ serialNumber: 0x10000 })).toBe(false);
+    expect(hasRealPowerMeterSerial({ serialNumber: 65537 })).toBe(false);
+    expect(hasRealPowerMeterSerial(null)).toBe(false);
+    expect(hasRealPowerMeterSerial(undefined)).toBe(false);
   });
 
   it('formats hex bytes and short UUIDs cleanly', () => {

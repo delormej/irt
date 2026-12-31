@@ -7,6 +7,7 @@ import {
   MIN_ANT_CHANNELS_FW,
   MIN_BLE_CPS_FW,
   RESISTANCE_MODE_LABELS,
+  RawStreamConfig,
   SERVO_CALIBRATION_PRESETS,
   SERVO_LIMITS,
   SETTING_ANT_ERG_DIAG_ENABLED,
@@ -34,10 +35,18 @@ import {
   saveAutoRecordEnabled,
 } from './ant/autoRecord';
 import {
+  createInitialAutoStreamAccelState,
+  evaluateAutoStreamAccelAction,
+  recordAutoStreamAccelManualToggle,
+  recordAutoStreamAccelPacket,
+  recordAutoStreamAccelUnsupported,
+} from './ant/rawStreamPolicy';
+import {
   RideMetadata,
   loadRideMetadata,
   mergeRideMetadataWithTelemetry,
   normalizeRideMetadata,
+  resolveLivePmAntId,
   saveRideMetadata,
 } from './ant/rideMetadata';
 import {
@@ -330,7 +339,7 @@ export function App() {
     transportMode: trainer.transportMode,
     isConnected: trainer.isConnected,
     recording: trainer.recording,
-    magnetType: trainer.fecMagCal?.magnetType === 'small' ? 'small' : 'large',
+    magnetType: trainer.fecMagCal?.magnetType,
     subscribeRawLogLine: trainer.subscribeRawLogLine,
     getSessionMetadata: trainer.getSessionMetadata,
   });
@@ -589,7 +598,7 @@ export function App() {
   const [recentStandingConfirmation, setRecentStandingConfirmation] =
     useState<StandingValidationMarkerDetails | null>(null);
   const standingToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoStreamAttemptedKeyRef = useRef<string | null>(null);
+  const autoStreamAccelStateRef = useRef(createInitialAutoStreamAccelState());
   const autoRecordStateRef = useRef(createInitialAutoRecordState(autoRecordEnabled));
   const rideStartDrumTempRef = useRef<number | null>(null);
   const prevTrainerConnectedForAutoRecRef = useRef<boolean>(false);
@@ -723,12 +732,12 @@ export function App() {
     powerAdjustSeconds: trainer.fecPowerAdjust?.adjustSeconds ?? null,
     powerAverageSeconds: trainer.fecPowerAdjust?.averageSeconds ?? null,
     smoothingSteps: trainer.fecPowerAdjust?.servoSmoothingSteps ?? null,
-    pmAntId:
-      trainer.fecPowerAdjust &&
-      trainer.fecPowerAdjust.powerMeterId > 0 &&
-      trainer.fecPowerAdjust.powerMeterId < 0xffff
-        ? trainer.fecPowerAdjust.powerMeterId
-        : trainer.powerMeterDevice?.deviceId ?? null,
+    pmAntId: resolveLivePmAntId({
+      fecPowerAdjustId: trainer.fecPowerAdjust?.powerMeterId ?? null,
+      powerMeterDeviceId: trainer.powerMeterDevice?.deviceId ?? null,
+      isBleMode,
+      powerMeterHasRealId: trainer.powerMeterHasRealId,
+    }),
     riderWeightKg: trainer.fecUserConfig?.userWeightKg ?? null,
   });
 
@@ -764,13 +773,104 @@ export function App() {
     dispatchAutoRecord({ type: 'toggle_changed', enabled });
   };
 
+  const isSpinDownActive =
+    trainer.spinDownStage !== 'idle' &&
+    trainer.spinDownStage !== 'passed' &&
+    trainer.spinDownStage !== 'failed';
+
+  const makeOnUnsupported = (capturedKey: string | null) => () => {
+    if (capturedKey !== null && autoStreamAccelStateRef.current.connectedKey === capturedKey) {
+      autoStreamAccelStateRef.current = recordAutoStreamAccelUnsupported(
+        autoStreamAccelStateRef.current,
+      );
+    }
+  };
+
+  const autoStreamContextRef = useRef({
+    isBleMode,
+    isBleConnected,
+    adminSupported: ble.adminSupported,
+    deviceKey: ble.deviceId ?? ble.deviceName ?? null,
+    autoStreamAccel,
+    rawStreamConfig: ble.rawStreamConfig,
+    speedMps: trainer.telemetry.speedMps ?? null,
+    calibrationActive: isSpinDownActive,
+    setRawStream: trainer.setRawStream,
+  });
+  autoStreamContextRef.current = {
+    isBleMode,
+    isBleConnected,
+    adminSupported: ble.adminSupported,
+    deviceKey: ble.deviceId ?? ble.deviceName ?? null,
+    autoStreamAccel,
+    rawStreamConfig: ble.rawStreamConfig,
+    speedMps: trainer.telemetry.speedMps ?? null,
+    calibrationActive: isSpinDownActive,
+    setRawStream: trainer.setRawStream,
+  };
+
+  const evaluateAutoStreamAccelRef = useRef<(nowMs: number) => void>(() => {});
+  evaluateAutoStreamAccelRef.current = (nowMs: number) => {
+    const ctx = autoStreamContextRef.current;
+    const decision = evaluateAutoStreamAccelAction(autoStreamAccelStateRef.current, {
+      isBleConnected: ctx.isBleMode && ctx.isBleConnected,
+      adminSupported: ctx.adminSupported,
+      deviceKey: ctx.deviceKey,
+      autoStreamAccel: ctx.autoStreamAccel,
+      rawStreamAccelConfig: ctx.rawStreamConfig.accel,
+      speedMps: ctx.speedMps,
+      calibrationActive: ctx.calibrationActive,
+      nowMs,
+    });
+    autoStreamAccelStateRef.current = decision.nextState;
+    if (decision.action === 'start_initial' || decision.action === 'restart_silent') {
+      const capturedKey = autoStreamAccelStateRef.current.connectedKey;
+      void ctx.setRawStream(
+        { ticks: ctx.rawStreamConfig.ticks, accel: true },
+        {
+          silent: true,
+          onUnsupported: makeOnUnsupported(capturedKey),
+        },
+      );
+    }
+  };
+
+  const handleManualSetRawStream = (next: RawStreamConfig) => {
+    if (next.accel !== trainer.rawStreamConfig.accel) {
+      autoStreamAccelStateRef.current = recordAutoStreamAccelManualToggle(
+        autoStreamAccelStateRef.current,
+        next.accel,
+        Date.now(),
+      );
+    }
+    const capturedKey = autoStreamAccelStateRef.current.connectedKey;
+    void trainer
+      .setRawStream(next, {
+        onUnsupported: makeOnUnsupported(capturedKey),
+      })
+      .catch(() => {});
+  };
+
   const handleAutoStreamAccelChange = (enabled: boolean) => {
     setAutoStreamAccel(enabled);
     saveAutoStreamAccel(enabled);
-    if (enabled && caps.canStreamRaw && trainer.isConnected && !trainer.rawStreamConfig.accel) {
-      void trainer
-        .setRawStream({ ticks: trainer.rawStreamConfig.ticks, accel: true })
-        .catch(() => {});
+    if (enabled && caps.canStreamRaw && trainer.isConnected) {
+      autoStreamAccelStateRef.current = recordAutoStreamAccelManualToggle(
+        autoStreamAccelStateRef.current,
+        true,
+        Date.now(),
+      );
+      if (!trainer.rawStreamConfig.accel && !autoStreamAccelStateRef.current.unsupported) {
+        const capturedKey = autoStreamAccelStateRef.current.connectedKey;
+        void trainer
+          .setRawStream(
+            { ticks: trainer.rawStreamConfig.ticks, accel: true },
+            {
+              onUnsupported: makeOnUnsupported(capturedKey),
+            },
+          )
+          .catch(() => {});
+      }
     }
   };
 
@@ -804,6 +904,12 @@ export function App() {
       if (pkt.page === AntPage.IRT_RAW_ACCEL) {
         try {
           const decoded = decodeRawAccelF9(pkt.raw);
+          if (decoded.samplesG.length > 0) {
+            autoStreamAccelStateRef.current = recordAutoStreamAccelPacket(
+              autoStreamAccelStateRef.current,
+              pkt.timestampMs,
+            );
+          }
           const verdict = standingValidatorRef.current.pushAccelPacket(decoded, pkt.timestampMs);
           if (verdict) {
             recordStandingValidationRef.current(verdict);
@@ -860,6 +966,7 @@ export function App() {
     if (!trainer.isConnected) return;
     const id = window.setInterval(() => {
       const now = Date.now();
+      evaluateAutoStreamAccelRef.current(now);
       const verdict = standingValidatorRef.current.tick(now);
       if (verdict) {
         recordStandingValidationRef.current(verdict);
@@ -878,32 +985,16 @@ export function App() {
     };
   }, []);
 
-  // Auto-start 0xF9 accel stream when BLE Admin connects (if Auto-stream accel is enabled)
+  // Auto-start 0xF9 accel stream when BLE Admin connects (and reset state on disconnect)
   useEffect(() => {
-    if (!isBleMode || !isBleConnected || !ble.adminSupported) {
-      autoStreamAttemptedKeyRef.current = null;
-      return;
-    }
-    if (!autoStreamAccel) return;
-    const key = ble.deviceId ?? ble.deviceName ?? 'ble-admin';
-    if (autoStreamAttemptedKeyRef.current === key) return;
-    autoStreamAttemptedKeyRef.current = key;
-    if (!ble.rawStreamConfig.accel) {
-      void trainer.setRawStream(
-        { ticks: ble.rawStreamConfig.ticks, accel: true },
-        { silent: true },
-      );
-    }
+    evaluateAutoStreamAccelRef.current(Date.now());
   }, [
     autoStreamAccel,
     ble.adminSupported,
     ble.deviceId,
     ble.deviceName,
-    ble.rawStreamConfig.accel,
-    ble.rawStreamConfig.ticks,
     isBleConnected,
     isBleMode,
-    trainer.setRawStream,
   ]);
 
   const handleManualStartRecording = () => {
@@ -1299,10 +1390,6 @@ export function App() {
         : ' · Disconnected';
 
   // Input validation (red outlines + disabled Write/Set buttons on invalid values)
-  const isSpinDownActive =
-    trainer.spinDownStage !== 'idle' &&
-    trainer.spinDownStage !== 'passed' &&
-    trainer.spinDownStage !== 'failed';
   const windSupported = caps.canControlWind;
   const draftingSupported = caps.canControlDrafting;
   const negServoOffsetSupported = supportsNegativeServoOffset(trainer.productInfo?.swRevision);
@@ -1737,6 +1824,7 @@ export function App() {
       extraInfo: trainer.extraInfo,
       isPmLinkedToRoller: !isBleMode && isPmLinkedToRoller,
     }),
+    rollerPmUnpaired: trainer.fecPowerAdjust?.powerMeterId === 0xffff,
     busy: trainer.busy,
     screenAwake: wakeLock.active,
     extraInfo: trainer.extraInfo,
@@ -1832,9 +1920,7 @@ export function App() {
     onRejectStanding: handleRejectStanding,
     canStreamRaw: caps.canStreamRaw,
     rawStreamConfig: trainer.rawStreamConfig,
-    onSetRawStream: (next) => {
-      void trainer.setRawStream(next).catch(() => {});
-    },
+    onSetRawStream: handleManualSetRawStream,
     autoStreamAccel,
     onAutoStreamAccelChange: handleAutoStreamAccelChange,
   };
@@ -4732,12 +4818,10 @@ export function App() {
                         }`}
                         disabled={trainer.busy || !trainer.isConnected}
                         onClick={() =>
-                          void trainer
-                            .setRawStream({
-                              ticks: trainer.rawStreamConfig.ticks,
-                              accel: !trainer.rawStreamConfig.accel,
-                            })
-                            .catch(() => {})
+                          handleManualSetRawStream({
+                            ticks: trainer.rawStreamConfig.ticks,
+                            accel: !trainer.rawStreamConfig.accel,
+                          })
                         }
                       >
                         Accel 0xF9 {trainer.rawStreamConfig.accel ? 'ON' : 'OFF'}
@@ -4749,12 +4833,10 @@ export function App() {
                         }`}
                         disabled={trainer.busy || !trainer.isConnected}
                         onClick={() =>
-                          void trainer
-                            .setRawStream({
-                              ticks: !trainer.rawStreamConfig.ticks,
-                              accel: trainer.rawStreamConfig.accel,
-                            })
-                            .catch(() => {})
+                          handleManualSetRawStream({
+                            ticks: !trainer.rawStreamConfig.ticks,
+                            accel: trainer.rawStreamConfig.accel,
+                          })
                         }
                       >
                         Ticks 0xF8 {trainer.rawStreamConfig.ticks ? 'ON' : 'OFF'}

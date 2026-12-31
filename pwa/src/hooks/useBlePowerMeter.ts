@@ -7,6 +7,7 @@ import {
   DisInfo,
   computeCadenceFromCrankRevs,
   formatPowerMeterDeviceId,
+  hasRealPowerMeterSerial,
 } from '../ble/bleFtmsProtocol';
 import {
   BleCpsConnectionSnapshot,
@@ -211,12 +212,15 @@ export function useBlePowerMeter(options: UseBlePowerMeterOptions = {}) {
     setStatusMessage('Disconnected BLE power meter.');
   }, [clearState]);
 
+  const hasRealSerial = hasRealPowerMeterSerial(disInfo);
+
   return {
     webBleSupported,
     connectionState,
     deviceName,
     deviceId,
     activeDevice,
+    hasRealSerial,
     telemetry,
     batteryPct,
     disInfo,

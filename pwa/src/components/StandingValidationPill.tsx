@@ -57,7 +57,7 @@ export function StandingValidationPill({
     const maxG = Math.max(0.35, snapshot.surgeAssertG * 2.5);
     const threshY = h - Math.min(1, snapshot.surgeAssertG / maxG) * (h - 4) - 2;
 
-    // Dashed assert threshold line (0.12 g)
+    // Dashed assert threshold line (snapshot.surgeAssertG)
     ctx.save();
     ctx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
     ctx.lineWidth = 1;

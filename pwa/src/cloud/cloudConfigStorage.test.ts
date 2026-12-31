@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDefaultCloudConfig, defaultApiUrl } from './cloudConfigStorage';
+import {
+  CLOUD_CONFIG_STORAGE_KEY,
+  compactRideMetadata,
+  createDefaultCloudConfig,
+  createDefaultRideMetadata,
+  defaultApiUrl,
+  loadCloudConfig,
+} from './cloudConfigStorage';
 
 const originalWindow = (globalThis as { window?: unknown }).window;
 
@@ -51,5 +58,44 @@ describe('defaultApiUrl', () => {
       },
     };
     expect(defaultApiUrl()).toBe('');
+  });
+});
+
+describe('rideMetadata magnetType defaults and compaction', () => {
+  it('omits hardcoded magnetType default so live fecMagCal.magnetType is never shadowed', () => {
+    expect(createDefaultRideMetadata().magnetType).toBeUndefined();
+    expect(compactRideMetadata({ bike: ' SL7 ' })).toEqual({ bike: 'SL7' });
+    expect(compactRideMetadata({ bike: 'SL7', magnetType: 'small' })).toEqual({
+      bike: 'SL7',
+      magnetType: 'small',
+    });
+    expect(compactRideMetadata({ bike: 'SL7', magnetType: 'large' })).toEqual({
+      bike: 'SL7',
+      magnetType: 'large',
+    });
+  });
+
+  it('preserves explicit magnetType from localStorage and omits it when absent', () => {
+    const store = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: 'https:', hostname: 'irt-emotion.cloud.run', port: '', origin: 'https://irt-emotion.cloud.run' },
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    };
+
+    store.set(
+      CLOUD_CONFIG_STORAGE_KEY,
+      JSON.stringify({ apiUrl: 'https://irt-emotion.cloud.run', apiToken: 'tok', rideMetadata: { bike: 'Aethos' } }),
+    );
+    expect(loadCloudConfig().rideMetadata.magnetType).toBeUndefined();
+
+    store.set(
+      CLOUD_CONFIG_STORAGE_KEY,
+      JSON.stringify({ apiUrl: 'https://irt-emotion.cloud.run', apiToken: 'tok', rideMetadata: { magnetType: 'small' } }),
+    );
+    expect(loadCloudConfig().rideMetadata.magnetType).toBe('small');
   });
 });

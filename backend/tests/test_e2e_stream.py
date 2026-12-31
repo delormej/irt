@@ -457,3 +457,36 @@ def test_e2e_bearer_auth_ws_stream_fallback_and_calibration(tmp_path: Path) -> N
     assert fleet["rides"][1]["ride_id"] == ride2_id
     assert fleet["rides"][0]["created_at"] <= fleet["rides"][1]["created_at"]
     assert fleet["total_duration_s"] > 0
+
+    # 11. Finalize syncs manifest.magnet_type when 0xF5 reports 'small' after create_ride defaulted to 'large'
+    ride3_resp = client.post(
+        "/api/v1/rides",
+        headers=auth_primary,
+        json={"transport": "ble", "magnet_type": "large", "client_name": "Pixel 10"},
+    )
+    assert ride3_resp.status_code == 200
+    ride3_id = ride3_resp.json()["ride_id"]
+    f5_line = json.dumps(
+        {
+            "v": 1,
+            "type": "ble",
+            "elapsedMs": 100,
+            "dir": "NOTIFY",
+            "serviceUuid": "e8990001",
+            "charUuid": "e8990003-0000-1000-8000-00805f9b34fb",
+            "hex": "00 0A F5 E8 FF 02 FF FF 01 01",
+            "decoded": "Data Page #10 · Mag Cal (0xF5)",
+        }
+    )
+    up = client.post(
+        f"/api/v1/rides/{ride3_id}/chunks",
+        headers=auth_primary,
+        json={"chunk_index": 0, "lines": [f5_line]},
+    )
+    assert up.status_code == 200
+    fin3 = client.post(f"/api/v1/rides/{ride3_id}/finalize", headers=auth_primary)
+    assert fin3.status_code == 200
+    assert fin3.json()["summary"]["magnet_type"] == "small"
+    assert fin3.json()["manifest"]["magnet_type"] == "small"
+    persisted_manifest = store.get_json(f"{fin3.json()['manifest']['storage_prefix']}/manifest.json")
+    assert persisted_manifest["magnet_type"] == "small"

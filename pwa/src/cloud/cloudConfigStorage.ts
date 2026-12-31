@@ -9,7 +9,6 @@ export const CLOUD_CONFIG_STORAGE_KEY = 'irt-cloud-config-v1';
 
 export function createDefaultRideMetadata(): RideUserMetadata {
   return {
-    magnetType: 'large',
     pmZeroOffsetDone: false,
   };
 }
@@ -48,9 +47,10 @@ function sanitizeMetadata(raw: unknown): RideUserMetadata {
   const base = createDefaultRideMetadata();
   if (!raw || typeof raw !== 'object') return base;
   const obj = raw as Record<string, unknown>;
-  const out: RideUserMetadata = {
-    magnetType: obj.magnetType === 'small' ? 'small' : 'large',
-  };
+  const out: RideUserMetadata = {};
+  if (obj.magnetType === 'small' || obj.magnetType === 'large') {
+    out.magnetType = obj.magnetType;
+  }
   if (typeof obj.bike === 'string') out.bike = obj.bike;
   if (typeof obj.tire === 'string') out.tire = obj.tire;
   if (typeof obj.tirePressurePsi === 'number' && Number.isFinite(obj.tirePressurePsi)) {
@@ -122,9 +122,10 @@ export function clearCloudConfig(): void {
  * Strip empty/undefined fields from metadata before transmitting to the backend.
  */
 export function compactRideMetadata(meta: RideUserMetadata): RideUserMetadata {
-  const out: RideUserMetadata = {
-    magnetType: meta.magnetType === 'small' ? 'small' : 'large',
-  };
+  const out: RideUserMetadata = {};
+  if (meta.magnetType === 'small' || meta.magnetType === 'large') {
+    out.magnetType = meta.magnetType;
+  }
   if (meta.bike?.trim()) out.bike = meta.bike.trim();
   if (meta.tire?.trim()) out.tire = meta.tire.trim();
   if (typeof meta.tirePressurePsi === 'number' && Number.isFinite(meta.tirePressurePsi)) {

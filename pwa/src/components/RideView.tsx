@@ -377,6 +377,7 @@ export interface RideViewProps {
   powerMeterTelemetry?: BikePowerTelemetry | null;
   powerMeterLabel?: string;
   pmPairedToRoller?: boolean;
+  rollerPmUnpaired?: boolean;
   busy: boolean;
   screenAwake?: boolean;
   extraInfo: IrtExtraInfo | null;
@@ -469,6 +470,7 @@ export function RideView({
   powerMeterTelemetry = null,
   powerMeterLabel,
   pmPairedToRoller,
+  rollerPmUnpaired = false,
   busy,
   screenAwake = false,
   extraInfo,
@@ -992,6 +994,14 @@ export function RideView({
             {connectionState === 'searching' && <span className="md-chip warn sm">Searching…</span>}
             {connectionState === 'lost' && <span className="md-chip danger sm">No signal</span>}
             {trainerPaused && <span className="md-chip warn sm">Paused</span>}
+            {rollerPmUnpaired && (
+              <span
+                className="md-chip warn sm"
+                title="Roller internal ANT+ PM pairing is disabled (0xFFFF); using model power"
+              >
+                PM unpaired (0xFFFF)
+              </span>
+            )}
             {screenAwake && (
               <span
                 className="md-wake-badge"

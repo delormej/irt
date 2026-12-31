@@ -7,6 +7,7 @@ import {
   loadRideMetadata,
   mergeRideMetadataWithTelemetry,
   normalizeRideMetadata,
+  resolveLivePmAntId,
   saveRideMetadata,
 } from './rideMetadata';
 import { AntSessionRecorder, SessionMetadata } from './antRecorder';
@@ -192,5 +193,61 @@ describe('Ride Metadata persistence, telemetry merge, JSONL serialization, and b
     const summary = formatBackupSummary(parsed);
     expect(summary).toContain('Ride Metadata: Canyon Aeroad');
     expect(summary).toContain('SRAM Red AXS (#22222)');
+  });
+
+  it('never leaks synthetic BLE power meter hashes into pmAntId or overwrites real ANT+ IDs', () => {
+    // Valid roller-paired ANT+ ID always wins even over BLE hash
+    expect(
+      resolveLivePmAntId({
+        fecPowerAdjustId: 40894,
+        powerMeterDeviceId: 23780,
+        isBleMode: true,
+        powerMeterHasRealId: false,
+      }),
+    ).toBe(40894);
+
+    // When roller is temporarily unpaired (0xFFFF) in BLE mode with synthetic hash, return null
+    expect(
+      resolveLivePmAntId({
+        fecPowerAdjustId: 0xffff,
+        powerMeterDeviceId: 23780,
+        isBleMode: true,
+        powerMeterHasRealId: false,
+      }),
+    ).toBeNull();
+
+    // Saved user pmAntId (40894) is preserved when live pmAntId is null
+    const merged = mergeRideMetadataWithTelemetry(
+      { pmAntId: 40894, pmModel: 'Quarq' },
+      {
+        pmAntId: resolveLivePmAntId({
+          fecPowerAdjustId: 0xffff,
+          powerMeterDeviceId: 23780,
+          isBleMode: true,
+          powerMeterHasRealId: false,
+        }),
+      },
+    );
+    expect(merged.pmAntId).toBe(40894);
+
+    // Real BLE DIS serial is allowed
+    expect(
+      resolveLivePmAntId({
+        fecPowerAdjustId: 0xffff,
+        powerMeterDeviceId: 40894,
+        isBleMode: true,
+        powerMeterHasRealId: true,
+      }),
+    ).toBe(40894);
+
+    // ANT+ mode uses connected PM device ID directly
+    expect(
+      resolveLivePmAntId({
+        fecPowerAdjustId: null,
+        powerMeterDeviceId: 40894,
+        isBleMode: false,
+        powerMeterHasRealId: true,
+      }),
+    ).toBe(40894);
   });
 });

@@ -216,6 +216,39 @@ export function saveRideMetadata(meta: RideMetadata, storage?: StorageLike): voi
 }
 
 /**
+ * Resolve the live ANT+ power meter ID suitable for `rideMetadata.pmAntId`.
+ * Prefers the roller's paired FE-C 0xF3 powerMeterId (when valid), and never
+ * leaks a synthetic FNV-1a BLE device hash into `pmAntId`.
+ */
+export function resolveLivePmAntId(params: {
+  fecPowerAdjustId?: number | null;
+  powerMeterDeviceId?: number | null;
+  isBleMode: boolean;
+  powerMeterHasRealId: boolean;
+}): number | null {
+  const { fecPowerAdjustId, powerMeterDeviceId, isBleMode, powerMeterHasRealId } = params;
+  if (
+    fecPowerAdjustId !== undefined &&
+    fecPowerAdjustId !== null &&
+    fecPowerAdjustId > 0 &&
+    fecPowerAdjustId < 0xffff
+  ) {
+    return fecPowerAdjustId;
+  }
+  if (!isBleMode || powerMeterHasRealId) {
+    if (
+      powerMeterDeviceId !== undefined &&
+      powerMeterDeviceId !== null &&
+      powerMeterDeviceId > 0 &&
+      powerMeterDeviceId < 0xffff
+    ) {
+      return powerMeterDeviceId;
+    }
+  }
+  return null;
+}
+
+/**
  * Merge user-entered defaults with live connected roller/PM telemetry.
  * Live roller calibration/firmware/tuning fields always reflect the active roller when connected;
  * user-entered bike/tire/PM/room-temp/controller fields are preserved, with live fallbacks for

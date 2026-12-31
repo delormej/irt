@@ -56,6 +56,12 @@ _DISTURBANCE_MARKERS = frozenset({"shift", "shift_event", "cadence", "stand", "s
 _MAX_DT_S = 10.0
 _MAX_DELTA_T_C = 120.0
 
+# Background-flush burst quarantine (e.g. Android Chrome tab suspension flush)
+_BURST_GAP_S = 3.0
+_BURST_WINDOW_S = 0.25
+_BURST_MIN_PACKETS = 5
+_BURST_COOLDOWN_S = 1.0
+
 # Gated Huber-weighted RLS configuration
 _RLS_LAMBDA = 0.995
 _RLS_HUBER_DELTA_W = 15.0
@@ -264,6 +270,55 @@ class _ActiveDisturbance:
     summary: DisturbanceEventSummary
 
 
+@dataclass
+class _AnalyzerCheckpoint:
+    drum_delta_t_c: float
+    speed_mps: Optional[float]
+    speed_smooth_mps: Optional[float]
+    last_speed_t: Optional[float]
+    dv_dt_mps2: float
+    servo_pos: Optional[float]
+    prev_servo_for_move: Optional[float]
+    servo_moves: int
+    erg_target_w: Optional[float]
+    pm_watts: Optional[float]
+    trainer_watts: Optional[float]
+    model_watts: Optional[float]
+    pm_cadence_rpm: Optional[float]
+    trainer_cadence_rpm: Optional[float]
+    last_pm_cad_t: Optional[float]
+    pcb_temp_c: Optional[float]
+    pm_paired: Optional[bool]
+    has_pm_data: bool
+    last_pm_t: Optional[float]
+    pm_3s_buf: List[Tuple[float, float]]
+    pm_3s: Optional[float]
+    steady_samples: int
+    steady_sum_e: float
+    steady_sum_e2: float
+    steady_within_5: int
+    steady_within_10: int
+    zone_sums: Dict[str, List[float]]
+    target_welford: Dict[int, Tuple[int, float, float]]
+    steps_len: int
+    last_step_t: Optional[float]
+    active_step: Optional[Tuple[StepEventSummary, float, float, Optional[float], bool, Optional[float], Optional[float]]]
+    disturbances_len: int
+    last_disturbance_t: Optional[float]
+    active_disturbance: Optional[Tuple[DisturbanceEventSummary, bool, Optional[float]]]
+    theta: np.ndarray
+    cov_p: np.ndarray
+    rls_updates: int
+    rls_last_t: Optional[float]
+    rls_sum_raw_e2: float
+    rls_sum_corr_e2: float
+    rls_samples_len: int
+    model_hist_len: int
+    model_hist_last_w: Optional[float]
+    pm_hist_len: int
+    pm_hist_last_w: Optional[float]
+
+
 class LiveErgAnalyzer:
     """Streaming ERG/PM telemetry analyzer with physics replay and RLS θ estimation."""
 
@@ -299,6 +354,7 @@ class LiveErgAnalyzer:
         self._last_speed_t: Optional[float] = None
         self._dv_dt_mps2: float = 0.0
         self._servo_pos: Optional[float] = None
+        self._target_servo_pos: Optional[float] = None
         self._prev_servo_for_move: Optional[float] = None
         self._servo_moves: int = 0
         self._erg_target_w: Optional[float] = None
@@ -365,6 +421,13 @@ class LiveErgAnalyzer:
         self._last_lag_compute_t: Optional[float] = None
         self._cached_lag_s: Optional[float] = None
         self._cached_lag_corr: Optional[float] = None
+
+        # Background-flush burst quarantine state
+        self._last_telemetry_t: Optional[float] = None
+        self._burst_until_t: float = -1.0
+        self._in_burst: bool = False
+        self._speed_arrival_times: List[float] = []
+        self._checkpoints: Deque[Tuple[float, _AnalyzerCheckpoint]] = deque()
 
     def _set_magnet_type(self, magnet_type: str) -> None:
         mt = magnet_type.strip().lower()
@@ -462,8 +525,234 @@ class LiveErgAnalyzer:
             del self._pm_hist_t[:trim]
             del self._pm_hist_w[:trim]
 
+    def _capture_checkpoint(self, t: float) -> None:
+        while self._checkpoints and (t - self._checkpoints[0][0]) > _BURST_WINDOW_S:
+            self._checkpoints.popleft()
+        active_step = None
+        if self._active_step is not None:
+            s = self._active_step.summary
+            active_step = (
+                s,
+                self._active_step.direction,
+                self._active_step.max_excursion_w,
+                self._active_step.hold_start_t,
+                s.settled,
+                s.settle_t5_s,
+                s.overshoot_w,
+            )
+        active_dist = None
+        if self._active_disturbance is not None:
+            d = self._active_disturbance.summary
+            active_dist = (d, d.recovered, d.recovery_s)
+        cp = _AnalyzerCheckpoint(
+            drum_delta_t_c=self._drum_delta_t_c,
+            speed_mps=self._speed_mps,
+            speed_smooth_mps=self._speed_smooth_mps,
+            last_speed_t=self._last_speed_t,
+            dv_dt_mps2=self._dv_dt_mps2,
+            servo_pos=self._servo_pos,
+            prev_servo_for_move=self._prev_servo_for_move,
+            servo_moves=self._servo_moves,
+            erg_target_w=self._erg_target_w,
+            pm_watts=self._pm_watts,
+            trainer_watts=self._trainer_watts,
+            model_watts=self._model_watts,
+            pm_cadence_rpm=self._pm_cadence_rpm,
+            trainer_cadence_rpm=self._trainer_cadence_rpm,
+            last_pm_cad_t=self._last_pm_cad_t,
+            pcb_temp_c=self._pcb_temp_c,
+            pm_paired=self._pm_paired,
+            has_pm_data=self._has_pm_data,
+            last_pm_t=self._last_pm_t,
+            pm_3s_buf=list(self._pm_3s_buf),
+            pm_3s=self._pm_3s,
+            steady_samples=self._steady_samples,
+            steady_sum_e=self._steady_sum_e,
+            steady_sum_e2=self._steady_sum_e2,
+            steady_within_5=self._steady_within_5,
+            steady_within_10=self._steady_within_10,
+            zone_sums={k: [v[0], v[1]] for k, v in self._zone_sums.items()},
+            target_welford={k: (v.count, v.mean, v.m2) for k, v in self._target_welford.items()},
+            steps_len=len(self._steps),
+            last_step_t=self._last_step_t,
+            active_step=active_step,
+            disturbances_len=len(self._disturbances),
+            last_disturbance_t=self._last_disturbance_t,
+            active_disturbance=active_dist,
+            theta=self._theta.copy(),
+            cov_p=self._cov_p.copy(),
+            rls_updates=self._rls_updates,
+            rls_last_t=self._rls_last_t,
+            rls_sum_raw_e2=self._rls_sum_raw_e2,
+            rls_sum_corr_e2=self._rls_sum_corr_e2,
+            rls_samples_len=len(self._rls_samples),
+            model_hist_len=len(self._model_hist_t),
+            model_hist_last_w=self._model_hist_w[-1] if self._model_hist_w else None,
+            pm_hist_len=len(self._pm_hist_t),
+            pm_hist_last_w=self._pm_hist_w[-1] if self._pm_hist_w else None,
+        )
+        self._checkpoints.append((t, cp))
+
+    def _restore_checkpoint(self, cp: _AnalyzerCheckpoint) -> None:
+        self._drum_delta_t_c = cp.drum_delta_t_c
+        self._speed_mps = cp.speed_mps
+        self._speed_smooth_mps = cp.speed_smooth_mps
+        self._last_speed_t = cp.last_speed_t
+        self._dv_dt_mps2 = cp.dv_dt_mps2
+        self._servo_pos = cp.servo_pos
+        self._prev_servo_for_move = cp.prev_servo_for_move
+        self._servo_moves = cp.servo_moves
+        self._erg_target_w = cp.erg_target_w
+        self._pm_watts = cp.pm_watts
+        self._trainer_watts = cp.trainer_watts
+        self._model_watts = cp.model_watts
+        self._pm_cadence_rpm = cp.pm_cadence_rpm
+        self._trainer_cadence_rpm = cp.trainer_cadence_rpm
+        self._last_pm_cad_t = cp.last_pm_cad_t
+        self._pcb_temp_c = cp.pcb_temp_c
+        self._pm_paired = cp.pm_paired
+        self._has_pm_data = cp.has_pm_data
+        self._last_pm_t = cp.last_pm_t
+        self._pm_3s_buf = deque(cp.pm_3s_buf)
+        self._pm_3s = cp.pm_3s
+        self._steady_samples = cp.steady_samples
+        self._steady_sum_e = cp.steady_sum_e
+        self._steady_sum_e2 = cp.steady_sum_e2
+        self._steady_within_5 = cp.steady_within_5
+        self._steady_within_10 = cp.steady_within_10
+        self._zone_sums = {k: [v[0], v[1]] for k, v in cp.zone_sums.items()}
+        self._target_welford = {
+            k: _WelfordState(count=c, mean=m, m2=m2) for k, (c, m, m2) in cp.target_welford.items()
+        }
+        del self._steps[cp.steps_len :]
+        self._last_step_t = cp.last_step_t
+        if cp.active_step is not None:
+            s, direction, max_exc, hold_t, settled, settle_t5, overshoot = cp.active_step
+            s.settled = settled
+            s.settle_t5_s = settle_t5
+            s.overshoot_w = overshoot
+            self._active_step = _ActiveStep(
+                summary=s,
+                direction=direction,
+                max_excursion_w=max_exc,
+                hold_start_t=hold_t,
+            )
+        else:
+            self._active_step = None
+        del self._disturbances[cp.disturbances_len :]
+        self._last_disturbance_t = cp.last_disturbance_t
+        if cp.active_disturbance is not None:
+            d, recovered, recovery_s = cp.active_disturbance
+            d.recovered = recovered
+            d.recovery_s = recovery_s
+            self._active_disturbance = _ActiveDisturbance(summary=d)
+        else:
+            self._active_disturbance = None
+        self._theta = cp.theta.copy()
+        self._cov_p = cp.cov_p.copy()
+        self._rls_updates = cp.rls_updates
+        self._rls_last_t = cp.rls_last_t
+        self._rls_sum_raw_e2 = cp.rls_sum_raw_e2
+        self._rls_sum_corr_e2 = cp.rls_sum_corr_e2
+        del self._rls_samples[cp.rls_samples_len :]
+        del self._model_hist_t[cp.model_hist_len :]
+        del self._model_hist_w[cp.model_hist_len :]
+        if cp.model_hist_len > 0 and cp.model_hist_last_w is not None:
+            self._model_hist_w[-1] = cp.model_hist_last_w
+        del self._pm_hist_t[cp.pm_hist_len :]
+        del self._pm_hist_w[cp.pm_hist_len :]
+        if cp.pm_hist_len > 0 and cp.pm_hist_last_w is not None:
+            self._pm_hist_w[-1] = cp.pm_hist_last_w
+
+    def _trim_history_from(self, start_t: float) -> None:
+        while self._model_hist_t and self._model_hist_t[-1] >= start_t:
+            self._model_hist_t.pop()
+            self._model_hist_w.pop()
+        while self._pm_hist_t and self._pm_hist_t[-1] >= start_t:
+            self._pm_hist_t.pop()
+            self._pm_hist_w.pop()
+
+    def _enter_burst_quarantine(self, t: float, trim_from_t: Optional[float] = None) -> None:
+        if trim_from_t is not None and self._checkpoints:
+            rollback_cp: Optional[_AnalyzerCheckpoint] = None
+            for cp_t, cp in self._checkpoints:
+                if cp_t >= trim_from_t:
+                    rollback_cp = cp
+                    break
+            if rollback_cp is not None:
+                self._restore_checkpoint(rollback_cp)
+        self._checkpoints.clear()
+        self._burst_until_t = max(self._burst_until_t, t + _BURST_COOLDOWN_S)
+        self._in_burst = True
+        self._pm_3s_buf.clear()
+        self._dv_dt_mps2 = 0.0
+        self._speed_smooth_mps = None
+        if trim_from_t is not None:
+            self._trim_history_from(trim_from_t)
+
+    def _record_telemetry_arrival(self, t: float) -> None:
+        if self._last_telemetry_t is not None and t > self._last_telemetry_t:
+            if (t - self._last_telemetry_t) > _BURST_GAP_S:
+                self._enter_burst_quarantine(t)
+        if self._last_telemetry_t is None or t > self._last_telemetry_t:
+            self._last_telemetry_t = t
+        self._in_burst = t <= self._burst_until_t
+
+    def _record_trainer_speed_arrival(self, t: float) -> None:
+        if self._speed_arrival_times and t < self._speed_arrival_times[-1]:
+            if (self._speed_arrival_times[-1] - t) > _BURST_WINDOW_S:
+                return
+            idx = len(self._speed_arrival_times)
+            while idx > 0 and self._speed_arrival_times[idx - 1] > t:
+                idx -= 1
+            self._speed_arrival_times.insert(idx, t)
+        else:
+            self._speed_arrival_times.append(t)
+        latest_t = self._speed_arrival_times[-1]
+        while self._speed_arrival_times and (latest_t - self._speed_arrival_times[0]) > _BURST_WINDOW_S:
+            self._speed_arrival_times.pop(0)
+        if len(self._speed_arrival_times) >= _BURST_MIN_PACKETS:
+            trim_from_t = None if self._in_burst else self._speed_arrival_times[0]
+            self._enter_burst_quarantine(latest_t, trim_from_t=trim_from_t)
+
+    def _apply_erg_mode_and_target(self, t: float, dec: Dict[str, Any]) -> None:
+        # Determine resistance mode carefully so standard level (0..9) or sim mode is never treated as ERG watts
+        mode = dec.get("resistanceMode")
+        if mode is None:
+            mode = dec.get("trainerMode")
+        is_erg_mode = mode == 2 or (isinstance(mode, str) and mode.strip().lower() == "erg")
+        is_non_erg_mode = (
+            (isinstance(mode, int) and not isinstance(mode, bool) and mode in (0, 1, 3))
+            or (
+                isinstance(mode, str)
+                and mode.strip().lower() in ("standard", "resistance", "simulation", "sim", "basic")
+            )
+        )
+
+        explicit_erg: Optional[float] = None
+        for key in ("ergTargetW", "targetPowerW", "targetPower", "watts"):
+            val = _to_float(dec.get(key))
+            if val is not None:
+                explicit_erg = val
+                break
+
+        if explicit_erg is not None:
+            self._update_erg_target(t, explicit_erg)
+        elif is_erg_mode:
+            tgt = _to_float(dec.get("target"))
+            if tgt is not None:
+                self._update_erg_target(t, tgt)
+        elif is_non_erg_mode:
+            self._erg_target_w = None
+
     def _update_speed(self, t: float, v: float) -> None:
         if v < 0.0 or v > 60.0:
+            return
+        if self._in_burst:
+            self._speed_mps = v
+            self._speed_smooth_mps = v
+            self._dv_dt_mps2 = 0.0
+            self._last_speed_t = t
             return
         if self._last_speed_t is not None and t > self._last_speed_t:
             dt = t - self._last_speed_t
@@ -589,6 +878,8 @@ class LiveErgAnalyzer:
         self._has_pm_data = True
         self._last_pm_t = t
         self._pm_watts = pm_w
+        if self._in_burst:
+            return
         self._append_pm_history(t, pm_w)
 
         # Update 3 s rolling PM mean
@@ -791,6 +1082,7 @@ class LiveErgAnalyzer:
         direction = record.get("dir", "RX")
         if direction != "RX":
             return
+        self._record_telemetry_arrival(t)
 
         src = record.get("src")
         if src is None:
@@ -826,13 +1118,27 @@ class LiveErgAnalyzer:
                 dec.setdefault(k, v)
 
         if src == "trainer":
+            if page == _PAGE_IRT_MAG_CAL:
+                self._apply_mag_cal(dec)
+                return
+
             self._trainer_seen = True
             if self._first_trainer_t is None:
                 self._first_trainer_t = t
 
+            if self._in_burst:
+                if page == _PAGE_GENERAL_FE_DATA and _to_float(dec.get("speedMps")) is not None:
+                    self._record_trainer_speed_arrival(t)
+                return
+
+            self._capture_checkpoint(t)
+
             if page == _PAGE_GENERAL_FE_DATA:
                 speed = _to_float(dec.get("speedMps"))
                 if speed is not None:
+                    self._record_trainer_speed_arrival(t)
+                    if self._in_burst:
+                        return
                     self._update_speed(t, speed)
                     _, _, p_model = self._compute_model_components()
                     if p_model is not None:
@@ -847,9 +1153,10 @@ class LiveErgAnalyzer:
                     self._update_cadence(t, cad, from_pm=False)
 
             elif page == _PAGE_IRT_EXTRA_INFO:
+                target_srv = _to_float(dec.get("targetServoPosition"))
+                if target_srv is not None:
+                    self._target_servo_pos = target_srv
                 srv = _to_float(dec.get("servoPosition"))
-                if srv is None:
-                    srv = _to_float(dec.get("targetServoPosition"))
                 if srv is not None:
                     self._update_servo(srv)
                     _, _, p_model = self._compute_model_components()
@@ -865,36 +1172,12 @@ class LiveErgAnalyzer:
                 elif "pmPaired" in dec and isinstance(dec["pmPaired"], bool):
                     self._pm_paired = dec["pmPaired"]
 
-                # Determine resistance mode carefully so standard level (0..9) is never treated as ERG watts
-                mode = dec.get("resistanceMode")
-                if mode is None:
-                    mode = dec.get("trainerMode")
-                is_erg_mode = mode == 2 or (isinstance(mode, str) and mode.strip().lower() == "erg")
-                is_non_erg_mode = (
-                    (isinstance(mode, int) and not isinstance(mode, bool) and mode in (0, 1, 3))
-                    or (isinstance(mode, str) and mode.strip().lower() in ("standard", "resistance", "simulation", "sim", "basic"))
-                )
-
-                explicit_erg: Optional[float] = None
-                for key in ("ergTargetW", "targetPowerW", "targetPower", "watts"):
-                    val = _to_float(dec.get(key))
-                    if val is not None:
-                        explicit_erg = val
-                        break
-
-                if explicit_erg is not None:
-                    self._update_erg_target(t, explicit_erg)
-                elif is_erg_mode:
-                    tgt = _to_float(dec.get("target"))
-                    if tgt is not None:
-                        self._update_erg_target(t, tgt)
-                elif is_non_erg_mode:
-                    self._erg_target_w = None
-
-            elif page == _PAGE_IRT_MAG_CAL:
-                self._apply_mag_cal(dec)
+                self._apply_erg_mode_and_target(t, dec)
 
         elif src == "power_meter":
+            if self._in_burst:
+                return
+            self._capture_checkpoint(t)
             if page == _PAGE_BIKE_POWER_ONLY or "instantPowerW" in dec:
                 pm_w = _to_float(dec.get("instantPowerW"))
                 if pm_w is not None:
@@ -905,7 +1188,31 @@ class LiveErgAnalyzer:
 
     def _handle_ble(self, record: Dict[str, Any], t: float) -> None:
         self._packet_count += 1
+        direction = record.get("dir", "NOTIFY")
+        if isinstance(direction, str) and direction.upper() in ("TX", "WRITE"):
+            return
+
+        raw_bytes = _parse_hex_bytes(record.get("hex"))
+        char_uuid = record.get("charUuid")
+        char_uuid_l = char_uuid.lower() if isinstance(char_uuid, str) else ""
         dec_raw = record.get("decoded")
+        admin_page: Optional[int] = None
+        admin_dec: Dict[str, Any] = {}
+        if (
+            raw_bytes is not None
+            and "e8990003" in char_uuid_l
+            and len(raw_bytes) >= 10
+            and raw_bytes[0] == 0x00
+        ):
+            page_bytes = raw_bytes[2:10]
+            admin_page = page_bytes[0]
+            admin_dec = _decode_trainer_page_from_hex(admin_page, page_bytes)
+            if admin_page == _PAGE_IRT_MAG_CAL and admin_dec:
+                self._apply_mag_cal(admin_dec)
+                return
+
+        is_f7 = admin_page == 0xF7 or (isinstance(dec_raw, str) and "0xf7" in dec_raw.lower())
+
         dec: Dict[str, Any] = {}
         if isinstance(dec_raw, dict):
             dec = dict(dec_raw)
@@ -933,41 +1240,63 @@ class LiveErgAnalyzer:
                     elif k in ("cadence", "cadencerpm"):
                         dec["cadenceRpm"] = val
                     elif k in ("servo", "servoposition"):
-                        dec["servoPosition"] = val
+                        if is_f7:
+                            dec["targetServoPosition"] = val
+                        else:
+                            dec["servoPosition"] = val
                     elif k in ("target", "erg", "ergtargetw"):
                         dec["ergTargetW"] = val
 
-        raw_bytes = _parse_hex_bytes(record.get("hex"))
-        char_uuid = record.get("charUuid")
         if raw_bytes is not None and isinstance(char_uuid, str):
             for k, v in _decode_ble_hex(char_uuid, raw_bytes).items():
+                dec.setdefault(k, v)
+        if admin_page == _PAGE_IRT_EXTRA_INFO and admin_dec:
+            for k, v in admin_dec.items():
                 dec.setdefault(k, v)
 
         if not dec:
             return
+        self._record_telemetry_arrival(t)
 
         speed = _to_float(dec.get("speedMps") if "speedMps" in dec else dec.get("speed_mps"))
         if speed is not None:
             self._trainer_seen = True
             if self._first_trainer_t is None:
                 self._first_trainer_t = t
+
+        if self._in_burst:
+            if speed is not None:
+                self._record_trainer_speed_arrival(t)
+            return
+
+        self._capture_checkpoint(t)
+
+        if speed is not None:
+            self._record_trainer_speed_arrival(t)
+            if self._in_burst:
+                return
             self._update_speed(t, speed)
 
-        srv = _to_float(dec.get("servoPosition") if "servoPosition" in dec else dec.get("servo"))
+        target_srv = _to_float(dec.get("targetServoPosition"))
+        if target_srv is not None:
+            self._target_servo_pos = target_srv
+
+        srv = None if is_f7 else _to_float(dec.get("servoPosition") if "servoPosition" in dec else dec.get("servo"))
         if srv is not None:
             self._update_servo(srv)
+
+        if admin_page == _PAGE_IRT_EXTRA_INFO:
+            temp = _to_float(dec.get("temperature"))
+            if temp is not None:
+                self._pcb_temp_c = temp
+            if "powerMeterConnected" in dec and isinstance(dec["powerMeterConnected"], bool):
+                self._pm_paired = dec["powerMeterConnected"]
 
         tw = _to_float(dec.get("instantPowerW") if "instantPowerW" in dec else dec.get("trainerWatts"))
         if tw is not None and 0.0 <= tw <= 4000.0:
             self._trainer_watts = tw
 
-        erg = _to_float(
-            dec.get("ergTargetW")
-            if "ergTargetW" in dec
-            else (dec.get("targetPowerW") if "targetPowerW" in dec else dec.get("targetPower"))
-        )
-        if erg is not None:
-            self._update_erg_target(t, erg)
+        self._apply_erg_mode_and_target(t, dec)
 
         cad = _to_float(dec.get("cadenceRpm") if "cadenceRpm" in dec else dec.get("cadence"))
         if cad is not None:

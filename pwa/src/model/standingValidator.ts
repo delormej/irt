@@ -2,8 +2,10 @@
  * Live observe-only Standing Detector & Implicit-Confirm / Tap-to-Reject Validation State Machine.
  *
  * Processes:
- *  - 50 Hz MMA8652FC fore-aft acceleration batches (`0xF9`): zero-mean (DC-removed) rolling RMS
- *    over ~2 s (100 samples) -> `surgeRmsG` (g), removing static frame tilt / gravity bias.
+ *  - 50/100 Hz MMA8652FC fore-aft acceleration batches (`0xF9`): zero-allocation 2nd-order
+ *    Butterworth band-pass (0.7–3.8 Hz, RBJ biquad DF2T cascade) rolling RMS over ~2 s
+ *    (100 samples @ 50 Hz, 200 samples @ 100 Hz) -> `surgeRmsG` (g), rejecting static frame
+ *    tilt / gravity bias and >4 Hz frame/drum vibration.
  *  - 4 Hz trainer speed (`v_k`): second-difference rolling RMS -> `d2vRmsMps` (m/s).
  *  - Observe-only firmware `0xF7` bit 4 (`fwStandingFlag`).
  *
@@ -61,11 +63,23 @@ export interface StandingValidationMarkerDetails {
   meanCadenceRpm: number | null;
   fwStandingFlag: boolean;
   source: StandingDetectionSource;
+  /** Timestamp (ms) when the signal first dropped below release before close/tap, or null if still asserted. */
+  signalClearedTsMs?: number | null;
+  /**
+   * Latency (ms) from `signalClearedTsMs` to dismissal:
+   * - `rejected_not_standing`: `endTsMs - signalClearedTsMs` when `signalClearedTsMs !== null`, else `null`.
+   * - `confirmed_no_tap`: `0` (implicit close sets `endTsMs = signalClearedTsMs`).
+   */
+  dismissLatencyMs?: number | null;
 }
 
 export interface StandingDetectorConfig {
-  /** Rolling window length for DC-removed accel RMS (samples; 100 = 2.0 s @ 50 Hz). */
+  /** Rolling window length for band-pass accel RMS at 50 Hz (scaled 2x at 100 Hz; 100 = 2.0 s). */
   accelWindowSamples: number;
+  /** Low cutoff (Hz) for the 2nd-order Butterworth high-pass stage. */
+  bandpassLowHz: number;
+  /** High cutoff (Hz) for the 2nd-order Butterworth low-pass stage. */
+  bandpassHighHz: number;
   /** Accel stream timeout (ms) before falling back to d2v / 0xF7. */
   accelTimeoutMs: number;
   /** Assert threshold for `surgeRmsG` when `0xF9` is streaming. */
@@ -84,21 +98,26 @@ export interface StandingDetectorConfig {
   minSpeedMps: number;
   /** Continuous below-release hold time (ms) before closing an episode. */
   releaseHoldMs: number;
+  /** Maximum time (ms) a tap rejection may remain suppressed while signal stays continuously high. */
+  maxSuppressedMs: number;
   /** Minimum episode duration (ms) required to emit an implicit `confirmed_no_tap` verdict. */
   minConfirmDurationMs: number;
 }
 
 export const DEFAULT_STANDING_DETECTOR_CONFIG: StandingDetectorConfig = {
   accelWindowSamples: 100,
+  bandpassLowHz: 0.7,
+  bandpassHighHz: 3.8,
   accelTimeoutMs: 2500,
-  surgeAssertG: 0.12,
-  surgeReleaseG: 0.08,
+  surgeAssertG: 0.16,
+  surgeReleaseG: 0.11,
   d2vAssertMps: 0.2,
   d2vReleaseMps: 0.15,
   d2vTimeoutMs: 2500,
   fwFlagTimeoutMs: 5000,
   minSpeedMps: 3.5,
-  releaseHoldMs: 2000,
+  releaseHoldMs: 800,
+  maxSuppressedMs: 25_000,
   minConfirmDurationMs: 2000,
 };
 
@@ -146,18 +165,76 @@ const D2V_MIN_STEP_MS = 150;
 const D2V_MAX_STEP_MS = 600;
 const SPARKLINE_MAX_POINTS = 60; // ~15 s at 4 Hz
 const SPARKLINE_MIN_STEP_MS = 220;
+const ACCEL_WARMUP_S = 0.5;
+
+interface BiquadCoeffs {
+  readonly b0: number;
+  readonly b1: number;
+  readonly b2: number;
+  readonly a1: number;
+  readonly a2: number;
+}
+
+function computeButterworthHighPass(fcHz: number, fsHz: number): BiquadCoeffs {
+  if (!(fcHz > 0 && fcHz < fsHz * 0.5)) {
+    throw new RangeError(`Invalid Butterworth high-pass cutoff ${fcHz} Hz for fs=${fsHz} Hz`);
+  }
+  const omega = (2 * Math.PI * fcHz) / fsHz;
+  const cosW = Math.cos(omega);
+  const alpha = Math.sin(omega) * Math.SQRT1_2; // 1 / (2 * Q) with Q = 1 / sqrt(2)
+  const a0 = 1 + alpha;
+  const onePlusCos = 1 + cosW;
+  return {
+    b0: (onePlusCos * 0.5) / a0,
+    b1: -onePlusCos / a0,
+    b2: (onePlusCos * 0.5) / a0,
+    a1: (-2 * cosW) / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
+
+function computeButterworthLowPass(fcHz: number, fsHz: number): BiquadCoeffs {
+  if (!(fcHz > 0 && fcHz < fsHz * 0.5)) {
+    throw new RangeError(`Invalid Butterworth low-pass cutoff ${fcHz} Hz for fs=${fsHz} Hz`);
+  }
+  const omega = (2 * Math.PI * fcHz) / fsHz;
+  const cosW = Math.cos(omega);
+  const alpha = Math.sin(omega) * Math.SQRT1_2;
+  const a0 = 1 + alpha;
+  const oneMinusCos = 1 - cosW;
+  return {
+    b0: (oneMinusCos * 0.5) / a0,
+    b1: oneMinusCos / a0,
+    b2: (oneMinusCos * 0.5) / a0,
+    a1: (-2 * cosW) / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
 
 export class StandingValidator {
   private readonly cfg: StandingDetectorConfig;
+  private readonly baseAccelWindow: number;
 
-  // Fixed ring buffer for DC-removed accel RMS (zero per-sample heap allocations)
-  private readonly accelRing: Float32Array;
+  // Fixed ring buffer for band-pass squared accel RMS (sized 2x base for 100 Hz; zero per-sample allocations)
+  private readonly accelSqRing: Float32Array;
+  private activeAccelWindow: number;
+  private accelWarmupSamples: number;
   private accelHead = 0;
   private accelCount = 0;
   private lastAccelMs: number | null = null;
   private accelOdrHz: 50 | 100 | null = null;
   private accelAxis: RawAccelAxis | null = null;
   private surgeRmsG = 0;
+
+  // Zero-allocation RBJ 2nd-order Butterworth HP -> LP cascade (Direct Form II transposed)
+  private filterOdrHz: 50 | 100 = 50;
+  private hpCoeffs: BiquadCoeffs;
+  private lpCoeffs: BiquadCoeffs;
+  private hpZ1 = 0;
+  private hpZ2 = 0;
+  private lpZ1 = 0;
+  private lpZ2 = 0;
+  private filterPrimed = false;
 
   // 4-Hz d2v ring buffer
   private readonly d2vSqRing = new Float32Array(D2V_WINDOW_LEN);
@@ -178,6 +255,7 @@ export class StandingValidator {
   // Episode FSM
   private phase: StandingEpisodePhase = 'idle';
   private episode: InternalEpisode | null = null;
+  private suppressedSinceMs: number | null = null;
   private suppressedBelowSinceMs: number | null = null;
 
   // Sparkline history
@@ -186,17 +264,28 @@ export class StandingValidator {
 
   constructor(config?: Partial<StandingDetectorConfig>) {
     this.cfg = { ...DEFAULT_STANDING_DETECTOR_CONFIG, ...config };
-    this.accelRing = new Float32Array(Math.max(10, Math.round(this.cfg.accelWindowSamples)));
+    if (!(this.cfg.bandpassLowHz > 0 && this.cfg.bandpassHighHz > this.cfg.bandpassLowHz)) {
+      throw new RangeError(
+        `Invalid band-pass range ${this.cfg.bandpassLowHz}..${this.cfg.bandpassHighHz} Hz`,
+      );
+    }
+    const rawWindow = Number.isFinite(this.cfg.accelWindowSamples)
+      ? this.cfg.accelWindowSamples
+      : DEFAULT_STANDING_DETECTOR_CONFIG.accelWindowSamples;
+    this.baseAccelWindow = Math.max(10, Math.round(rawWindow));
+    this.accelSqRing = new Float32Array(this.baseAccelWindow * 2);
+    this.activeAccelWindow = this.baseAccelWindow;
+    this.accelWarmupSamples = Math.min(this.activeAccelWindow, Math.round(50 * ACCEL_WARMUP_S));
+    this.hpCoeffs = computeButterworthHighPass(this.cfg.bandpassLowHz, 50);
+    this.lpCoeffs = computeButterworthLowPass(this.cfg.bandpassHighHz, 50);
   }
 
   reset(): void {
-    this.accelRing.fill(0);
-    this.accelHead = 0;
-    this.accelCount = 0;
+    this.configureFilterOdr(50);
+    this.resetAccelFilterState();
     this.lastAccelMs = null;
     this.accelOdrHz = null;
     this.accelAxis = null;
-    this.surgeRmsG = 0;
 
     this.resetD2v();
     this.lastSpeedSampleMs = null;
@@ -209,60 +298,87 @@ export class StandingValidator {
     this.lastFwFlagMs = null;
     this.phase = 'idle';
     this.episode = null;
+    this.suppressedSinceMs = null;
     this.suppressedBelowSinceMs = null;
     this.sparkline.length = 0;
     this.lastSparklineMs = 0;
   }
 
   /**
-   * Ingest a decoded 0xF9 accelerometer FIFO batch and update DC-removed `surgeRmsG`.
+   * Ingest a decoded 0xF9 accelerometer FIFO batch and update band-pass filtered `surgeRmsG`.
    * Returns a completed `standing_validation` marker payload if an active episode ended & confirmed.
    */
   pushAccelPacket(
     pkt: Pick<RawAccelF9, 'samplesG' | 'odrHz' | 'axis'>,
     nowMs: number,
   ): StandingValidationMarkerDetails | null {
-    this.accelOdrHz = pkt.odrHz;
-    this.accelAxis = pkt.axis;
+    if (pkt.samplesG.length > 0) {
+      this.accelOdrHz = pkt.odrHz;
+      this.accelAxis = pkt.axis;
+      this.configureFilterOdr(pkt.odrHz);
+    }
     return this.pushAccelSamples(pkt.samplesG, nowMs);
   }
 
   /**
-   * Ingest raw acceleration samples (in g) into the DC-removed rolling RMS ring buffer.
+   * Ingest raw acceleration samples (in g) through the 0.7–3.8 Hz Butterworth band-pass cascade
+   * into the rolling RMS ring buffer (zero per-sample heap allocations).
    */
   pushAccelSamples(
     samplesG: readonly number[],
     nowMs: number,
   ): StandingValidationMarkerDetails | null {
-    const cap = this.accelRing.length;
+    const cap = this.activeAccelWindow;
+    const hp = this.hpCoeffs;
+    const lp = this.lpCoeffs;
+    let gapResetChecked = false;
     let ingested = 0;
+
     for (let i = 0; i < samplesG.length; i += 1) {
-      const val = samplesG[i];
-      if (!Number.isFinite(val)) continue;
-      this.accelRing[this.accelHead] = val;
+      const x = samplesG[i];
+      if (!Number.isFinite(x)) continue;
+      if (!gapResetChecked) {
+        gapResetChecked = true;
+        if (this.lastAccelMs !== null && nowMs - this.lastAccelMs > this.cfg.accelTimeoutMs) {
+          this.resetAccelFilterState();
+        }
+      }
+      if (!this.filterPrimed) {
+        // Seed HP DF2T state to exact DC steady state so static tilt yields 0 immediately
+        this.hpZ1 = -hp.b0 * x;
+        this.hpZ2 = hp.b2 * x;
+        this.lpZ1 = 0;
+        this.lpZ2 = 0;
+        this.filterPrimed = true;
+      }
+      const yh = hp.b0 * x + this.hpZ1;
+      this.hpZ1 = hp.b1 * x - hp.a1 * yh + this.hpZ2;
+      this.hpZ2 = hp.b2 * x - hp.a2 * yh;
+
+      const yl = lp.b0 * yh + this.lpZ1;
+      this.lpZ1 = lp.b1 * yh - lp.a1 * yl + this.lpZ2;
+      this.lpZ2 = lp.b2 * yh - lp.a2 * yl;
+
+      this.accelSqRing[this.accelHead] = yl * yl;
       this.accelHead = (this.accelHead + 1) % cap;
       if (this.accelCount < cap) {
         this.accelCount += 1;
       }
       ingested += 1;
     }
+
     if (ingested > 0) {
       this.lastAccelMs = nowMs;
     }
 
-    // Zero-mean (DC-removed) RMS removes static frame tilt & gravity offset
-    if (this.accelCount > 0) {
-      let sum = 0;
-      for (let i = 0; i < this.accelCount; i += 1) {
-        sum += this.accelRing[i];
-      }
-      const mean = sum / this.accelCount;
+    if (this.accelCount >= this.accelWarmupSamples && this.accelCount > 0) {
       let sumSq = 0;
       for (let i = 0; i < this.accelCount; i += 1) {
-        const d = this.accelRing[i] - mean;
-        sumSq += d * d;
+        sumSq += this.accelSqRing[i];
       }
       this.surgeRmsG = Math.sqrt(sumSq / this.accelCount);
+    } else {
+      this.surgeRmsG = 0;
     }
 
     this.expireStaleSignals(nowMs);
@@ -342,6 +458,28 @@ export class StandingValidator {
     return this.evaluate(nowMs);
   }
 
+  private configureFilterOdr(odrHz: 50 | 100): void {
+    if (this.filterOdrHz === odrHz) return;
+    this.filterOdrHz = odrHz;
+    this.hpCoeffs = computeButterworthHighPass(this.cfg.bandpassLowHz, odrHz);
+    this.lpCoeffs = computeButterworthLowPass(this.cfg.bandpassHighHz, odrHz);
+    this.activeAccelWindow = odrHz === 100 ? this.baseAccelWindow * 2 : this.baseAccelWindow;
+    this.accelWarmupSamples = Math.min(this.activeAccelWindow, Math.round(odrHz * ACCEL_WARMUP_S));
+    this.resetAccelFilterState();
+  }
+
+  private resetAccelFilterState(): void {
+    this.accelSqRing.fill(0);
+    this.accelHead = 0;
+    this.accelCount = 0;
+    this.hpZ1 = 0;
+    this.hpZ2 = 0;
+    this.lpZ1 = 0;
+    this.lpZ2 = 0;
+    this.filterPrimed = false;
+    this.surgeRmsG = 0;
+  }
+
   private resetD2v(): void {
     this.d2vSqRing.fill(0);
     this.d2vHead = 0;
@@ -375,9 +513,19 @@ export class StandingValidator {
     if (this.phase !== 'active' || !this.episode) {
       return null;
     }
-    const details = this.buildMarkerDetails(this.episode, 'rejected_not_standing', nowMs);
+    const signalClearedTsMs = this.episode.belowReleaseSinceMs;
+    const dismissLatencyMs =
+      signalClearedTsMs !== null ? Math.max(0, nowMs - signalClearedTsMs) : null;
+    const details = this.buildMarkerDetails(
+      this.episode,
+      'rejected_not_standing',
+      nowMs,
+      signalClearedTsMs,
+      dismissLatencyMs,
+    );
     this.phase = 'suppressed';
     this.episode = null;
+    this.suppressedSinceMs = nowMs;
     this.suppressedBelowSinceMs = null;
     return details;
   }
@@ -413,7 +561,7 @@ export class StandingValidator {
   private isAccelLive(nowMs: number): boolean {
     return (
       this.lastAccelMs !== null &&
-      this.accelCount > 0 &&
+      this.accelCount >= this.accelWarmupSamples &&
       nowMs - this.lastAccelMs <= this.cfg.accelTimeoutMs
     );
   }
@@ -468,12 +616,22 @@ export class StandingValidator {
     }
 
     if (this.phase === 'suppressed') {
+      if (
+        this.suppressedSinceMs !== null &&
+        nowMs - this.suppressedSinceMs >= this.cfg.maxSuppressedMs
+      ) {
+        this.phase = 'idle';
+        this.suppressedSinceMs = null;
+        this.suppressedBelowSinceMs = null;
+        return null;
+      }
       if (belowRelease) {
         if (this.suppressedBelowSinceMs === null) {
           this.suppressedBelowSinceMs = nowMs;
         }
         if (nowMs - this.suppressedBelowSinceMs >= this.cfg.releaseHoldMs) {
           this.phase = 'idle';
+          this.suppressedSinceMs = null;
           this.suppressedBelowSinceMs = null;
         }
       } else {
@@ -510,7 +668,7 @@ export class StandingValidator {
         this.phase = 'idle';
         this.episode = null;
         if (durationMs >= this.cfg.minConfirmDurationMs) {
-          return this.buildMarkerDetails(ep, 'confirmed_no_tap', endTsMs);
+          return this.buildMarkerDetails(ep, 'confirmed_no_tap', endTsMs, endTsMs, 0);
         }
       }
     } else {
@@ -524,6 +682,8 @@ export class StandingValidator {
     ep: InternalEpisode,
     verdict: StandingValidationVerdict,
     endTsMs: number,
+    signalClearedTsMs: number | null,
+    dismissLatencyMs: number | null,
   ): StandingValidationMarkerDetails {
     const durationS = Number((Math.max(0, endTsMs - ep.startTsMs) / 1000).toFixed(2));
     const meanSurgeG = ep.surgeSamples > 0 ? ep.sumSurgeG / ep.surgeSamples : 0;
@@ -540,6 +700,8 @@ export class StandingValidator {
       meanCadenceRpm,
       fwStandingFlag: ep.fwStandingFlagSeen,
       source: ep.source,
+      signalClearedTsMs,
+      dismissLatencyMs,
     };
   }
 }

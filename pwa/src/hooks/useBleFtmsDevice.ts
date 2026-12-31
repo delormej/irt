@@ -162,6 +162,20 @@ export function formatRawStreamLabel(config: RawStreamConfig): string {
 
 export interface SetRawStreamOptions {
   silent?: boolean;
+  onUnsupported?: () => void;
+}
+
+export function isUnsupportedAdminError(err: unknown): boolean {
+  if (
+    err &&
+    typeof err === 'object' &&
+    'adminStatus' in err &&
+    (err as { adminStatus: unknown }).adminStatus === IRT_ADMIN_STATUS.ERR_UNSUPPORTED
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\(0x02\)/i.test(msg) || /unsupported command or page/i.test(msg);
 }
 
 /**
@@ -175,6 +189,7 @@ export async function runBleSetRawStream(opts: {
   sendAdminPage: (payload: Uint8Array) => Promise<unknown>;
   onSuccess: (config: RawStreamConfig, label: string) => void;
   onError: (message: string) => void;
+  onUnsupported?: () => void;
 }): Promise<boolean> {
   const label = formatRawStreamLabel(opts.config);
   try {
@@ -185,6 +200,9 @@ export async function runBleSetRawStream(opts: {
     opts.onSuccess({ ticks: opts.config.ticks, accel: opts.config.accel }, label);
     return true;
   } catch (err) {
+    if (isUnsupportedAdminError(err)) {
+      opts.onUnsupported?.();
+    }
     if (opts.silent) {
       return false;
     }
@@ -2157,15 +2175,23 @@ export function useBleFtmsDevice() {
             setRawStreamConfig(nextCfg);
           },
           onError: () => {},
+          onUnsupported: opts.onUnsupported,
         });
         return;
       }
 
       await runCommand(`Set Raw Stream (${label})`, async (client) => {
-        await executeBleSetRawStream({
-          config,
-          sendAdminPage: (payload) => client.sendAdminPage(payload),
-        });
+        try {
+          await executeBleSetRawStream({
+            config,
+            sendAdminPage: (payload) => client.sendAdminPage(payload),
+          });
+        } catch (err) {
+          if (isUnsupportedAdminError(err)) {
+            opts?.onUnsupported?.();
+          }
+          throw err;
+        }
         setRawStreamConfig({ ticks: config.ticks, accel: config.accel });
         setStatusMessage(`BLE Admin: Raw capture stream → ${label}.`);
       });

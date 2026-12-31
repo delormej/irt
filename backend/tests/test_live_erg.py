@@ -323,7 +323,7 @@ def test_disturbance_detection_and_recovery() -> None:
 
     # Shift marker disturbance at t=25 s: power drops to 160 W, returns to 200 W by t=30 s
     analyzer.process_record({"v": 1, "type": "marker", "elapsedMs": 25_000, "label": "shift_event"})
-    for t_s in range(25, 36):
+    for t_s in range(25, 40):
         ms = t_s * 1000
         pm = 160.0 if t_s < 28 else 200.0
         analyzer.process_record(_pkt(ms, "power_meter", 0x10, {"instantPowerW": pm, "cadenceRpm": 85}))
@@ -463,3 +463,281 @@ def test_analyze_ride_jsonl_summary_end_to_end() -> None:
     assert report.has_pm_data is True
     assert report.duration_s == pytest.approx(10.0, abs=0.01)
     json.dumps(report.model_dump(), allow_nan=False)
+
+
+def _encode_ftms_2ad2(speed_mps: float, power_w: int, cadence_rpm: float = 90.0) -> str:
+    speed_raw = int(round(speed_mps * 3.6 * 100.0)) & 0xFFFF
+    cad_raw = int(round(cadence_rpm * 2.0)) & 0xFFFF
+    return (
+        (0x0044).to_bytes(2, "little")
+        + speed_raw.to_bytes(2, "little")
+        + cad_raw.to_bytes(2, "little")
+        + int(power_w).to_bytes(2, "little", signed=True)
+    ).hex()
+
+
+def _encode_cps_2a63(power_w: int) -> str:
+    return ((0).to_bytes(2, "little") + int(power_w).to_bytes(2, "little", signed=True)).hex()
+
+
+def _ble_notify(elapsed_ms: int, char_uuid: str, hex_str: str, decoded: str = "") -> dict:
+    rec: dict = {
+        "v": 1,
+        "type": "ble",
+        "tsMs": 1_700_000_000_000 + elapsed_ms,
+        "elapsedMs": elapsed_ms,
+        "dir": "NOTIFY",
+        "serviceUuid": "00001826-0000-1000-8000-00805f9b34fb"
+        if "2ad2" in char_uuid.lower()
+        else "00001818-0000-1000-8000-00805f9b34fb",
+        "charUuid": char_uuid,
+        "hex": hex_str,
+    }
+    if decoded:
+        rec["decoded"] = decoded
+    return rec
+
+
+def test_background_flush_burst_after_gap_does_not_poison_metrics() -> None:
+    model = load_eddy_model("large")
+    analyzer = LiveErgAnalyzer(ride_id="dec31-burst", magnet_type="large")
+    ftms_uuid = "00002ad2-0000-1000-8000-00805f9b34fb"
+    cps_uuid = "00002a63-0000-1000-8000-00805f9b34fb"
+
+    # 80 s of healthy BLE riding with varying servo so PM lag correlation is well-defined
+    dt_drum = 0.0
+    for t_s in range(0, 80):
+        ms = t_s * 1000
+        v = 8.5
+        servo = 1050.0 if (t_s % 20) < 10 else 1350.0
+        if t_s > 0:
+            p_mag_prev = float(model.power_mag(v, prev_servo, dt_drum))
+            cool = (model.h0 + model.h1 * v) * dt_drum
+            dt_drum = max(0.0, min(120.0, dt_drum + 1.0 * (p_mag_prev - cool) / model.c_drum))
+        prev_servo = servo
+        p_model = float(model.power_base(v) + model.power_mag(v, servo, dt_drum))
+        analyzer.process_record(
+            _ble_notify(ms, ftms_uuid, _encode_ftms_2ad2(v, int(round(p_model))))
+        )
+        analyzer.process_record(
+            _ble_notify(ms, "e8990002", "", decoded=f"servo={int(servo)} target={int(round(p_model))}")
+        )
+        analyzer.process_record(_ble_notify(ms, cps_uuid, _encode_cps_2a63(int(round(p_model)))))
+
+    baseline = analyzer.summary()
+    base_a3 = {entry.name: entry for entry in baseline.model_comparison_a3}
+    base_raw_rmse = base_a3["raw_model"].rmse_w
+    base_rls_updates = baseline.rls_theta.update_count
+    base_steady_samples = baseline.baseline_a0.steady_samples
+    base_packets = baseline.total_packets
+    assert base_raw_rmse is not None and base_raw_rmse < 5.0
+    assert baseline.pm_lag_a2_corr is not None and baseline.pm_lag_a2_corr > 0.85
+
+    # Simulate Android Chrome 211.3 s suspension followed by 25 buffered 0x2AD2 packets in 100 ms
+    # (215-234 W) paired against 1 stale 154 W PM reading (Dec 31 ride 59c84222).
+    resume_ms = 80_000 + 211_300
+    for i in range(25):
+        ms = resume_ms + i * 4
+        burst_p = 215 + (i % 20)
+        analyzer.process_record(_ble_notify(ms, ftms_uuid, _encode_ftms_2ad2(9.2, burst_p)))
+    analyzer.process_record(_ble_notify(resume_ms + 100, cps_uuid, _encode_cps_2a63(154)))
+
+    after = analyzer.summary()
+    after_a3 = {entry.name: entry for entry in after.model_comparison_a3}
+    # Raw packets/lines are still counted
+    assert after.total_packets == base_packets + 26
+    assert after.total_lines == baseline.total_lines + 26
+    # Quarantined burst must not poison RMSE, RLS updates, steady metrics, or lag correlation
+    assert after.rls_theta.update_count == base_rls_updates
+    assert after.baseline_a0.steady_samples == base_steady_samples
+    assert after_a3["raw_model"].rmse_w == pytest.approx(base_raw_rmse, abs=0.01)
+    assert after.pm_lag_a2_corr is not None and after.pm_lag_a2_corr > 0.85
+
+
+def test_dense_burst_without_gap_is_quarantined() -> None:
+    model = load_eddy_model("large")
+    analyzer = LiveErgAnalyzer(ride_id="dense-no-gap", magnet_type="large")
+    ftms_uuid = "00002ad2-0000-1000-8000-00805f9b34fb"
+    cps_uuid = "00002a63-0000-1000-8000-00805f9b34fb"
+
+    dt_drum = 0.0
+    for t_s in range(0, 60):
+        ms = t_s * 1000
+        v = 8.5
+        servo = 1050.0 if (t_s % 20) < 10 else 1350.0
+        if t_s > 0:
+            p_mag_prev = float(model.power_mag(v, prev_servo, dt_drum))
+            cool = (model.h0 + model.h1 * v) * dt_drum
+            dt_drum = max(0.0, min(120.0, dt_drum + 1.0 * (p_mag_prev - cool) / model.c_drum))
+        prev_servo = servo
+        p_model = float(model.power_base(v) + model.power_mag(v, servo, dt_drum))
+        analyzer.process_record(_ble_notify(ms, ftms_uuid, _encode_ftms_2ad2(v, int(round(p_model)))))
+        analyzer.process_record(_ble_notify(ms, "e8990002", "", decoded=f"servo={int(servo)}"))
+        analyzer.process_record(_ble_notify(ms, cps_uuid, _encode_cps_2a63(int(round(p_model)))))
+
+    baseline = analyzer.summary()
+    assert baseline.pm_lag_a2_corr is not None and baseline.pm_lag_a2_corr > 0.85
+
+    # Sudden dense burst arriving only 0.5 s after last healthy packet (no >3 s gap)
+    # Keep speed steady at 8.5 m/s so _RLS_MAX_ABS_DVDT does not mask the burst,
+    # and interleave a stale 0x2A63 (120 W) packet between 0x2AD2 #1 and #4!
+    burst_ms = 59_500
+    base_rls_updates = baseline.rls_theta.update_count
+    base_steady_samples = baseline.baseline_a0.steady_samples
+    base_c0 = baseline.rls_theta.c0_w
+    base_kappa = baseline.rls_theta.kappa
+    base_raw_rmse = {e.name: e for e in baseline.model_comparison_a3}["raw_model"].rmse_w
+    analyzer.process_record(_ble_notify(burst_ms + 0, ftms_uuid, _encode_ftms_2ad2(8.5, 230)))
+    analyzer.process_record(_ble_notify(burst_ms + 2, cps_uuid, _encode_cps_2a63(120)))
+    for i in range(1, 25):
+        analyzer.process_record(_ble_notify(burst_ms + i * 4, ftms_uuid, _encode_ftms_2ad2(8.5, 230)))
+
+    after = analyzer.summary()
+    after_a3 = {entry.name: entry for entry in after.model_comparison_a3}
+    assert after.total_packets == baseline.total_packets + 26
+    assert after.rls_theta.update_count == base_rls_updates
+    assert after.rls_theta.c0_w == pytest.approx(base_c0, abs=1e-6)
+    assert after.rls_theta.kappa == pytest.approx(base_kappa, abs=1e-6)
+    assert after.baseline_a0.steady_samples == base_steady_samples
+    assert after_a3["raw_model"].rmse_w == pytest.approx(base_raw_rmse, abs=0.01)
+    assert after.pm_lag_a2_corr is not None and after.pm_lag_a2_corr > 0.85
+
+
+def test_legitimate_4hz_ant_packets_are_not_quarantined() -> None:
+    model = load_eddy_model("large")
+    analyzer = LiveErgAnalyzer(ride_id="ant-4hz", magnet_type="large")
+    # 4 Hz trainer 0x10 speed + 0xF1 + PM 0x10 (dt = 250 ms)
+    for i in range(160):  # 40 s
+        ms = i * 250
+        v = 8.5
+        servo = 1200.0
+        p_model = float(model.power_base(v) + model.power_mag(v, servo, 0.0))
+        analyzer.process_record(_pkt(ms, "trainer", 0x10, {"speedMps": v}))
+        analyzer.process_record(
+            _pkt(ms, "trainer", 0xF1, {"servoPosition": servo, "resistanceMode": 2, "target": p_model})
+        )
+        analyzer.process_record(_pkt(ms, "power_meter", 0x10, {"instantPowerW": p_model, "cadenceRpm": 90}))
+
+    summary = analyzer.summary()
+    assert summary.rls_theta.update_count > 100
+    assert summary.baseline_a0.steady_samples > 60
+
+
+def test_stale_f7_target_servo_does_not_override_live_f1_servo() -> None:
+    model = load_eddy_model("small")
+    analyzer = LiveErgAnalyzer(ride_id="stale-f7", magnet_type="small")
+    ftms_uuid = "00002ad2-0000-1000-8000-00805f9b34fb"
+    admin_uuid = "e8990003-0000-1000-8000-00805f9b34fb"
+
+    # Real 0xF1 framed BLE Admin notification: servo=2000 (0x07D0), mode=3 (sim/non-ERG), target=129
+    f1_hex = "00 61 F1 D0 07 81 C0 D4 AA 97"
+    # Stale frozen 0xF7 notification reporting seq=83 servo=800
+    f7_hex = "00 63 F7 20 03 0D 94 15 14 53"
+    f7_dec = "Data Page #99 · ERG Context (0xF7) seq=83 servo=800 dT=6.5C v=5.52m/s model_ff FREEZE"
+
+    analyzer.process_record(_ble_notify(0, ftms_uuid, _encode_ftms_2ad2(7.0, 140)))
+    analyzer.process_record(
+        {
+            "v": 1,
+            "type": "ble",
+            "elapsedMs": 100,
+            "dir": "NOTIFY",
+            "serviceUuid": "e8990001",
+            "charUuid": admin_uuid,
+            "hex": f1_hex,
+            "decoded": "Data Page #97 · Extra Info (0xF1)",
+        }
+    )
+    analyzer.process_record(
+        {
+            "v": 1,
+            "type": "ble",
+            "elapsedMs": 500,
+            "dir": "NOTIFY",
+            "serviceUuid": "e8990001",
+            "charUuid": admin_uuid,
+            "hex": f7_hex,
+            "decoded": f7_dec,
+        }
+    )
+
+    snap = analyzer.snapshot()
+    expected_mag_off = float(model.power_base(7.0) + model.power_mag(7.0, 2000.0, 0.0))
+    assert snap.telemetry.servo_pos == pytest.approx(2000.0, abs=0.1)
+    assert snap.telemetry.erg_target_w is None
+    assert snap.telemetry.model_watts == pytest.approx(expected_mag_off, abs=1.0)
+
+    # Also verify ANT+ 0xF1 record with targetServoPosition never overwrites live servoPosition
+    analyzer.process_record(
+        _pkt(1000, "trainer", 0xF1, {"targetServoPosition": 800, "resistanceMode": 3})
+    )
+    assert analyzer.snapshot().telemetry.servo_pos == pytest.approx(2000.0, abs=0.1)
+
+
+def test_in_burst_skips_servo_erg_cadence_and_pm_mutations() -> None:
+    analyzer = LiveErgAnalyzer(ride_id="burst-no-mutate", magnet_type="large")
+    ftms_uuid = "00002ad2-0000-1000-8000-00805f9b34fb"
+    cps_uuid = "00002a63-0000-1000-8000-00805f9b34fb"
+
+    for t_s in range(0, 10):
+        ms = t_s * 1000
+        analyzer.process_record(_ble_notify(ms, ftms_uuid, _encode_ftms_2ad2(8.5, 200, cadence_rpm=85)))
+        analyzer.process_record(_ble_notify(ms, "e8990002", "", decoded="servo=1200 target=200"))
+        analyzer.process_record(_ble_notify(ms, cps_uuid, _encode_cps_2a63(200)))
+
+    before = analyzer.snapshot()
+    # Gap > 3 s followed by burst containing oscillating servo, step target, cadence jump, and bogus power
+    resume_ms = 20_000
+    for i in range(10):
+        ms = resume_ms + i * 5
+        analyzer.process_record(_ble_notify(ms, ftms_uuid, _encode_ftms_2ad2(9.5, 450, cadence_rpm=130)))
+        analyzer.process_record(
+            _ble_notify(ms, "e8990002", "", decoded=f"servo={900 if i % 2 == 0 else 1400} target={350}")
+        )
+        analyzer.process_record(_ble_notify(ms, cps_uuid, _encode_cps_2a63(50)))
+
+    after = analyzer.snapshot()
+    assert after.telemetry.servo_pos == pytest.approx(before.telemetry.servo_pos, abs=0.1)
+    assert after.telemetry.erg_target_w == pytest.approx(before.telemetry.erg_target_w, abs=0.1)
+    assert after.telemetry.trainer_watts == pytest.approx(before.telemetry.trainer_watts, abs=0.1)
+    assert after.telemetry.pm_watts == pytest.approx(before.telemetry.pm_watts, abs=0.1)
+    assert after.telemetry.cadence_rpm == pytest.approx(before.telemetry.cadence_rpm, abs=0.1)
+    assert after.metrics.step_count == before.metrics.step_count
+    assert after.metrics.disturbance_count == before.metrics.disturbance_count
+    assert after.metrics.servo_moves_per_min is not None
+    assert after.metrics.servo_moves_per_min == pytest.approx(0.0, abs=0.1)
+
+
+def test_ble_tx_records_do_not_mutate_state_or_trigger_burst() -> None:
+    analyzer = LiveErgAnalyzer(ride_id="ble-tx-ignore", magnet_type="large")
+    ftms_uuid = "00002ad2-0000-1000-8000-00805f9b34fb"
+    cps_uuid = "00002a63-0000-1000-8000-00805f9b34fb"
+    admin_uuid = "e8990002-0000-1000-8000-00805f9b34fb"
+
+    analyzer.process_record(_ble_notify(0, ftms_uuid, _encode_ftms_2ad2(8.0, 180, cadence_rpm=85)))
+    analyzer.process_record(_ble_notify(250, cps_uuid, _encode_cps_2a63(182)))
+    before = analyzer.snapshot()
+
+    # Outgoing BLE TX writes (including dense bursts after a gap) must be ignored
+    for i in range(10):
+        ms = 10_000 + i * 5
+        analyzer.process_record(
+            {
+                "v": 1,
+                "type": "ble",
+                "elapsedMs": ms,
+                "dir": "TX",
+                "serviceUuid": "e8990001",
+                "charUuid": admin_uuid,
+                "hex": _encode_ftms_2ad2(14.0, 500, cadence_rpm=120),
+                "decoded": "servo=500 target=450 speed=14.0 power=500",
+            }
+        )
+
+    after = analyzer.snapshot()
+    assert after.telemetry.speed_mps == pytest.approx(before.telemetry.speed_mps, abs=0.01)
+    assert after.telemetry.trainer_watts == pytest.approx(before.telemetry.trainer_watts, abs=0.1)
+    assert after.telemetry.pm_watts == pytest.approx(before.telemetry.pm_watts, abs=0.1)
+    assert after.telemetry.servo_pos == before.telemetry.servo_pos
+    assert after.telemetry.erg_target_w == before.telemetry.erg_target_w
+    assert not analyzer._in_burst

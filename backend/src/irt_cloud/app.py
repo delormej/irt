@@ -592,6 +592,8 @@ def _finalize_ride_storage(
     manifest.updated_at = now_iso
     manifest.summary_available = True
     manifest.raw_bytes = len(raw_bytes)
+    if summary.magnet_type != manifest.magnet_type:
+        manifest.magnet_type = summary.magnet_type
     if summary.total_lines > 0:
         manifest.line_count = max(manifest.line_count, summary.total_lines)
     _save_ride_manifest(storage, manifest)

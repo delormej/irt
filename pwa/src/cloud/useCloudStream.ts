@@ -35,9 +35,48 @@ export interface UseCloudStreamParams {
   transportMode: RideTransportLiteral;
   isConnected: boolean;
   recording: boolean;
-  magnetType: MagnetTypeLiteral;
+  magnetType?: MagnetTypeLiteral;
   subscribeRawLogLine: (listener: (line: string) => void) => () => void;
   getSessionMetadata: () => SessionMetadata;
+}
+
+export function resolveEffectiveMagnetType(
+  liveMagnetType?: MagnetTypeLiteral,
+  configuredMagnetType?: MagnetTypeLiteral,
+): MagnetTypeLiteral {
+  return liveMagnetType ?? configuredMagnetType ?? 'large';
+}
+
+export interface VisibilityTransitionResult {
+  nextHiddenAtMs: number | null;
+  marker: {
+    label: 'app_backgrounded' | 'app_resumed';
+    details?: { hiddenDurationS: number };
+  } | null;
+}
+
+export function evaluateVisibilityTransition(
+  visibilityState: string,
+  hiddenAtMs: number | null,
+  nowMs: number,
+): VisibilityTransitionResult {
+  if (visibilityState === 'hidden') {
+    return {
+      nextHiddenAtMs: hiddenAtMs ?? nowMs,
+      marker: hiddenAtMs === null ? { label: 'app_backgrounded' } : null,
+    };
+  }
+  if (visibilityState === 'visible' && hiddenAtMs !== null) {
+    const hiddenDurationS = Number((Math.max(0, nowMs - hiddenAtMs) / 1000).toFixed(2));
+    return {
+      nextHiddenAtMs: null,
+      marker: {
+        label: 'app_resumed',
+        details: { hiddenDurationS },
+      },
+    };
+  }
+  return { nextHiddenAtMs: hiddenAtMs, marker: null };
 }
 
 const INITIAL_STREAM_STATE: CloudStreamStateSnapshot = {
@@ -94,6 +133,8 @@ export function useCloudStream({
   const managerRef = useRef<CloudStreamManager | null>(null);
   const unsubscribeLinesRef = useRef<(() => void) | null>(null);
   const manualStopForConnectionRef = useRef(false);
+  const startingRef = useRef(false);
+  const hiddenAtMsRef = useRef<number | null>(null);
   const prevConnectedRef = useRef(isConnected);
   const configRef = useRef(config);
   configRef.current = config;
@@ -138,7 +179,7 @@ export function useCloudStream({
     if (clientRef.current) {
       clientRef.current.setConfig(config.apiUrl, config.apiToken);
     }
-    if (!managerRef.current?.isActive) {
+    if (!managerRef.current?.isActive && !managerRef.current?.isStarting && !startingRef.current) {
       setStreamState((prev) => ({
         ...prev,
         status: isConfigured ? 'ready' : 'unconfigured',
@@ -282,7 +323,12 @@ export function useCloudStream({
         unsubscribeLinesRef.current = null;
       }
       const manager = managerRef.current;
-      if (!manager || !manager.isActive) return null;
+      if (
+        !manager ||
+        (!manager.isActive && !manager.isStarting && !manager.isStopping && !manager.currentRideId)
+      ) {
+        return null;
+      }
       const finalized = await manager.stop();
       if (finalized?.ride_id) {
         setLastCompletedRideId(finalized.ride_id);
@@ -299,27 +345,38 @@ export function useCloudStream({
       return null;
     }
     const manager = getManager();
-    if (manager.isActive) return manager.currentRideId;
+    if (manager.isActive || manager.isStarting || startingRef.current) {
+      return manager.currentRideId;
+    }
 
+    startingRef.current = true;
     setCloudError(null);
     setLatestSnapshot(null);
     manualStopForConnectionRef.current = false;
 
+    const resolvedMagnetType = resolveEffectiveMagnetType(
+      magnetType,
+      configRef.current.rideMetadata.magnetType,
+    );
     const meta = compactRideMetadata({
       ...configRef.current.rideMetadata,
-      magnetType: configRef.current.rideMetadata.magnetType ?? magnetType,
+      magnetType: resolvedMagnetType,
     });
     const sessionMeta = getSessionMetadata() as unknown as Record<string, unknown>;
 
     try {
       const rideId = await manager.start({
         transport: transportMode,
-        magnet_type: meta.magnetType,
+        magnet_type: resolvedMagnetType,
         client_name: configRef.current.clientName.trim() || 'IRT PWA',
         started_at: new Date().toISOString(),
         metadata: meta,
         session_meta: sessionMeta,
       });
+
+      if (!manager.isActive) {
+        return null;
+      }
 
       if (unsubscribeLinesRef.current) {
         unsubscribeLinesRef.current();
@@ -332,6 +389,8 @@ export function useCloudStream({
       const msg = err instanceof Error ? err.message : String(err);
       setCloudError(msg);
       return null;
+    } finally {
+      startingRef.current = false;
     }
   }, [getManager, getSessionMetadata, magnetType, subscribeRawLogLine, transportMode]);
 
@@ -342,7 +401,7 @@ export function useCloudStream({
 
     if (!isConnected && wasConnected) {
       manualStopForConnectionRef.current = false;
-      if (managerRef.current?.isActive) {
+      if (managerRef.current?.isActive || managerRef.current?.isStarting) {
         void stopStream(false);
       }
       return;
@@ -353,11 +412,45 @@ export function useCloudStream({
       isConfigured &&
       (isConnected || recording) &&
       !managerRef.current?.isActive &&
+      !managerRef.current?.isStarting &&
+      !startingRef.current &&
       !manualStopForConnectionRef.current
     ) {
       void startStream();
     }
   }, [config.autoStreamEnabled, isConnected, isConfigured, recording, startStream, stopStream]);
+
+  // Record Android/browser background suspension markers while streaming is active
+  useEffect(() => {
+    if (typeof document === 'undefined' || !streamState.rideId) {
+      hiddenAtMsRef.current = null;
+      return;
+    }
+
+    const handleVisibilityChange = () => {
+      if (!managerRef.current?.isActive) return;
+      const nowMs = Date.now();
+      const transition = evaluateVisibilityTransition(
+        document.visibilityState,
+        hiddenAtMsRef.current,
+        nowMs,
+      );
+      hiddenAtMsRef.current = transition.nextHiddenAtMs;
+      if (transition.marker) {
+        managerRef.current.enqueueMarker(
+          transition.marker.label,
+          transition.marker.details,
+          nowMs,
+        );
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      hiddenAtMsRef.current = null;
+    };
+  }, [streamState.rideId]);
 
   useEffect(() => {
     return () => {
@@ -418,9 +511,14 @@ export function useCloudStream({
     [getClient, updateConfig],
   );
 
-  const clearCredentials = useCallback(() => {
-    if (managerRef.current?.isActive) {
-      void stopStream(true);
+  const clearCredentials = useCallback(async () => {
+    if (
+      managerRef.current?.isActive ||
+      managerRef.current?.isStarting ||
+      managerRef.current?.isStopping ||
+      managerRef.current?.currentRideId
+    ) {
+      await stopStream(true);
     }
     clearCloudConfig();
     const fresh = createDefaultCloudConfig();
@@ -477,7 +575,7 @@ export function useCloudStream({
       try {
         const result = await getClient().analyzeRideCalibration(targetRideId, {
           mode: opts?.mode ?? 'coastdown',
-          magnetType: opts?.magnetType ?? configRef.current.rideMetadata.magnetType,
+          magnetType: opts?.magnetType ?? magnetType ?? configRef.current.rideMetadata.magnetType,
         });
         setCalResult(result);
         return result;
@@ -489,7 +587,7 @@ export function useCloudStream({
         setCalBusy(false);
       }
     },
-    [getClient, lastCompletedRideId, recentRides, streamState.rideId],
+    [getClient, lastCompletedRideId, magnetType, recentRides, streamState.rideId],
   );
 
   const analyzeCsv = useCallback(
@@ -503,7 +601,7 @@ export function useCloudStream({
       try {
         const result = await getClient().uploadCalibrationCsv(fileName, csvContent, {
           mode: opts?.mode ?? 'coastdown',
-          magnetType: opts?.magnetType ?? configRef.current.rideMetadata.magnetType,
+          magnetType: opts?.magnetType ?? magnetType ?? configRef.current.rideMetadata.magnetType,
         });
         setCalResult(result);
         return result;
@@ -515,7 +613,7 @@ export function useCloudStream({
         setCalBusy(false);
       }
     },
-    [getClient],
+    [getClient, magnetType],
   );
 
   const clearUploadSummary = useCallback(() => {

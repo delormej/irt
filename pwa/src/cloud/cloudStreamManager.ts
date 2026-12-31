@@ -101,6 +101,9 @@ export class CloudStreamManager {
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private flushChain: Promise<void> = Promise.resolve();
+  private startPromise: Promise<string> | null = null;
+  private stopPromise: Promise<FinalizeRideResponse | null> | null = null;
+  private startGeneration = 0;
 
   constructor(options: CloudStreamManagerOptions) {
     this.client = options.client;
@@ -117,6 +120,14 @@ export class CloudStreamManager {
 
   get isActive(): boolean {
     return this.active;
+  }
+
+  get isStarting(): boolean {
+    return this.startPromise !== null;
+  }
+
+  get isStopping(): boolean {
+    return this.stopping || this.stopPromise !== null;
   }
 
   get currentRideId(): string | null {
@@ -147,40 +158,82 @@ export class CloudStreamManager {
     this.emitState();
   }
 
-  async start(request: CreateRideRequest): Promise<string> {
-    if (this.active) {
-      return this.rideId ?? '';
+  start(request: CreateRideRequest): Promise<string> {
+    if (this.active && !this.stopPromise) {
+      return Promise.resolve(this.rideId ?? '');
+    }
+    if (this.startPromise) {
+      return this.startPromise;
     }
 
-    this.stopping = false;
-    this.lastError = null;
-    this.buffer = [];
-    this.nextChunkIndex = 0;
-    this.lastAckedChunkIndex = null;
-    this.linesSent = 0;
-    this.chunksSent = 0;
-    this.reconnectAttempt = 0;
-    this.usingHttpFallback = false;
-    this.startedMs = Date.now();
-    this.status = 'connecting';
-    this.emitState();
-
-    try {
-      const created = await this.client.createRide(request);
-      this.rideId = created.ride_id;
-      this.wsPath = created.ws_path || `/api/v1/rides/${encodeURIComponent(created.ride_id)}/stream`;
-      this.active = true;
+    const pendingStop = this.stopPromise;
+    const preWaitGen = this.startGeneration;
+    let gen = preWaitGen;
+    if (!pendingStop) {
+      gen = ++this.startGeneration;
+      this.stopping = false;
+      this.lastError = null;
+      this.status = 'connecting';
       this.emitState();
-
-      this.startFlushTimer();
-      void this.connectWebSocket();
-      return created.ride_id;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.status = 'error';
-      this.reportError(msg);
-      throw err;
     }
+
+    let startFinished = false;
+    let startAttempt!: Promise<string>;
+    startAttempt = (async () => {
+      try {
+        if (pendingStop) {
+          await pendingStop.catch(() => null);
+          if (this.startGeneration !== preWaitGen) {
+            return '';
+          }
+          gen = ++this.startGeneration;
+          this.stopping = false;
+          this.lastError = null;
+          this.status = 'connecting';
+          this.emitState();
+        }
+
+        this.buffer = [];
+        this.nextChunkIndex = 0;
+        this.lastAckedChunkIndex = null;
+        this.linesSent = 0;
+        this.chunksSent = 0;
+        this.reconnectAttempt = 0;
+        this.usingHttpFallback = false;
+        this.startedMs = Date.now();
+
+        const created = await this.client.createRide(request);
+        if (this.stopping || gen !== this.startGeneration) {
+          return created.ride_id;
+        }
+        this.rideId = created.ride_id;
+        this.wsPath =
+          created.ws_path || `/api/v1/rides/${encodeURIComponent(created.ride_id)}/stream`;
+        this.active = true;
+        this.emitState();
+
+        this.startFlushTimer();
+        void this.connectWebSocket();
+        return created.ride_id;
+      } catch (err) {
+        if (!this.stopping && gen === this.startGeneration) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.status = 'error';
+          this.reportError(msg);
+        }
+        throw err;
+      } finally {
+        startFinished = true;
+        if (this.startPromise === startAttempt) {
+          this.startPromise = null;
+        }
+      }
+    })();
+
+    if (!startFinished) {
+      this.startPromise = startAttempt;
+    }
+    return startAttempt;
   }
 
   enqueueLine(line: string): void {
@@ -442,58 +495,106 @@ export class CloudStreamManager {
     }
   }
 
-  async stop(finalPacketCount?: number): Promise<FinalizeRideResponse | null> {
-    if (!this.active && !this.rideId) {
-      return null;
+  stop(finalPacketCount?: number): Promise<FinalizeRideResponse | null> {
+    if (this.stopPromise && !this.startPromise) {
+      return this.stopPromise;
     }
 
-    const rideId = this.rideId;
+    const priorStop = this.stopPromise;
+    const inFlightStart = this.startPromise;
+    this.startPromise = null;
+    if (!this.active && !this.rideId && !inFlightStart && !priorStop) {
+      return Promise.resolve(null);
+    }
+
+    const stopGen = ++this.startGeneration;
+    const cancelPending = inFlightStart !== null;
+    const rideIdSnapshot = this.rideId;
     this.stopping = true;
     this.stopFlushTimer();
     this.clearReconnectTimer();
 
-    // Flush all remaining buffered lines before finalizing
-    await this.flush(true);
-
-    // Close WebSocket cleanly
-    const socket = this.ws;
-    this.ws = null;
-    this.wsAuthed = false;
-    if (socket) {
+    let stopFinished = false;
+    let currentStop!: Promise<FinalizeRideResponse | null>;
+    currentStop = (async () => {
       try {
-        socket.close(1000, 'ride_finalized');
-      } catch {
-        // Ignore close errors
-      }
-    }
-
-    let finalized: FinalizeRideResponse | null = null;
-    if (rideId) {
-      try {
-        finalized = await this.client.finalizeRide(rideId, {
-          ended_at: new Date().toISOString(),
-          ...(finalPacketCount !== undefined ? { final_packet_count: finalPacketCount } : {}),
-        });
-        if (finalized.summary) {
-          this.onFinalized?.(finalized.summary);
+        if (priorStop) {
+          await priorStop.catch(() => null);
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.reportError(`Finalize failed: ${msg}`);
-      }
-    }
 
-    this.active = false;
-    this.stopping = false;
-    this.rideId = null;
-    this.wsPath = null;
-    this.usingHttpFallback = false;
-    this.status = 'ready';
-    this.emitState();
-    return finalized;
+        let createdDuringCancel: string | null = null;
+        if (inFlightStart) {
+          createdDuringCancel = await inFlightStart.catch(() => null);
+        }
+
+        const targetRideId =
+          (createdDuringCancel || null) ?? (cancelPending ? null : rideIdSnapshot);
+        const ownsActiveRide = targetRideId !== null && this.rideId === targetRideId;
+
+        // Flush remaining buffered lines before closing socket when stopping the active ride
+        if (!cancelPending && (this.startGeneration === stopGen || ownsActiveRide)) {
+          await this.flush(true);
+        }
+
+        if (this.startGeneration === stopGen || ownsActiveRide) {
+          const socket = this.ws;
+          this.ws = null;
+          this.wsAuthed = false;
+          if (socket) {
+            try {
+              socket.close(1000, 'ride_finalized');
+            } catch {
+              // Ignore close errors
+            }
+          }
+        }
+
+        let finalized: FinalizeRideResponse | null = null;
+        if (targetRideId) {
+          try {
+            finalized = await this.client.finalizeRide(targetRideId, {
+              ended_at: new Date().toISOString(),
+              ...(finalPacketCount !== undefined ? { final_packet_count: finalPacketCount } : {}),
+            });
+            if (finalized.summary) {
+              this.onFinalized?.(finalized.summary);
+            }
+          } catch (err) {
+            if (this.startGeneration === stopGen) {
+              const msg = err instanceof Error ? err.message : String(err);
+              this.reportError(`Finalize failed: ${msg}`);
+            }
+          }
+        }
+
+        if (this.startGeneration === stopGen) {
+          this.active = false;
+          this.stopping = false;
+          this.rideId = null;
+          this.wsPath = null;
+          this.usingHttpFallback = false;
+          this.status = 'ready';
+          this.emitState();
+        }
+        return finalized;
+      } finally {
+        stopFinished = true;
+        if (this.stopPromise === currentStop) {
+          this.stopPromise = null;
+        }
+      }
+    })();
+
+    if (!stopFinished) {
+      this.stopPromise = currentStop;
+    }
+    return currentStop;
   }
 
   dispose(): void {
+    this.startGeneration += 1;
+    this.startPromise = null;
+    this.stopPromise = null;
     this.stopping = true;
     this.stopFlushTimer();
     this.clearReconnectTimer();

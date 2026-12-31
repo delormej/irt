@@ -527,7 +527,12 @@ export function useTrainerDevice() {
   const prevBlePmStateRef = useRef<DeviceConnectionState>('disconnected');
   useEffect(() => {
     ble.setExternalPowerMeter(
-      blePm.connectionState === 'connected' ? blePm.activeDevice : null,
+      blePm.connectionState === 'connected' && blePm.activeDevice
+        ? {
+            deviceId: blePm.hasRealSerial ? blePm.activeDevice.deviceId : 0,
+            deviceType: blePm.activeDevice.deviceType,
+          }
+        : null,
     );
     const prev = prevBlePmStateRef.current;
     prevBlePmStateRef.current = blePm.connectionState;
@@ -535,7 +540,9 @@ export function useTrainerDevice() {
       if (blePm.connectionState === 'connected') {
         ble.recordMarker('ble_pm_connected', {
           ...(blePm.deviceName ? { deviceName: blePm.deviceName } : {}),
-          ...(blePm.activeDevice ? { deviceId: blePm.activeDevice.deviceId } : {}),
+          ...(blePm.activeDevice && blePm.hasRealSerial
+            ? { deviceId: blePm.activeDevice.deviceId }
+            : {}),
           ...(blePm.batteryPct !== null ? { batteryPct: blePm.batteryPct } : {}),
         });
       } else if (prev === 'connected') {
@@ -552,6 +559,7 @@ export function useTrainerDevice() {
     blePm.batteryPct,
     blePm.connectionState,
     blePm.deviceName,
+    blePm.hasRealSerial,
   ]);
 
   const blePmPowerW =
@@ -1071,6 +1079,7 @@ export function useTrainerDevice() {
     activeDevice,
     deviceConnectionState,
     powerMeterDevice: isBle ? blePm.activeDevice : ant.powerMeterDevice,
+    powerMeterHasRealId: isBle ? blePm.hasRealSerial : true,
     powerMeterConnectionState: isBle ? blePm.connectionState : ant.powerMeterConnectionState,
     powerMeterTelemetry: isBle ? blePm.telemetry : ant.powerMeterTelemetry,
     busy: switching || (isBle ? ble.busy : ant.busy),

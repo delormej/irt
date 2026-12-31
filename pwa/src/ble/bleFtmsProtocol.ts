@@ -700,13 +700,26 @@ export function computeCadenceFromCrankRevs(
 }
 
 /**
+ * Returns true when DIS reports a valid non-zero 16-bit serial number
+ * (i.e. not a synthetic FNV-1a hash fallback from `formatPowerMeterDeviceId`).
+ */
+export function hasRealPowerMeterSerial(dis?: DisInfo | null): boolean {
+  const serial = dis?.serialNumber;
+  return (
+    typeof serial === 'number' &&
+    Number.isInteger(serial) &&
+    serial > 0 &&
+    serial <= 0xfffe
+  );
+}
+
+/**
  * Derive a deterministic non-zero 16-bit numeric display ID for a BLE power meter,
  * preferring DIS serial number when present and falling back to an FNV-1a hash of device.id.
  */
 export function formatPowerMeterDeviceId(deviceId: string, dis?: DisInfo | null): number {
-  if (dis?.serialNumber !== undefined && Number.isFinite(dis.serialNumber) && dis.serialNumber > 0) {
-    const serial16 = Math.trunc(dis.serialNumber) & 0xffff;
-    if (serial16 !== 0) return serial16;
+  if (hasRealPowerMeterSerial(dis)) {
+    return dis!.serialNumber!;
   }
   let hash = 0x811c9dc5;
   for (let i = 0; i < deviceId.length; i += 1) {

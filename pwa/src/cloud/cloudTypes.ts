@@ -25,7 +25,7 @@ export interface RideUserMetadata {
   pmZeroOffsetDone?: boolean;
   roomTempC?: number;
   controller?: string;
-  magnetType: MagnetTypeLiteral;
+  magnetType?: MagnetTypeLiteral;
   notes?: string;
 }
 
