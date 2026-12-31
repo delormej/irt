@@ -65,7 +65,7 @@ This document records the architectural decisions, security model, storage schem
 **Status:** Accepted  
 **Context:** The backend needs durable storage for incremental ride telemetry chunks, lossless reconstructed JSONL logs, live/final Phase 20 analysis outputs, and Phase 12 calibration artifacts — without provisioning a relational database or Firestore.
 
-**Decision:** Define an abstract [`StorageBackend`](file:///home/antigravity/delormej/irt/backend/src/irt_cloud/storage.py) with three implementations (`GCSStorageBackend`, `LocalStorageBackend`, `InMemoryStorageBackend`), all enforcing strict POSIX path-traversal validation (`validate_storage_path`, `validate_storage_prefix`). Persist all objects in `gs://irt-emotion-cloud-rides` using this layout:
+**Decision:** Define an abstract [`StorageBackend`](../backend/src/irt_cloud/storage.py) with three implementations (`GCSStorageBackend`, `LocalStorageBackend`, `InMemoryStorageBackend`), all enforcing strict POSIX path-traversal validation (`validate_storage_path`, `validate_storage_prefix`). Persist all objects in `gs://irt-emotion-cloud-rides` using this layout:
 
 ```text
 _rides/
@@ -108,7 +108,7 @@ calibrations/
 **Status:** Accepted  
 **Context:** During ERG validation rides (Phase 20), riders need real-time feedback on tracking accuracy, step settle time, disturbance recovery, servo chatter, drum heating, and residual model bias without waiting for post-ride Python scripts.
 
-**Decision:** Implement [`LiveErgAnalyzer`](file:///home/antigravity/delormej/irt/backend/src/irt_cloud/analysis/live_erg.py) consuming `antRecorder.ts` JSONL records (decoded fields **and** raw ANT+/BLE hex fallbacks) and maintaining:
+**Decision:** Implement [`LiveErgAnalyzer`](../backend/src/irt_cloud/analysis/live_erg.py) consuming `antRecorder.ts` JSONL records (decoded fields **and** raw ANT+/BLE hex fallbacks) and maintaining:
 - **Online virtual drum thermal ODE** integrating `ΔT_drum` using `EddyCurrentModel` (`c_drum`, `h0`, `h1`, clamped `dt <= 10 s`, `ΔT <= 120 °C`).
 - **§10 rolling steady-state metrics** (after 15 s post-step settle wait and with no active disturbance): bias, 3 s rolling PM RMSE, `% within ±5 W / ±10 W`, cross-zone spread (`mag_off >= 1600`, `light >= 1180`, `high < 1180`), and servo moves/min (`|Δservo| >= 2`).
 - **Step & disturbance detection:** ERG target steps `|ΔW| >= 20 W` track overshoot and `t5` (first time `|PM_3s - target| <= 5 W` held for 5 s). Disturbances trigger on `cadence` jumps `>= 8 rpm` or `shift`/`cadence`/`stand`/`sit`/`sprint` markers and track recovery back within `±5 W`.
@@ -135,7 +135,7 @@ calibrations/
 - `multipart/form-data` uploads (`.csv` or `.jsonl` file, optional `magnet_type` and `mode` fields), and
 - `application/json` (`CalibrationAnalyzeRideRequest`: `{ ride_id, magnet_type?, mode }`) analyzing any stored ride.
 
-Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/<cal_id>/` and delegate to [`analyze_calibration_bytes`](file:///home/antigravity/delormej/irt/backend/src/irt_cloud/analysis/calibration_api.py), which wraps `irt_cli.model.analyze_coastdown.analyze_file` and (when `mode="full"` and PM windows suffice) `irt_cli.model.analyze.fit_base_curve` / `fit_eddy_current`. Non-finite floats (`NaN`/`Inf`) and numpy scalars are sanitized recursively before JSON serialization.
+Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/<cal_id>/` and delegate to [`analyze_calibration_bytes`](../backend/src/irt_cloud/analysis/calibration_api.py), which wraps `irt_cli.model.analyze_coastdown.analyze_file` and (when `mode="full"` and PM windows suffice) `irt_cli.model.analyze.fit_base_curve` / `fit_eddy_current`. Non-finite floats (`NaN`/`Inf`) and numpy scalars are sanitized recursively before JSON serialization.
 
 **Rationale:**
 - Single canonical endpoint avoids route duplication and lets both the Calibration Lab CSV uploader and the Ride History "Analyze" button share identical schemas and storage semantics.
@@ -152,18 +152,18 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
 **Context:** Riders connect via WebUSB ANT+ or Web Bluetooth FTMS/Admin, and the PWA must stream telemetry transparently without blocking riding UI or losing packets on flaky garage Wi-Fi.
 
 **Decision:**
-- Persist non-bundle user settings (`apiUrl`, `apiToken`, `clientName`, `autoStreamEnabled`, `rideMetadata`) in browser `localStorage` via [`cloudConfigStorage.ts`](file:///home/antigravity/delormej/irt/pwa/src/cloud/cloudConfigStorage.ts).
-- Expose an observer subscription (`subscribeRawLogLine`) wired from `AntSessionRecorder` and trainer hooks into [`useCloudStream`](file:///home/antigravity/delormej/irt/pwa/src/cloud/useCloudStream.ts).
-- Verify backend URL & token via `GET /api/v1/auth/verify` in [`CloudClient`](file:///home/antigravity/delormej/irt/pwa/src/cloud/cloudClient.ts) (`Authorization: Bearer <token>` on every REST call).
-- Encapsulate transport resilience inside [`CloudStreamManager`](file:///home/antigravity/delormej/irt/pwa/src/cloud/cloudStreamManager.ts):
+- Persist non-bundle user settings (`apiUrl`, `apiToken`, `clientName`, `autoStreamEnabled`, `rideMetadata`) in browser `localStorage` via [`cloudConfigStorage.ts`](../pwa/src/cloud/cloudConfigStorage.ts).
+- Expose an observer subscription (`subscribeRawLogLine`) wired from `AntSessionRecorder` and trainer hooks into [`useCloudStream`](../pwa/src/cloud/useCloudStream.ts).
+- Verify backend URL & token via `GET /api/v1/auth/verify` in [`CloudClient`](../pwa/src/cloud/cloudClient.ts) (`Authorization: Bearer <token>` on every REST call).
+- Encapsulate transport resilience inside [`CloudStreamManager`](../pwa/src/cloud/cloudStreamManager.ts):
   - **WebSocket-first** (`wss://.../api/v1/rides/{ride_id}/stream`) with `{ type: 'auth', token }` as the first frame (never in the URL query string).
   - Buffers JSONL lines (capped at `10,000` lines), flushes batches every `1 s` or `15` lines.
   - **Exponential backoff reconnect** (`1 s` base, capped at `30 s`).
   - **Automatic HTTP chunk fallback** (`POST /api/v1/rides/{ride_id}/chunks`) whenever the WebSocket is unavailable/reconnecting, re-queuing failed batches at the front with restored `chunk_index` ordering.
   - Clean drain + `POST /api/v1/rides/{ride_id}/finalize` on stop or device disconnect.
 - Surface telemetry in two UI locations using domain naming (no phase labels in app code):
-  - [`LiveErgAnalysisCard`](file:///home/antigravity/delormej/irt/pwa/src/components/LiveErgAnalysisCard.tsx) renders live tracking, step settle, RLS `θ`, PM lag, and feedback on both the **Live Ride** screen (and Calibration Lab) and the **Cloud Console** tab.
-  - [`CloudConsoleView`](file:///home/antigravity/delormej/irt/pwa/src/components/CloudConsoleView.tsx) provides a dedicated **Cloud Console** tab with live feedback + quick markers, cross-ride fleet analytics (`GET /api/v1/analytics/fleet`), inline SVG tracking/drift trend charts, interactive ride report inspection, drag-and-drop multi-file local log import (`POST /api/v1/rides/import` for `.jsonl`, `.jsonl.gz`, and Calibration Lab `.csv` with SHA-256 deduplication), calibration fitting, and connection settings (`CloudSyncCard`).
+  - [`LiveErgAnalysisCard`](../pwa/src/components/LiveErgAnalysisCard.tsx) renders live tracking, step settle, RLS `θ`, PM lag, and feedback on both the **Live Ride** screen (and Calibration Lab) and the **Cloud Console** tab.
+  - [`CloudConsoleView`](../pwa/src/components/CloudConsoleView.tsx) provides a dedicated **Cloud Console** tab with live feedback + quick markers, cross-ride fleet analytics (`GET /api/v1/analytics/fleet`), inline SVG tracking/drift trend charts, interactive ride report inspection, drag-and-drop multi-file local log import (`POST /api/v1/rides/import` for `.jsonl`, `.jsonl.gz`, and Calibration Lab `.csv` with SHA-256 deduplication), calibration fitting, and connection settings (`CloudSyncCard`).
 
 **Rationale:**
 - Observer decoupling keeps `AntSessionRecorder` unaware of cloud networking; disabling auto-stream or leaving the backend unconfigured imposes zero network overhead.

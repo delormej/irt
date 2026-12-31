@@ -1,8 +1,11 @@
-name: Deploy IRT Bench PWA to GitHub Pages
+name: Redirect GitHub Pages to irt-emotion.cloud.run
 
 on:
   push:
     branches: [master, main]
+    paths:
+      - '.github/pages-redirect/**'
+      - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -15,33 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-deploy:
+  deploy-redirect:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: pwa
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: pwa/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - name: Mirror DFU firmware releases from delormej/irt
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/fetch-github-releases.mjs
-      - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: pwa/dist
+          path: .github/pages-redirect
       - id: deployment
         uses: actions/deploy-pages@v4

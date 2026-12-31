@@ -2,7 +2,7 @@ name: CI (Backend, CLI & PWA Tests)
 
 on:
   push:
-    branches: [feat/phase12-20-hosted-backend, master]
+    branches: [master]
     paths:
       - 'backend/**'
       - 'pwa/**'

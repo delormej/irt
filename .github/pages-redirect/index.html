@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Moved to irt-emotion.cloud.run</title>
+    <meta http-equiv="refresh" content="0; url=https://irt-emotion.cloud.run/" />
+    <link rel="canonical" href="https://irt-emotion.cloud.run/" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        text-align: center;
+        background: #f5fafb;
+        color: #161d1e;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #0e1415;
+          color: #dde4e5;
+        }
+        a.cta {
+          background: #80d4dc;
+          color: #00363b;
+        }
+      }
+      main {
+        max-width: 460px;
+      }
+      h1 {
+        font-size: 1.4rem;
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 0 0 20px;
+        line-height: 1.5;
+        opacity: 0.85;
+      }
+      a.cta {
+        display: inline-block;
+        padding: 12px 20px;
+        border-radius: 999px;
+        background: #006874;
+        color: #ffffff;
+        text-decoration: none;
+        font-weight: 600;
+      }
+    </style>
+    <script>
+      (function () {
+        var target = 'https://irt-emotion.cloud.run/' + window.location.search + window.location.hash;
+        function go() {
+          window.location.replace(target);
+        }
+        var cleanup = [];
+        try {
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            cleanup.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(
+                  regs.map(function (reg) {
+                    return reg.unregister().catch(function () {});
+                  }),
+                );
+              }).catch(function () {}),
+            );
+          }
+          if ('caches' in window && window.caches.keys) {
+            cleanup.push(
+              window.caches.keys().then(function (keys) {
+                return Promise.all(
+                  keys.map(function (key) {
+                    return window.caches.delete(key).catch(function () {});
+                  }),
+                );
+              }).catch(function () {}),
+            );
+          }
+        } catch (err) {
+          // Ignore storage/SW access errors and redirect immediately.
+        }
+        if (cleanup.length === 0) {
+          go();
+          return;
+        }
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          go();
+        }
+        var timer = setTimeout(finish, 250);
+        Promise.all(cleanup).then(function () {
+          clearTimeout(timer);
+          finish();
+        }, function () {
+          clearTimeout(timer);
+          finish();
+        });
+      })();
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Inside Ride Bench has moved</h1>
+      <p>
+        This app is now hosted on Cloud Run. You are being redirected automatically from GitHub
+        Pages.
+      </p>
+      <a class="cta" href="https://irt-emotion.cloud.run/">Continue to irt-emotion.cloud.run</a>
+    </main>
+  </body>
+</html>

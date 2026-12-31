@@ -148,28 +148,24 @@ Replace `<START>,<END>` with the line range of the new version's section in `fir
 gh release view "$VER" --json tagName,url,assets
 ```
 
-### 7. Confirm PWA Sync & GitHub Pages Deployment
+### 7. Confirm PWA Sync & Cloud Run Deployment
 
-Publishing the GitHub Release automatically triggers `.github/workflows/sync-pages-on-release.yml`, which dispatches `.github/workflows/deploy-pages.yml` on `master`. That workflow runs `pwa/scripts/fetch-github-releases.mjs` to mirror `.zip` release assets into `pwa/public/firmware/` and deploys GitHub Pages.
+The production PWA is hosted at **https://irt-emotion.cloud.run/** (GitHub Pages redirects there). Cloud Build runs `backend/Dockerfile`, which executes `pwa/scripts/fetch-github-releases.mjs` to mirror `.zip` release assets into the built image.
 
-Confirm both workflows run and succeed:
-
-```bash
-gh run list --limit 5
-# Optional: watch the dispatched deploy-pages.yml run
-gh run watch <RUN_ID>
-```
-
-If `sync-pages-on-release.yml` succeeded or was missed and the new `.zip` is still not live in the PWA, manually trigger `deploy-pages.yml`:
+After publishing the GitHub Release, trigger a Cloud Build run on `master` and verify it succeeds:
 
 ```bash
-gh workflow run deploy-pages.yml --ref master
+gcloud builds triggers run github-irt-push-trigger \
+  --branch=master \
+  --project=irt-emotion-cloud \
+  --region=us-west4
+gcloud builds list --project=irt-emotion-cloud --region=us-west4 --limit=3
 ```
 
 ## Common Pitfalls
 
 - **Leaving `_build/` on debug:** Always run `./docker-build.sh clean && ./docker-build.sh` after `./docker-build.sh debug`.
-- **Stopping after CHANGELOG + local build:** A release is not complete until the tag is pushed, `gh release create` uploads the `.zip`, and `sync-pages-on-release.yml` → `deploy-pages.yml` succeeds.
+- **Stopping after CHANGELOG + local build:** A release is not complete until the tag is pushed, `gh release create` uploads the `.zip`, and Cloud Build deploys the mirrored release to `https://irt-emotion.cloud.run/`.
 - **Wrong tag prefix:** Use bare semver (`<X.Y.Z>`), not `v<X.Y.Z>`.
 - **Missing `gh release` asset:** Without `IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip` attached, `fetch-github-releases.mjs` cannot mirror it into the PWA.
 - **Hardcoding transient versions in docs/skills:** Keep OTA/CLI/smoke-test examples generic (`IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip`, `<X.Y.Z>`) instead of bumping them on every release.

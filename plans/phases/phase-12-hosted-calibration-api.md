@@ -1,6 +1,6 @@
 # Phase 12 — Hosted Calibration Analysis API
 
-**Status:** Implemented on Branch (`feat/phase12-20-hosted-backend`)  
+**Status:** Implemented (Merged to `master`, live at https://irt-emotion.cloud.run/)  
 **Master Plan:** [master_plan.md](../master_plan.md)  
 **Target Components:** `backend/` (`irt-cloud`, FastAPI on Cloud Run), `cli/` (`irt_cli.model`), `pwa/` (`pwa/src/cloud/`), GCS (`gs://irt-emotion-cloud-rides`)  
 **Architecture Docs:** [docs/cloud-backend-decisions.md](../../docs/cloud-backend-decisions.md) · [backend/README.md](../../backend/README.md)
@@ -17,7 +17,7 @@ Wrap `irt_cli.model` directly in a lightweight FastAPI service hosted on Google 
 
 ---
 
-## Implemented Scope (`feat/phase12-20-hosted-backend`)
+## Implemented Scope
 
 - **Hosted Calibration API (`POST /api/v1/calibration/analyze`):**
   - Accepts both `multipart/form-data` (`.csv` or `.jsonl` upload with optional `magnet_type` and `mode`) and `application/json` (`CalibrationAnalyzeRideRequest` referencing a stored `ride_id`).
@@ -33,7 +33,6 @@ Wrap `irt_cli.model` directly in a lightweight FastAPI service hosted on Google 
 - **Verification:**
   - Unit and end-to-end integration tests in `backend/tests/` (`test_auth.py`, `test_storage.py`, `test_live_phase20.py`, `test_calibration_api.py`, `test_e2e_stream.py`) and PWA Vitest suites under `pwa/src/cloud/`.
 
-## Next Steps (Deployment)
+## Deployment
 
-- Complete one-time privileged GCP setup (APIs, `gs://irt-emotion-cloud-rides`, Secret Manager secret `irt-api-token`, runtime SA IAM bindings) documented in [docs/cloud-backend-decisions.md](../../docs/cloud-backend-decisions.md#cloud-run-deployment--operations-runbook).
-- Run `PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh` (uses `--no-build --base-image=python313 --run-upload` for service `irt-emotion-api` in `us-west4`).
+Deployed automatically on pushes to `master` (matching `backend/**`, `pwa/**`, `cli/src/irt_cli/model/**`, or `cloudbuild.yaml`) via GCP Cloud Build ([`cloudbuild.yaml`](../../cloudbuild.yaml)) and the multi-stage [`backend/Dockerfile`](../../backend/Dockerfile) to Cloud Run service `irt-emotion-api` (`us-west4`, https://irt-emotion.cloud.run/). Manual fallback: `gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .` (or `PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh`).

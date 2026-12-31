@@ -1,6 +1,6 @@
 # Inside Ride ANT+ Bench (WebUSB PWA + Python CLI)
 
-**Live App:** [https://delormej.github.io/irt-pwa/](https://delormej.github.io/irt-pwa/)
+**Live App:** [https://irt-emotion.cloud.run/](https://irt-emotion.cloud.run/) *(GitHub Pages redirects here)*
 
 Cross-platform WebUSB Progressive Web App and companion Python CLI for Inside Ride (IRT) rollers — works on **Linux (Omarchy / Arch)**, **macOS**, **Windows (WinUSB)**, and **Android (USB-C OTG)** in Chrome / Chromium / Edge / Brave.
 
@@ -34,7 +34,7 @@ Open **`http://localhost:5173`** in Chromium/Chrome, click **Connect ANT+ Stick*
 
 ## Running on Android (USB-C OTG)
 
-1. Open **[https://delormej.github.io/irt-pwa/](https://delormej.github.io/irt-pwa/)** in Chrome on Android.
+1. Open **[https://irt-emotion.cloud.run/](https://irt-emotion.cloud.run/)** in Chrome on Android.
 2. Tap **Add to Home Screen** to install as a standalone PWA.
 3. Plug in your ANT+ USB stick via a USB-C OTG adapter and tap **Connect ANT+ Stick**.
 
@@ -48,7 +48,7 @@ With bootloader v1.3+, you can flash directly from **Section 4** of the PWA on b
 2. Click **1. Reboot to DFU (ANT+)** (or skip if already in DFU mode).
 3. Click **2. Connect BLE & Flash**, select **`IRT DFU`** in the Bluetooth picker, and wait for 100% + reboot.
 
-**GitHub Releases Mirror (CORS-free downloads):** During GitHub Pages deployment (`.github/workflows/deploy-pages.yml`), `npm run fetch:firmware` mirrors all `delormej/irt` release `.zip` assets into `public/firmware/` with a same-origin `manifest.json` so browsers never hit GitHub's cross-origin release-asset CORS block. Re-syncs are triggered automatically via `repository_dispatch: irt-release` (when a new `delormej/irt` release is published), `workflow_dispatch`, or any push to `main`. In CI, any failed `.zip` mirror aborts deployment so broken manifests are never published.
+**GitHub Releases Mirror (CORS-free downloads):** During Cloud Build container builds (`backend/Dockerfile` via `cloudbuild.yaml`), `node scripts/fetch-github-releases.mjs` mirrors `delormej/irt` release `.zip` assets into `public/firmware/` with a same-origin `manifest.json` so browsers never hit GitHub's cross-origin release-asset CORS block. Trigger a rebuild after publishing a new firmware release via `gcloud builds triggers run github-irt-push-trigger --branch=master --project=irt-emotion-cloud --region=us-west4`.
 
 ### Legacy Bootloader (≤ v1.2) — Python CLI or nRF Connect
 Units still running older bootloaders (`00001530-1212-efde-1523-785feabcd123`) are blocked by Chrome's Web Bluetooth GATT blocklist. Use either:
