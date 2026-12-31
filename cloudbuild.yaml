@@ -66,7 +66,8 @@ steps:
       - ${_SERVICE}
       - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
       - --region=${_REGION}
-      - --allow-unauthenticated
+      # Omit --allow-unauthenticated so deploys preserve existing IAM without calling SetIamPolicy
+      # (allUsers -> roles/run.invoker is managed once on the service by a project owner).
       - --concurrency=80
       - --timeout=3600
       - --memory=1Gi
