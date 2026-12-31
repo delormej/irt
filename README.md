@@ -15,6 +15,12 @@ Consolidated mono-repo for the Inside Ride e-Motion smart roller firmware, WebUS
   - [PWA Guide](pwa/README.md) · [Python CLI & Model Analysis](cli/README.md)
   - [Engineering Master Plan & Research](plans/master_plan.md)
 
+> **Windows ANT+ USB stick note (PWA vs. Zwift):** The same Dynastream/Garmin ANT+ stick (`0fcf:1008` USB2 or `0fcf:1009` USB-m) works with both the PWA and Zwift, but Windows binds only one driver per stick:
+> - **WinUSB (`libwdi` / Zadig):** Required for Chrome/Edge WebUSB in the **PWA**. Zwift will not see the ANT+ stick at all while this driver is installed.
+> - **Dynastream / `libusb-win32`:** Required for **Zwift** (and Garmin Express). With this driver installed, Chrome's WebUSB picker still lists the stick, but opening it fails with `Access denied`.
+>
+> To switch between them on Windows, use **Device Manager → Update driver → Browse my computer → Let me pick from a list** (or uninstall the `libwdi` driver and let Windows Update / Garmin Express reinstall the standard ANT driver). If you use both regularly, connect the PWA over **BLE** or use a second ANT+ stick.
+
 ## Button Press Guide
 
 ### Enclosure Pushbutton (`PIN_PBSW`)
