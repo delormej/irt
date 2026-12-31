@@ -1656,6 +1656,75 @@ a:hover {
   color: var(--md-sys-color-on-secondary-container);
 }
 
+.md-nav-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.md-nav-more-menu {
+  position: fixed;
+  right: 12px;
+  bottom: calc(var(--md-nav-bar-height) + env(safe-area-inset-bottom, 0px) + 8px);
+  z-index: 32;
+  min-width: 200px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  box-shadow: var(--md-sys-elevation-3);
+}
+
+@media (min-width: 600px) {
+  .md-nav-more-backdrop,
+  .md-nav-more-menu {
+    display: none;
+  }
+}
+
+.md-nav-more-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  font-family: var(--md-ref-typeface-plain);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+.md-nav-more-item:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.md-nav-more-item.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 600;
+}
+
+.md-nav-more-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.md-nav-more-item.active .md-nav-more-item-icon {
+  color: var(--md-sys-color-on-secondary-container);
+}
+
 /* ==========================================================================
    M3 Cards & Responsive Grids
    ========================================================================== */

@@ -166,6 +166,7 @@ import {
   LinkIcon,
   MemoryIcon,
   MoonIcon,
+  MoreHorizIcon,
   PauseIcon,
   PlayIcon,
   PowerSettingsIcon,
@@ -232,6 +233,14 @@ const NAV_ITEMS: { id: NavTab; label: string; shortLabel: string; title: string 
     title: 'Firmware Update',
   },
 ];
+
+const MOBILE_PRIMARY_NAV_IDS: NavTab[] = ['ride', 'calibration', 'firmware'];
+const MOBILE_PRIMARY_NAV_ITEMS = MOBILE_PRIMARY_NAV_IDS.map((id) =>
+  NAV_ITEMS.find((item) => item.id === id)!,
+);
+const MOBILE_OVERFLOW_NAV_ITEMS = NAV_ITEMS.filter(
+  (item) => !MOBILE_PRIMARY_NAV_IDS.includes(item.id),
+);
 
 const WHEEL_SIZE_PRESETS = [
   { label: '700×23c', mm: 2096 },
@@ -393,6 +402,7 @@ export function App() {
     },
   });
   const [activeTab, setActiveTab] = useState<NavTab>('bench');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [navHidden, setNavHidden] = useState<boolean>(getInitialNavHidden);
   const {
@@ -400,6 +410,17 @@ export function App() {
     updateServiceWorker,
   } = useRegisterSW();
   const appVersionLabel = `v${__APP_VERSION__} · ${__GIT_SHA__}`;
+
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -6237,8 +6258,42 @@ export function App() {
       </div>
 
       {/* Bottom Navigation Bar (Mobile / Compact < 600px) */}
+      {mobileMoreOpen && (
+        <>
+          <div
+            className="md-nav-more-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileMoreOpen(false)}
+          />
+          <div
+            className="md-nav-more-menu"
+            role="menu"
+            aria-label="More navigation options"
+          >
+            {MOBILE_OVERFLOW_NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  aria-current={active ? 'page' : undefined}
+                  className={`md-nav-more-item ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMoreOpen(false);
+                  }}
+                >
+                  <span className="md-nav-more-item-icon">{renderNavIcon(item.id)}</span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
       <nav className="md-nav-bar" role="tablist" aria-label="Mobile navigation">
-        {NAV_ITEMS.map((item) => {
+        {MOBILE_PRIMARY_NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
           return (
             <button
@@ -6247,13 +6302,30 @@ export function App() {
               role="tab"
               aria-selected={active}
               className={`md-nav-bar-item ${active ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileMoreOpen(false);
+              }}
             >
               <span className="md-nav-bar-pill">{renderNavIcon(item.id)}</span>
               <span>{item.shortLabel}</span>
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={mobileMoreOpen}
+          className={`md-nav-bar-item ${
+            mobileMoreOpen || !MOBILE_PRIMARY_NAV_IDS.includes(activeTab) ? 'active' : ''
+          }`}
+          onClick={() => setMobileMoreOpen((open) => !open)}
+        >
+          <span className="md-nav-bar-pill">
+            <MoreHorizIcon size={22} />
+          </span>
+          <span>More</span>
+        </button>
       </nav>
 
       <LedReferenceModal open={showLedRef} onClose={() => setShowLedRef(false)} />
