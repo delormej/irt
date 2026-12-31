@@ -2,7 +2,7 @@
 
 FastAPI service (`irt-emotion-api`) for **Phase 12** (hosted calibration analysis wrapping `irt_cli.model`) and **Phase 20** (live ERG/PM ride streaming, persistence, and online feedback/RLS analysis).
 
-Designed for Google Cloud Run (`us-west4`, project `irt-emotion-cloud`) with Google Cloud Storage (`gs://irt-emotion-cloud-rides`) and **Option #1 Shared Bearer API Token (`IRT_API_TOKEN`)** auth — zero secrets embedded in the PWA bundle and zero native crypto/hardware dependencies.
+Designed for Google Cloud Run (`us-east1`, project `irt-emotion-cloud`) with Google Cloud Storage (`gs://irt-emotion-cloud-rides`) and **Option #1 Shared Bearer API Token (`IRT_API_TOKEN`)** auth — zero secrets embedded in the PWA bundle and zero native crypto/hardware dependencies.
 
 ## Local Development
 
@@ -63,7 +63,7 @@ python3 backend/scripts/upload_local_logs.py ~/Downloads/irt-*.jsonl data/bench_
 | `IRT_API_TOKEN` | Yes (fails to boot if missing) | `""` (fails closed `401`) | Shared Bearer API token(s); comma-separated list enables zero-downtime rotation |
 | `IRT_STORAGE_BACKEND` | Yes | `gcs` if bucket set, else `local` | `gcs`, `local`, or `memory` |
 | `IRT_GCS_BUCKET` | When `gcs` | `""` | Persistent GCS bucket name |
-| `IRT_REGION` | No | `us-west4` | Reported region metadata |
+| `IRT_REGION` | No | `us-east1` | Reported region metadata |
 | `IRT_ALLOWED_ORIGINS` | No | GitHub Pages + localhost Vite | Comma-separated CORS allowlist |
 | `IRT_AUTH_RATE_LIMIT_REQUESTS` | No | `30` | Failed-auth attempts allowed per window per IP |
 | `IRT_AUTH_RATE_LIMIT_WINDOW_SECONDS` | No | `60` | Sliding rate-limit window (seconds) |
@@ -87,7 +87,7 @@ Production deployments run inside GCP via [`cloudbuild.yaml`](../cloudbuild.yaml
 Manual Cloud Build deploy:
 
 ```bash
-gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .
+gcloud builds submit --project=irt-emotion-cloud --region=us-east1 --config=cloudbuild.yaml .
 ```
 
 See [ADR-008](../docs/cloud-backend-decisions.md#adr-008-automated-cloud-run-cicd-via-cloud-build-read-only-github-ci) for full setup details.

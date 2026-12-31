@@ -28,7 +28,7 @@ def _make_settings(storage_dir: Path) -> Settings:
     return Settings(
         storage_backend="local",
         local_storage_dir=str(storage_dir),
-        region="us-west4",
+        region="us-east1",
         api_tokens=(PRIMARY_TOKEN, SECONDARY_TOKEN),
         allowed_origins=(ORIGIN, "http://localhost:5173"),
         auth_rate_limit_requests=30,
@@ -213,7 +213,7 @@ def test_e2e_bearer_auth_ws_stream_fallback_and_calibration(tmp_path: Path) -> N
         "service": "irt-emotion-api",
         "version": "0.1.0",
         "storage_backend": "local",
-        "region": "us-west4",
+        "region": "us-east1",
     }
 
     # 2. Shared Bearer API token verification (primary, rotated secondary, missing, wrong)

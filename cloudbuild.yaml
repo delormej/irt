@@ -1,10 +1,10 @@
 # End-to-end Cloud Build pipeline for IRT Emotion Cloud (FastAPI API + same-origin PWA).
 # Builds the multi-stage container inside GCP with zero credentials shared with GitHub.
 # Manual run:
-#   gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .
+#   gcloud builds submit --project=irt-emotion-cloud --region=us-east1 --config=cloudbuild.yaml .
 
 substitutions:
-  _REGION: us-west4
+  _REGION: us-east1
   _SERVICE: irt-emotion-api
   _REPO: irt-emotion-api
   _GCS_BUCKET: irt-emotion-cloud-rides

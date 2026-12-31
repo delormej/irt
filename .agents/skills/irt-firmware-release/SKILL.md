@@ -158,8 +158,8 @@ After publishing the GitHub Release, trigger a Cloud Build run on `master` and v
 gcloud builds triggers run github-irt-push-trigger \
   --branch=master \
   --project=irt-emotion-cloud \
-  --region=us-west4
-gcloud builds list --project=irt-emotion-cloud --region=us-west4 --limit=3
+  --region=us-east1
+gcloud builds list --project=irt-emotion-cloud --region=us-east1 --limit=3
 ```
 
 ## Common Pitfalls

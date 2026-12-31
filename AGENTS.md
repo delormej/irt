@@ -21,4 +21,4 @@ Follow the [irt-firmware-release](.agents/skills/irt-firmware-release/SKILL.md) 
 3. **Hardware smoke test** (recommended before tagging): run the [irt-release-smoke-test](.agents/skills/irt-release-smoke-test/SKILL.md) skill.
 4. **Update `firmware/CHANGELOG.txt`** with changes, artifact sizes/deltas, flash/RAM headroom, test counts, and smoke-test results; commit and push `master`.
 5. **Tag & publish GitHub Release** (bare semver `<X.Y.Z>`, no `v` prefix) with `IRT_V2_REV_A1_C_<X>_<Y>_<Z>.zip` attached.
-6. **Verify PWA sync:** Trigger (or confirm) Cloud Build on `master` so `backend/Dockerfile` mirrors the new `.zip` release asset and deploys `https://irt-emotion.cloud.run/`: `gcloud builds triggers run github-irt-push-trigger --branch=master --project=irt-emotion-cloud --region=us-west4`.
+6. **Verify PWA sync:** Trigger (or confirm) Cloud Build on `master` so `backend/Dockerfile` mirrors the new `.zip` release asset and deploys `https://irt-emotion.cloud.run/`: `gcloud builds triggers run github-irt-push-trigger --branch=master --project=irt-emotion-cloud --region=us-east1`.

@@ -48,7 +48,7 @@ With bootloader v1.3+, you can flash directly from **Section 4** of the PWA on b
 2. Click **1. Reboot to DFU (ANT+)** (or skip if already in DFU mode).
 3. Click **2. Connect BLE & Flash**, select **`IRT DFU`** in the Bluetooth picker, and wait for 100% + reboot.
 
-**GitHub Releases Mirror (CORS-free downloads):** During Cloud Build container builds (`backend/Dockerfile` via `cloudbuild.yaml`), `node scripts/fetch-github-releases.mjs` mirrors `delormej/irt` release `.zip` assets into `public/firmware/` with a same-origin `manifest.json` so browsers never hit GitHub's cross-origin release-asset CORS block. Trigger a rebuild after publishing a new firmware release via `gcloud builds triggers run github-irt-push-trigger --branch=master --project=irt-emotion-cloud --region=us-west4`.
+**GitHub Releases Mirror (CORS-free downloads):** During Cloud Build container builds (`backend/Dockerfile` via `cloudbuild.yaml`), `node scripts/fetch-github-releases.mjs` mirrors `delormej/irt` release `.zip` assets into `public/firmware/` with a same-origin `manifest.json` so browsers never hit GitHub's cross-origin release-asset CORS block. Trigger a rebuild after publishing a new firmware release via `gcloud builds triggers run github-irt-push-trigger --branch=master --project=irt-emotion-cloud --region=us-east1`.
 
 ### Legacy Bootloader (≤ v1.2) — Python CLI or nRF Connect
 Units still running older bootloaders (`00001530-1212-efde-1523-785feabcd123`) are blocked by Chrome's Web Bluetooth GATT blocklist. Use either:

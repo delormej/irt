@@ -25,7 +25,7 @@
     },
     "condition": {
       "tagState": "ANY",
-      "olderThan": "604800s"
+      "olderThan": "86400s"
     }
   }
 ]

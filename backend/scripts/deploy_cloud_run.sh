@@ -21,7 +21,7 @@ REPO_ROOT="$(cd "${BACKEND_DIR}/.." && pwd)"
 
 PROJECT_ID="${PROJECT_ID:-${GOOGLE_CLOUD_PROJECT:-}}"
 BILLING_PROJECT="${BILLING_PROJECT:-${PROJECT_ID}}"
-REGION="${REGION:-us-west4}"
+REGION="${REGION:-us-east1}"
 SERVICE_NAME="${SERVICE_NAME:-irt-emotion-api}"
 GCS_BUCKET="${GCS_BUCKET:-irt-emotion-cloud-rides}"
 ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://irt-emotion.cloud.run,https://delormej.github.io,http://localhost:5173,http://127.0.0.1:5173}"

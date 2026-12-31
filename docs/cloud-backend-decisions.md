@@ -9,7 +9,7 @@ This document records the architectural decisions, security model, storage schem
 **Status:** Accepted  
 **Context:** The full nonlinear physics and calibration fitting stack (`EddyCurrentModel`, `analyze_coastdown.py`, `analyze.py`) already lives in `cli/src/irt_cli/model` and relies on `numpy` and `scipy`. The `cli` package also declares hardware I/O dependencies (`openant`, `bleak`, PyUSB) unsuitable for serverless containers.
 
-**Decision:** Deploy a standalone **FastAPI + Uvicorn + WebSockets** service (`irt-emotion-api`, package `irt-cloud` in `backend/`) on **Google Cloud Run** in `us-west4` (GCP project `irt-emotion-cloud`) that imports `irt_cli.model` directly via `PYTHONPATH` / vendored source staging without installing `openant`, `bleak`, or `cryptography`.
+**Decision:** Deploy a standalone **FastAPI + Uvicorn + WebSockets** service (`irt-emotion-api`, package `irt-cloud` in `backend/`) on **Google Cloud Run** in `us-east1` (GCP project `irt-emotion-cloud`) that imports `irt_cli.model` directly via `PYTHONPATH` / vendored source staging without installing `openant`, `bleak`, or `cryptography`.
 
 **Rationale:**
 - Single source of truth for physics, eddy-current LUTs (`fitted_params.json`), small/large magnet specs, and coastdown math — zero drift between CLI and backend.
@@ -205,7 +205,7 @@ Both paths persist the raw input and JSON result under `calibrations/YYYY/MM/DD/
 **Decision:**
 - Build and deploy end-to-end inside GCP using [`cloudbuild.yaml`](../cloudbuild.yaml) and a multi-stage [`backend/Dockerfile`](../backend/Dockerfile) (Stage 1: `node:22-slim` builds `pwa/dist`; Stage 2: `python:3.13-slim` installs `backend/requirements.txt` and copies `backend/`, `cli/src/irt_cli/model/`, and `pwa/dist`).
 - Keep root [`.dockerignore`](../.dockerignore) strict so VCS, secrets, local venvs, firmware, docs, and datasets never enter the build context.
-- Store images in Artifact Registry (`us-west4-docker.pkg.dev/irt-emotion-cloud/irt-emotion-api/irt-emotion-api`) with [`backend/ar-cleanup-policy.json`](../backend/ar-cleanup-policy.json) (`keepCount: 2`, pruning older tagged/untagged images to stay within the 0.5 GB Always Free storage tier).
+- Store images in Artifact Registry (`us-east1-docker.pkg.dev/irt-emotion-cloud/irt-emotion-api/irt-emotion-api`) with [`backend/ar-cleanup-policy.json`](../backend/ar-cleanup-policy.json) (`keepCount: 2`, pruning older tagged/untagged images to stay within the 0.5 GB Always Free storage tier).
 - Use `logging: CLOUD_LOGGING_ONLY` so Cloud Build does not create an extra GCS log bucket.
 - Keep GitHub Actions ([`.github/workflows/ci-cloud.yml`](../.github/workflows/ci-cloud.yml)) **strictly read-only** (`permissions: { contents: read }`, zero `id-token: write`, zero GCP auth) running `backend` pytest, `cli` pytest, and `pwa` tests/build.
 - Retain `backend/scripts/deploy_cloud_run.sh` for manual `--no-build --run-upload` fallback if ever needed.
@@ -261,13 +261,13 @@ sequenceDiagram
 
 ## Cloud Run Deployment & Operations Runbook
 
-### 1. One-Time Privileged GCP Setup (project `irt-emotion-cloud`, region `us-west4`)
+### 1. One-Time Privileged GCP Setup (project `irt-emotion-cloud`, region `us-east1`)
 
 Run as a project owner/admin:
 
 ```bash
 PROJECT_ID="irt-emotion-cloud"
-REGION="us-west4"
+REGION="us-east1"
 BUCKET="irt-emotion-cloud-rides"
 SECRET="irt-api-token"
 
@@ -315,7 +315,7 @@ PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh
 The script:
 1. Installs Linux x86_64 Python 3.13 binary wheels from `backend/requirements.txt` into gitignored `backend/vendor/` (no `openant`, `bleak`, or direct `cryptography` dependency — `cryptography` is only pulled transitively by `google-auth`).
 2. Copies `cli/src/irt_cli/__init__.py` and `cli/src/irt_cli/model/` into `backend/vendor/cli_src/irt_cli/`.
-3. Deploys `irt-emotion-api` to `us-west4` using `gcloud alpha run deploy --no-build --base-image=python313 --run-upload` (ignoring `Dockerfile` and running `Procfile` against `./vendor`).
+3. Deploys `irt-emotion-api` to `us-east1` using `gcloud alpha run deploy --no-build --base-image=python313 --run-upload` (ignoring `Dockerfile` and running `Procfile` against `./vendor`).
 4. Cleans up `backend/vendor/` automatically on exit.
 
 Verify deployment:

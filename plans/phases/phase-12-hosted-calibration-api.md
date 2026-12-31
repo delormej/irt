@@ -11,7 +11,7 @@
 
 Keep the full `numpy`/`scipy` fitting pipeline (`irt_cli.model` — `analyze.py` and `analyze_coastdown.py`) in Python rather than porting nonlinear optimization to TypeScript.
 
-Wrap `irt_cli.model` directly in a lightweight FastAPI service hosted on Google Cloud Run (`us-west4`) without hardware dependencies (`openant`, `bleak`), so the PWA can upload Calibration Lab CSV/JSONL logs or analyze previously streamed cloud rides with no local Python setup.
+Wrap `irt_cli.model` directly in a lightweight FastAPI service hosted on Google Cloud Run (`us-east1`) without hardware dependencies (`openant`, `bleak`), so the PWA can upload Calibration Lab CSV/JSONL logs or analyze previously streamed cloud rides with no local Python setup.
 
 *(The lightweight 2-parameter linear coastdown math in `analyze_coastdown.py` remains an optional candidate for pure-TS in-browser execution.)*
 
@@ -35,4 +35,4 @@ Wrap `irt_cli.model` directly in a lightweight FastAPI service hosted on Google 
 
 ## Deployment
 
-Deployed automatically on pushes to `master` (matching `backend/**`, `pwa/**`, `cli/src/irt_cli/model/**`, or `cloudbuild.yaml`) via GCP Cloud Build ([`cloudbuild.yaml`](../../cloudbuild.yaml)) and the multi-stage [`backend/Dockerfile`](../../backend/Dockerfile) to Cloud Run service `irt-emotion-api` (`us-west4`, https://irt-emotion.cloud.run/). Manual fallback: `gcloud builds submit --project=irt-emotion-cloud --region=us-west4 --config=cloudbuild.yaml .` (or `PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh`).
+Deployed automatically on pushes to `master` (matching `backend/**`, `pwa/**`, `cli/src/irt_cli/model/**`, or `cloudbuild.yaml`) via GCP Cloud Build ([`cloudbuild.yaml`](../../cloudbuild.yaml)) and the multi-stage [`backend/Dockerfile`](../../backend/Dockerfile) to Cloud Run service `irt-emotion-api` (`us-east1`, https://irt-emotion.cloud.run/). Manual fallback: `gcloud builds submit --project=irt-emotion-cloud --region=us-east1 --config=cloudbuild.yaml .` (or `PROJECT_ID="irt-emotion-cloud" ./backend/scripts/deploy_cloud_run.sh`).

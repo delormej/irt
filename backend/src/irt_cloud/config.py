@@ -18,7 +18,7 @@ DEFAULT_ALLOWED_ORIGINS = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 )
-DEFAULT_REGION = "us-west4"
+DEFAULT_REGION = "us-east1"
 DEFAULT_LOCAL_STORAGE_DIR = str(Path(__file__).resolve().parents[2] / ".local_storage")
 DEFAULT_PWA_DIST_DIR = Path(__file__).resolve().parents[2] / "pwa_dist"
 
