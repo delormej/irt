@@ -797,7 +797,7 @@ export function App() {
     };
   }, [trainer.setRawStreamListener]);
 
-  // Feed trainer speed, cadence, and observe-only 0xF7 standing flag into StandingValidator
+  // Feed trainer speed and cadence into StandingValidator
   useEffect(() => {
     if (!trainer.isConnected) {
       standingValidatorRef.current.reset();
@@ -809,7 +809,6 @@ export function App() {
       {
         speedMps: trainer.telemetry.speedMps ?? null,
         cadenceRpm: resolvedCadence.cadenceRpm,
-        fwStandingFlag: Boolean(trainer.ergDiagF7?.standingFreeze),
       },
       now,
     );
@@ -820,8 +819,20 @@ export function App() {
     trainer.isConnected,
     trainer.telemetry.speedMps,
     resolvedCadence.cadenceRpm,
-    trainer.ergDiagF7?.standingFreeze,
   ]);
+
+  // Refresh observe-only 0xF7 standing flag on every incoming 0xF7 frame so stale flags can expire
+  useEffect(() => {
+    if (!trainer.isConnected) return;
+    const now = Date.now();
+    const verdict = standingValidatorRef.current.pushTelemetry(
+      { fwStandingFlag: Boolean(trainer.ergDiagF7?.standingFreeze) },
+      now,
+    );
+    if (verdict) {
+      recordStandingValidationRef.current(verdict);
+    }
+  }, [trainer.isConnected, trainer.ergDiagF7]);
 
   // 4 Hz UI snapshot & release-hold timer tick while connected
   useEffect(() => {

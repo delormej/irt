@@ -13,7 +13,7 @@ export const FULLSCREEN_VIEW_MODE_LABELS: Record<FullscreenViewMode, string> = {
 };
 
 export const FULLSCREEN_VIEW_MODE_STORAGE_KEY = 'irt-fullscreen-view-mode';
-export const DEFAULT_FULLSCREEN_VIEW_MODE: FullscreenViewMode = 'both';
+export const DEFAULT_FULLSCREEN_VIEW_MODE: FullscreenViewMode = 'data';
 
 /** Minimum horizontal drag distance (CSS px) to register a fullscreen swipe. */
 export const FULLSCREEN_SWIPE_MIN_DISTANCE_PX = 48;

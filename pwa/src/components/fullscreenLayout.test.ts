@@ -26,9 +26,9 @@ function createMemoryStorage(initial: Record<string, string> = {}): StorageLike 
 }
 
 describe('fullscreenLayout view modes', () => {
-  it('defines ordered modes data -> both -> chart with default both', () => {
+  it('defines ordered modes data -> both -> chart with default data', () => {
     expect(FULLSCREEN_VIEW_MODES).toEqual(['data', 'both', 'chart']);
-    expect(DEFAULT_FULLSCREEN_VIEW_MODE).toBe('both');
+    expect(DEFAULT_FULLSCREEN_VIEW_MODE).toBe('data');
   });
 
   it('validates fullscreen view mode strings', () => {
@@ -52,14 +52,14 @@ describe('fullscreenLayout view modes', () => {
 });
 
 describe('fullscreenLayout localStorage persistence', () => {
-  it('defaults to both when storage is empty, missing, or invalid', () => {
-    expect(loadFullscreenViewMode(null)).toBe('both');
-    expect(loadFullscreenViewMode(createMemoryStorage())).toBe('both');
+  it('defaults to data when storage is empty, missing, or invalid', () => {
+    expect(loadFullscreenViewMode(null)).toBe('data');
+    expect(loadFullscreenViewMode(createMemoryStorage())).toBe('data');
     expect(
       loadFullscreenViewMode(
         createMemoryStorage({ [FULLSCREEN_VIEW_MODE_STORAGE_KEY]: 'invalid' }),
       ),
-    ).toBe('both');
+    ).toBe('data');
   });
 
   it('persists and reloads valid modes under irt-fullscreen-view-mode', () => {
@@ -81,7 +81,7 @@ describe('fullscreenLayout localStorage persistence', () => {
         throw new Error('quota exceeded');
       },
     };
-    expect(loadFullscreenViewMode(throwing)).toBe('both');
+    expect(loadFullscreenViewMode(throwing)).toBe('data');
     expect(() => saveFullscreenViewMode('chart', throwing)).not.toThrow();
   });
 });

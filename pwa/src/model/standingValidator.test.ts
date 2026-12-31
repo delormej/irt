@@ -198,4 +198,95 @@ describe('StandingValidator (Observe-only Live Accel RMS + Implicit-Confirm / Ta
     expect(confirmed!.verdict).toBe('confirmed_no_tap');
     expect(confirmed!.source).toBe('fw_0xf7');
   });
+
+  it('clears stale d2v on large speed gaps (>600 ms) so the pill turns off on 1 Hz BLE or dropouts', () => {
+    const v = new StandingValidator();
+
+    // Trigger d2v fallback episode at 4 Hz and keep active > minConfirmDurationMs (2 s)
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 1000);
+    v.pushTelemetry({ speedMps: 9.0, cadenceRpm: 65 }, 1250);
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 1500);
+    v.pushTelemetry({ speedMps: 9.0, cadenceRpm: 65 }, 1750);
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 2000);
+    v.pushTelemetry({ speedMps: 9.0, cadenceRpm: 65 }, 2250);
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 2500);
+    v.pushTelemetry({ speedMps: 9.0, cadenceRpm: 65 }, 2750);
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 3000);
+    expect(v.getSnapshot(3000).phase).toBe('active');
+    expect(v.getSnapshot(3000).d2vRmsMps).toBeGreaterThan(0.2);
+
+    // 1 Hz BLE gap (>600 ms) resets stale d2v instead of keeping it latched high
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 85 }, 3800);
+    expect(v.getSnapshot(3800).d2vRmsMps).toBe(0);
+
+    // After releaseHoldMs (2 s), episode confirms and clears to idle
+    const confirmed = v.tick(5900);
+    expect(confirmed).not.toBeNull();
+    expect(confirmed!.verdict).toBe('confirmed_no_tap');
+    expect(v.getSnapshot(5900).phase).toBe('idle');
+  });
+
+  it('expires stale d2v via tick() when speed stays steady and pushTelemetry stops firing', () => {
+    const v = new StandingValidator();
+
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 1000);
+    v.pushTelemetry({ speedMps: 9.0, cadenceRpm: 65 }, 1250);
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 1500);
+    expect(v.getSnapshot(1500).phase).toBe('active');
+
+    // No further speed changes; d2v expires after d2vTimeoutMs (2500 ms -> t=4001)
+    expect(v.tick(3900)).toBeNull();
+    expect(v.getSnapshot(3900).d2vRmsMps).toBeGreaterThan(0.2);
+
+    expect(v.tick(4100)).toBeNull();
+    expect(v.getSnapshot(4100).d2vRmsMps).toBe(0);
+
+    // Holds below release for 2000 ms -> confirms and clears
+    const confirmed = v.tick(6200);
+    expect(confirmed).not.toBeNull();
+    expect(confirmed!.verdict).toBe('confirmed_no_tap');
+    expect(v.getSnapshot(6200).phase).toBe('idle');
+  });
+
+  it('expires stale FW 0xF7 standingFlag after fwFlagTimeoutMs if no fresh 0xF7 arrives', () => {
+    const v = new StandingValidator();
+
+    v.pushTelemetry({ speedMps: 7.5, cadenceRpm: 63, fwStandingFlag: true }, 1000);
+    expect(v.getSnapshot(1000).phase).toBe('active');
+
+    // Fresh 0xF7 true at t=4000 keeps it alive past original 5s window
+    v.pushTelemetry({ fwStandingFlag: true }, 4000);
+    expect(v.tick(7000)).toBeNull();
+    expect(v.getSnapshot(7000).fwStandingFlag).toBe(true);
+    expect(v.getSnapshot(7000).phase).toBe('active');
+
+    // Silence past 4000 + 5000 = 9000 expires fwStandingFlag
+    expect(v.tick(9100)).toBeNull();
+    expect(v.getSnapshot(9100).fwStandingFlag).toBe(false);
+
+    // Holds below release for 2000 ms -> confirms and clears
+    const confirmed = v.tick(11200);
+    expect(confirmed).not.toBeNull();
+    expect(confirmed!.verdict).toBe('confirmed_no_tap');
+    expect(confirmed!.source).toBe('fw_0xf7');
+    expect(v.getSnapshot(11200).phase).toBe('idle');
+  });
+
+  it('does not refresh accelLive on empty 0xF9 packets', () => {
+    const v = new StandingValidator();
+    v.pushTelemetry({ speedMps: 8.0, cadenceRpm: 65 }, 1000);
+    v.pushAccelPacket(
+      { odrHz: 50, axis: 'X', samplesG: makeSineBatch(0, 100, 0.25, 0.0) },
+      1000,
+    );
+    expect(v.getSnapshot(1000).accelLive).toBe(true);
+    expect(v.getSnapshot(1000).phase).toBe('active');
+
+    // Empty packet at t=2500 must NOT refresh lastAccelMs
+    v.pushAccelPacket({ odrHz: 50, axis: 'X', samplesG: [] }, 2500);
+    // Past original 1000 + 2500 = 3500 timeout -> accelLive drops false and surgeRmsG resets
+    v.tick(3600);
+    expect(v.getSnapshot(3600).accelLive).toBe(false);
+    expect(v.getSnapshot(3600).surgeRmsG).toBe(0);
+  });
 });

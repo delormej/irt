@@ -76,6 +76,10 @@ export interface StandingDetectorConfig {
   d2vAssertMps: number;
   /** Fallback release threshold for 4-Hz `rms(d2v)` when `0xF9` is inactive. */
   d2vReleaseMps: number;
+  /** Timeout (ms) before clearing stale 4-Hz `d2v` RMS when no new valid sample arrives. */
+  d2vTimeoutMs: number;
+  /** Timeout (ms) before clearing stale FW `0xF7` standing flag when no fresh frame arrives. */
+  fwFlagTimeoutMs: number;
   /** Minimum wheel speed (m/s) required to trigger a standing episode. */
   minSpeedMps: number;
   /** Continuous below-release hold time (ms) before closing an episode. */
@@ -91,6 +95,8 @@ export const DEFAULT_STANDING_DETECTOR_CONFIG: StandingDetectorConfig = {
   surgeReleaseG: 0.08,
   d2vAssertMps: 0.2,
   d2vReleaseMps: 0.15,
+  d2vTimeoutMs: 2500,
+  fwFlagTimeoutMs: 5000,
   minSpeedMps: 3.5,
   releaseHoldMs: 2000,
   minConfirmDurationMs: 2000,
@@ -158,6 +164,7 @@ export class StandingValidator {
   private d2vHead = 0;
   private d2vCount = 0;
   private lastSpeedSampleMs: number | null = null;
+  private lastD2vUpdateMs: number | null = null;
   private prevSpeed1: number | null = null;
   private prevSpeed2: number | null = null;
   private latestSpeedMps: number | null = null;
@@ -166,6 +173,7 @@ export class StandingValidator {
 
   // Observe-only FW 0xF7 bit 4
   private fwStandingFlag = false;
+  private lastFwFlagMs: number | null = null;
 
   // Episode FSM
   private phase: StandingEpisodePhase = 'idle';
@@ -190,17 +198,15 @@ export class StandingValidator {
     this.accelAxis = null;
     this.surgeRmsG = 0;
 
-    this.d2vSqRing.fill(0);
-    this.d2vHead = 0;
-    this.d2vCount = 0;
+    this.resetD2v();
     this.lastSpeedSampleMs = null;
     this.prevSpeed1 = null;
     this.prevSpeed2 = null;
     this.latestSpeedMps = null;
     this.latestCadenceRpm = null;
-    this.d2vRmsMps = 0;
 
     this.fwStandingFlag = false;
+    this.lastFwFlagMs = null;
     this.phase = 'idle';
     this.episode = null;
     this.suppressedBelowSinceMs = null;
@@ -229,6 +235,7 @@ export class StandingValidator {
     nowMs: number,
   ): StandingValidationMarkerDetails | null {
     const cap = this.accelRing.length;
+    let ingested = 0;
     for (let i = 0; i < samplesG.length; i += 1) {
       const val = samplesG[i];
       if (!Number.isFinite(val)) continue;
@@ -237,8 +244,11 @@ export class StandingValidator {
       if (this.accelCount < cap) {
         this.accelCount += 1;
       }
+      ingested += 1;
     }
-    this.lastAccelMs = nowMs;
+    if (ingested > 0) {
+      this.lastAccelMs = nowMs;
+    }
 
     // Zero-mean (DC-removed) RMS removes static frame tilt & gravity offset
     if (this.accelCount > 0) {
@@ -255,6 +265,7 @@ export class StandingValidator {
       this.surgeRmsG = Math.sqrt(sumSq / this.accelCount);
     }
 
+    this.expireStaleSignals(nowMs);
     this.pushSparklinePoint(nowMs);
     return this.evaluate(nowMs);
   }
@@ -273,6 +284,7 @@ export class StandingValidator {
   ): StandingValidationMarkerDetails | null {
     if (input.fwStandingFlag !== undefined) {
       this.fwStandingFlag = input.fwStandingFlag;
+      this.lastFwFlagMs = nowMs;
     }
     if (input.cadenceRpm !== undefined) {
       this.latestCadenceRpm =
@@ -290,6 +302,7 @@ export class StandingValidator {
           const dtMs = this.lastSpeedSampleMs !== null ? nowMs - this.lastSpeedSampleMs : 0;
           this.lastSpeedSampleMs = nowMs;
           if (dtMs > D2V_MAX_STEP_MS) {
+            this.resetD2v();
             this.prevSpeed2 = null;
             this.prevSpeed1 = speed;
           } else {
@@ -305,6 +318,7 @@ export class StandingValidator {
                 sumSq += this.d2vSqRing[i];
               }
               this.d2vRmsMps = Math.sqrt(sumSq / this.d2vCount);
+              this.lastD2vUpdateMs = nowMs;
             }
             this.prevSpeed2 = this.prevSpeed1;
             this.prevSpeed1 = speed;
@@ -313,9 +327,7 @@ export class StandingValidator {
       }
     }
 
-    if (!this.isAccelLive(nowMs)) {
-      this.surgeRmsG = 0;
-    }
+    this.expireStaleSignals(nowMs);
     this.pushSparklinePoint(nowMs);
     return this.evaluate(nowMs);
   }
@@ -325,11 +337,34 @@ export class StandingValidator {
    * even if packets pause.
    */
   tick(nowMs: number): StandingValidationMarkerDetails | null {
+    this.expireStaleSignals(nowMs);
+    this.pushSparklinePoint(nowMs);
+    return this.evaluate(nowMs);
+  }
+
+  private resetD2v(): void {
+    this.d2vSqRing.fill(0);
+    this.d2vHead = 0;
+    this.d2vCount = 0;
+    this.d2vRmsMps = 0;
+    this.lastD2vUpdateMs = null;
+  }
+
+  private expireStaleSignals(nowMs: number): void {
     if (!this.isAccelLive(nowMs)) {
       this.surgeRmsG = 0;
     }
-    this.pushSparklinePoint(nowMs);
-    return this.evaluate(nowMs);
+    if (this.lastD2vUpdateMs !== null && nowMs - this.lastD2vUpdateMs > this.cfg.d2vTimeoutMs) {
+      this.resetD2v();
+    }
+    if (
+      this.fwStandingFlag &&
+      this.lastFwFlagMs !== null &&
+      nowMs - this.lastFwFlagMs > this.cfg.fwFlagTimeoutMs
+    ) {
+      this.fwStandingFlag = false;
+      this.lastFwFlagMs = null;
+    }
   }
 
   /**
