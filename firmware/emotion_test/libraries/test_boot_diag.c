@@ -322,6 +322,76 @@ static void test_boot_diag_healthy_uptime_clears_rapid_fault_count(CuTest *tc)
     CuAssertTrue(tc, !boot_diag_rapid_fault_limit_reached());
 }
 
+static void test_boot_diag_encode_page_fa_golden_vectors_and_null(CuTest *tc)
+{
+    irt_boot_diag_t d;
+    uint8_t page[8];
+
+    CuAssertIntEquals(tc, 0xFA, (int)BOOT_DIAG_EXT_PAGE_NUMBER);
+
+    /* NULL diag zero-fills bytes [1..7] with [0] == 0xFA */
+    memset(page, 0xAA, sizeof(page));
+    boot_diag_encode_page_fa(NULL, page);
+    {
+        static const uint8_t expected[8] = { 0xFA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        assert_page_bytes(tc, expected, page);
+    }
+
+    /* NULL out_page is a safe no-op */
+    boot_diag_encode_page_fa(&d, NULL);
+
+    /* Clean cold boot */
+    memset(&d, 0x55, sizeof(d));
+    boot_diag_on_boot(&d, 0UL, 0UL);
+    boot_diag_encode_page_fa(&d, page);
+    {
+        static const uint8_t expected[8] = { 0xFA, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        assert_page_bytes(tc, expected, page);
+    }
+
+    /* Full 32-bit error code 0xDEADBEEF, line 0x8CC1, boot 255, filename "main.c" */
+    d.boot_count = 255u;
+    uint16_t hash = boot_diag_hash_filename("main.c");
+    boot_diag_latch_error(&d, 0xDEADBEEFUL, 0x8CC1UL, "/workspace/emotion/main.c");
+    boot_diag_on_boot(&d, (1UL << 2), BOOT_DIAG_GPREG_ERROR);
+    boot_diag_encode_page_fa(&d, page);
+    {
+        const uint8_t expected[8] = {
+            0xFA,
+            0xFF,
+            (uint8_t)(hash & 0xFFu),
+            (uint8_t)((hash >> 8) & 0xFFu),
+            0xAD, /* (0xDEADBEEF >> 16) & 0xFF */
+            0xDE, /* (0xDEADBEEF >> 24) & 0xFF */
+            0xC1,
+            0x8C
+        };
+        assert_page_bytes(tc, expected, page);
+    }
+
+    /* Singleton wrapper matches direct encode */
+    boot_diag_init(0UL, 0UL);
+    uint8_t prev_count = boot_diag_get()->boot_count;
+    uint8_t exp_count = (prev_count == 0u) ? 1u : (uint8_t)(prev_count < 255u ? prev_count + 1u : 255u);
+    boot_diag_record_error(0x12345678UL, 0x0402UL, "ant_fec.c");
+    uint16_t fec_hash = boot_diag_hash_filename("ant_fec.c");
+    boot_diag_init(1UL << 2, BOOT_DIAG_GPREG_ERROR);
+    boot_diag_fill_page_fa(page);
+    {
+        const uint8_t expected[8] = {
+            0xFA,
+            exp_count,
+            (uint8_t)(fec_hash & 0xFFu),
+            (uint8_t)((fec_hash >> 8) & 0xFFu),
+            0x34,
+            0x12,
+            0x02,
+            0x04
+        };
+        assert_page_bytes(tc, expected, page);
+    }
+}
+
 CuSuite *cu_getsuite_boot_diag(void)
 {
     CuSuite *suite = CuSuiteNew();
@@ -337,5 +407,6 @@ CuSuite *cu_getsuite_boot_diag(void)
     SUITE_ADD_TEST(suite, test_boot_diag_pc16_encoding_covers_full_256kb_flash);
     SUITE_ADD_TEST(suite, test_boot_diag_rapid_fault_loop_breaker);
     SUITE_ADD_TEST(suite, test_boot_diag_healthy_uptime_clears_rapid_fault_count);
+    SUITE_ADD_TEST(suite, test_boot_diag_encode_page_fa_golden_vectors_and_null);
     return suite;
 }

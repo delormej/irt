@@ -833,11 +833,16 @@ bool accelerometer_stream_was_dirty(void)
 	return (m_accel_stream_dirty_magic == ACCEL_STREAM_DIRTY_MAGIC);
 }
 
-uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
+uint8_t accelerometer_stream_poll_min(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN], uint8_t min_samples)
 {
 	if (!m_accel_stream_enabled || out_pkt == NULL)
 	{
 		return 0u;
+	}
+
+	if (min_samples < 1u)
+	{
+		min_samples = 1u;
 	}
 
 	uint8_t f_status = 0u;
@@ -848,7 +853,7 @@ uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
 
 	bool    f_ovr = (f_status & F_OVR) != 0u;
 	uint8_t f_cnt = (uint8_t)(f_status & F_COUNT);
-	if (f_cnt < RAW_ACCEL_DRAIN_MIN_SAMPLES)
+	if (f_cnt < min_samples)
 	{
 		return 0u;
 	}
@@ -883,4 +888,9 @@ uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
 	                            samples,
 	                            n,
 	                            out_pkt);
+}
+
+uint8_t accelerometer_stream_poll(uint8_t out_pkt[RAW_STREAM_MAX_PKT_LEN])
+{
+	return accelerometer_stream_poll_min(out_pkt, RAW_ACCEL_DRAIN_MIN_SAMPLES);
 }

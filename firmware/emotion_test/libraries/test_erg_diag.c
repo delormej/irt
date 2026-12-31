@@ -18,7 +18,7 @@ static void assert_bytes_eq(CuTest * tc,
 
 static void test_erg_diag_struct_sizes(CuTest * tc)
 {
-    CuAssertTrue(tc, sizeof(erg_standing_gate_t) <= 12u);
+    CuAssertIntEquals(tc, 12, (int)sizeof(erg_standing_gate_t));
     CuAssertTrue(tc, sizeof(erg_diag_snapshot_t) <= 14u);
 }
 
@@ -137,8 +137,15 @@ static void test_standing_gate_trigger_hysteresis_and_release(CuTest * tc)
     CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.40f, 0.25f, 4.1f));
     CuAssertDblEquals(tc, 0.032, (double)g.ema_d2v_sq, 1e-4);
 
-    /* Sample 3 pushes ema to 0.0576 > 0.04 -> standing_freeze asserts */
-    CuAssertTrue(tc, erg_standing_gate_update(&g, 8.60f, 0.25f, 4.1f));
+    /* Sample 3 pushes ema to 0.0576 > 0.04 (assert_streak = 1 < 2 -> NOT active yet) */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.60f, 0.25f, 4.1f));
+    CuAssertDblEquals(tc, 0.0576, (double)g.ema_d2v_sq, 1e-4);
+    CuAssertIntEquals(tc, 1, (int)g.assert_streak);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+
+    /* Sample 4 (2nd consecutive tick > 0.04) asserts standing_freeze */
+    CuAssertTrue(tc, erg_standing_gate_update(&g, 8.40f, 0.25f, 4.1f));
+    CuAssertIntEquals(tc, 2, (int)g.assert_streak);
     CuAssertTrue(tc, erg_standing_gate_is_active(&g));
 
     /* Return to smooth seated speed: ema decays 0.8x per tick from 0.0576.
@@ -191,18 +198,107 @@ static void test_standing_gate_reset_on_low_speed_stop_and_gap(CuTest * tc)
     CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.50f, 0.75f, 4.1f));
     CuAssertIntEquals(tc, 0, (int)g.sample_count);
 
-    /* Requires 3 consecutive valid samples before EMA updates again */
+    /* Requires 3 consecutive valid samples before EMA updates, then 2 ticks above threshold */
     CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f));
     CuAssertDblEquals(tc, 0.0, (double)g.ema_d2v_sq, 1e-6);
-    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.00f, 0.25f, 4.1f));
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.50f, 0.25f, 4.1f));
     CuAssertDblEquals(tc, 0.0, (double)g.ema_d2v_sq, 1e-6);
-    CuAssertTrue(tc, erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f)); /* d2v = -2.0 -> d2v^2 = 4.0 -> ema = 0.8 */
+    /* d2v = -1.0 -> d2v^2 = 1.0 -> ema = 0.20 > 0.04, streak = 1 -> not active yet */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f));
+    CuAssertDblEquals(tc, 0.20, (double)g.ema_d2v_sq, 1e-4);
+    /* d2v = +1.0 -> ema = 0.36 > 0.04, streak = 2 -> active */
+    CuAssertTrue(tc, erg_standing_gate_update(&g, 8.50f, 0.25f, 4.1f));
 
     /* Stop (v == 0) and NaN reset cleanly */
     CuAssertTrue(tc, !erg_standing_gate_update(&g, 0.0f, 0.25f, 4.1f));
     CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
     CuAssertTrue(tc, !erg_standing_gate_update(&g, NAN, 0.25f, 4.1f));
     CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+}
+
+static void test_standing_gate_single_spike_and_shift_blanking(CuTest * tc)
+{
+    erg_standing_gate_t g;
+    erg_standing_gate_reset(&g);
+
+    /* Single-tick spike within |d2v| <= 1.5 m/s (d2v = -0.6 -> ema = 0.072 > 0.04) must NOT assert */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f));
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.30f, 0.25f, 4.1f));
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f)); /* d2v = -0.6, ema = 0.072 */
+    CuAssertIntEquals(tc, 1, (int)g.assert_streak);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+
+    /* Smooth decay drops streak back to 0 when ema falls below threshold */
+    erg_standing_gate_reset(&g);
+    g.sample_count  = 2u;
+    g.v_prev2_mmps  = 8000u;
+    g.v_prev1_mmps  = 8000u;
+    g.ema_d2v_sq    = 0.045f;
+    g.assert_streak = 1u;
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f)); /* ema = 0.036 <= 0.04 */
+    CuAssertIntEquals(tc, 0, (int)g.assert_streak);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+
+    /* Discontinuity / gear shift spike (|d2v| > 1.5 m/s) blanks 4 ticks and does NOT spike ema_d2v_sq */
+    erg_standing_gate_reset(&g);
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f));
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.00f, 0.25f, 4.1f));
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.60f, 0.25f, 4.1f)); /* d2v = +1.6 > 1.5 */
+    CuAssertIntEquals(tc, 0, (int)g.assert_streak);
+    CuAssertIntEquals(tc, (int)ERG_STANDING_SHIFT_BLANK_TICKS, (int)g.blank_ticks);
+    CuAssertDblEquals(tc, 0.0, (double)g.ema_d2v_sq, 1e-6);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+
+    /* Even heavy standing oscillation is ignored for all 4 blanked ticks */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.80f, 0.25f, 4.1f)); /* blank 4 -> 3 */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.40f, 0.25f, 4.1f)); /* blank 3 -> 2 */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.80f, 0.25f, 4.1f)); /* blank 2 -> 1 */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.40f, 0.25f, 4.1f)); /* blank 1 -> 0 */
+    CuAssertIntEquals(tc, 0, (int)g.blank_ticks);
+    CuAssertDblEquals(tc, 0.0, (double)g.ema_d2v_sq, 1e-6);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+
+    /* After blank window, sustained oscillation asserts normally in 2 ticks > threshold */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 9.80f, 0.25f, 4.1f)); /* d2v = +0.8, d2v^2=0.64, ema=0.128, streak=1 */
+    CuAssertTrue(tc, erg_standing_gate_update(&g, 9.40f, 0.25f, 4.1f));  /* d2v = -0.8, ema=0.2304, streak=2 */
+    CuAssertTrue(tc, erg_standing_gate_is_active(&g));
+}
+
+static void test_standing_gate_explicit_blank_helper(CuTest * tc)
+{
+    erg_standing_gate_t g;
+    erg_standing_gate_reset(&g);
+
+    /* Safe on NULL */
+    erg_standing_gate_blank(NULL, 4u);
+
+    /* Assert gate first */
+    for (int i = 0; i < 6; i++)
+    {
+        float v = (i & 1) ? 8.60f : 8.40f;
+        erg_standing_gate_update(&g, v, 0.25f, 4.1f);
+    }
+    CuAssertTrue(tc, erg_standing_gate_is_active(&g));
+
+    /* Explicit blank clears active/assert_streak/ema and holds off for exact ticks count */
+    erg_standing_gate_blank(&g, 3u);
+    CuAssertTrue(tc, !erg_standing_gate_is_active(&g));
+    CuAssertIntEquals(tc, 0, (int)g.assert_streak);
+    CuAssertIntEquals(tc, 3, (int)g.blank_ticks);
+    CuAssertDblEquals(tc, 0.0, (double)g.ema_d2v_sq, 1e-6);
+
+    /* Shorter blank must not shorten an active longer holdoff */
+    erg_standing_gate_blank(&g, 1u);
+    CuAssertIntEquals(tc, 3, (int)g.blank_ticks);
+
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.80f, 0.25f, 4.1f)); /* 3 -> 2 */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.20f, 0.25f, 4.1f)); /* 2 -> 1 */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.80f, 0.25f, 4.1f)); /* 1 -> 0 */
+    CuAssertIntEquals(tc, 0, (int)g.blank_ticks);
+
+    /* Now resumes detection cleanly */
+    CuAssertTrue(tc, !erg_standing_gate_update(&g, 8.20f, 0.25f, 4.1f)); /* streak = 1 */
+    CuAssertTrue(tc, erg_standing_gate_update(&g, 8.80f, 0.25f, 4.1f));  /* streak = 2 -> active */
 }
 
 CuSuite * cu_getsuite_erg_diag(void)
@@ -215,5 +311,7 @@ CuSuite * cu_getsuite_erg_diag(void)
     SUITE_ADD_TEST(suite, test_standing_gate_steady_and_ramp_no_trigger);
     SUITE_ADD_TEST(suite, test_standing_gate_trigger_hysteresis_and_release);
     SUITE_ADD_TEST(suite, test_standing_gate_reset_on_low_speed_stop_and_gap);
+    SUITE_ADD_TEST(suite, test_standing_gate_single_spike_and_shift_blanking);
+    SUITE_ADD_TEST(suite, test_standing_gate_explicit_blank_helper);
     return suite;
 }

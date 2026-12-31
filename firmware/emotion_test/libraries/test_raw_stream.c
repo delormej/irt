@@ -213,6 +213,22 @@ static void test_raw_stream_idle_auto_stop_timeout(CuTest * tc)
     CuAssertIntEquals(tc, 0, (int)idle_ticks);
 }
 
+static void test_raw_stream_quiet_subtick_and_drain_math(CuTest * tc)
+{
+    /* Sub-tick 0 carries 0x2A63/0x2AD2/0xF1; sub-tick 2 carries 0xF6/0xF7.
+     * Raw stream draining runs ONLY on quiet sub-ticks 1 and 3. */
+    CuAssertTrue(tc, !raw_stream_is_quiet_subtick(0u));
+    CuAssertTrue(tc, raw_stream_is_quiet_subtick(1u));
+    CuAssertTrue(tc, !raw_stream_is_quiet_subtick(2u));
+    CuAssertTrue(tc, raw_stream_is_quiet_subtick(3u));
+    CuAssertTrue(tc, !raw_stream_is_quiet_subtick(4u));
+
+    /* Verify 2-packet quiet-tick drain min-samples policy across 50 Hz (25 samples / 500 ms). */
+    CuAssertIntEquals(tc, 2, (int)RAW_ACCEL_QUIET_DRAIN_MAX_PKTS);
+    CuAssertIntEquals(tc, 12, (int)raw_accel_drain_min_for_pass(0u));
+    CuAssertIntEquals(tc, 1, (int)raw_accel_drain_min_for_pass(1u));
+}
+
 CuSuite * cu_getsuite_raw_stream(void)
 {
     CuSuite * suite = CuSuiteNew();
@@ -221,5 +237,6 @@ CuSuite * cu_getsuite_raw_stream(void)
     SUITE_ADD_TEST(suite, test_raw_tick_ring_first_tick_guard_and_24bit_saturation);
     SUITE_ADD_TEST(suite, test_raw_tick_ring_wrap_overflow_and_tx_drop);
     SUITE_ADD_TEST(suite, test_raw_stream_idle_auto_stop_timeout);
+    SUITE_ADD_TEST(suite, test_raw_stream_quiet_subtick_and_drain_math);
     return suite;
 }

@@ -15,11 +15,28 @@ void erg_standing_gate_reset(erg_standing_gate_t * p_gate)
     {
         return;
     }
-    p_gate->ema_d2v_sq   = 0.0f;
-    p_gate->v_prev1_mmps = 0u;
-    p_gate->v_prev2_mmps = 0u;
-    p_gate->sample_count = 0u;
-    p_gate->active       = false;
+    p_gate->ema_d2v_sq    = 0.0f;
+    p_gate->v_prev1_mmps  = 0u;
+    p_gate->v_prev2_mmps  = 0u;
+    p_gate->sample_count  = 0u;
+    p_gate->active        = false;
+    p_gate->assert_streak = 0u;
+    p_gate->blank_ticks   = 0u;
+}
+
+void erg_standing_gate_blank(erg_standing_gate_t * p_gate, uint8_t ticks)
+{
+    if (p_gate == NULL)
+    {
+        return;
+    }
+    p_gate->active        = false;
+    p_gate->assert_streak = 0u;
+    p_gate->ema_d2v_sq    = 0.0f;
+    if (ticks > p_gate->blank_ticks)
+    {
+        p_gate->blank_ticks = ticks;
+    }
 }
 
 bool erg_standing_gate_update(erg_standing_gate_t * p_gate,
@@ -41,6 +58,21 @@ bool erg_standing_gate_update(erg_standing_gate_t * p_gate,
 
     uint16_t v_mmps = erg_diag_quantize_speed_mmps(v_mps);
 
+    if (p_gate->blank_ticks > 0u)
+    {
+        p_gate->blank_ticks--;
+        p_gate->active        = false;
+        p_gate->assert_streak = 0u;
+        p_gate->ema_d2v_sq    = 0.0f;
+        p_gate->v_prev2_mmps  = p_gate->v_prev1_mmps;
+        p_gate->v_prev1_mmps  = v_mmps;
+        if (p_gate->sample_count < 2u)
+        {
+            p_gate->sample_count++;
+        }
+        return false;
+    }
+
     if (p_gate->sample_count == 0u)
     {
         p_gate->v_prev1_mmps = v_mmps;
@@ -59,20 +91,44 @@ bool erg_standing_gate_update(erg_standing_gate_t * p_gate,
     int32_t d2v_mmps = (int32_t)v_mmps -
                        (2 * (int32_t)p_gate->v_prev1_mmps) +
                        (int32_t)p_gate->v_prev2_mmps;
-    float d2v    = (float)d2v_mmps * 0.001f;
+    float d2v = (float)d2v_mmps * 0.001f;
+
+    if (fabsf(d2v) > ERG_STANDING_MAX_ABS_D2V_MPS)
+    {
+        erg_standing_gate_blank(p_gate, ERG_STANDING_SHIFT_BLANK_TICKS);
+        p_gate->v_prev2_mmps = p_gate->v_prev1_mmps;
+        p_gate->v_prev1_mmps = v_mmps;
+        return false;
+    }
+
     float d2v_sq = d2v * d2v;
 
     p_gate->ema_d2v_sq  += ERG_STANDING_EMA_ALPHA * (d2v_sq - p_gate->ema_d2v_sq);
     p_gate->v_prev2_mmps = p_gate->v_prev1_mmps;
     p_gate->v_prev1_mmps = v_mmps;
 
-    if (!p_gate->active && (p_gate->ema_d2v_sq > ERG_STANDING_ASSERT_THRESH_SQ))
+    if (!p_gate->active)
     {
-        p_gate->active = true;
+        if (p_gate->ema_d2v_sq > ERG_STANDING_ASSERT_THRESH_SQ)
+        {
+            if (p_gate->assert_streak < 255u)
+            {
+                p_gate->assert_streak++;
+            }
+            if (p_gate->assert_streak >= ERG_STANDING_ASSERT_STREAK_MIN)
+            {
+                p_gate->active = true;
+            }
+        }
+        else
+        {
+            p_gate->assert_streak = 0u;
+        }
     }
-    else if (p_gate->active && (p_gate->ema_d2v_sq < ERG_STANDING_RELEASE_THRESH_SQ))
+    else if (p_gate->ema_d2v_sq < ERG_STANDING_RELEASE_THRESH_SQ)
     {
-        p_gate->active = false;
+        p_gate->active        = false;
+        p_gate->assert_streak = 0u;
     }
 
     return p_gate->active;

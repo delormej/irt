@@ -25,6 +25,7 @@
 /* 0xF9 MMA8652FC FIFO batch constants */
 #define RAW_ACCEL_MAX_PER_PKT           16u
 #define RAW_ACCEL_DRAIN_MIN_SAMPLES     12u
+#define RAW_ACCEL_QUIET_DRAIN_MAX_PKTS  2u
 #define RAW_ACCEL_ODR_50HZ              0u
 #define RAW_ACCEL_ODR_100HZ             1u
 #define RAW_ACCEL_FS_2G                 0u
@@ -107,6 +108,20 @@ uint8_t raw_tick_ring_pop_packet(raw_tick_ring_t * p_ring,
 
 /**@brief Records dropped ticks (e.g. BLE TX buffer full) saturating at 255 for next packet. */
 void    raw_tick_ring_record_drop(raw_tick_ring_t * p_ring, uint16_t dropped_ticks);
+
+/**@brief Returns true on quiet 4-Hz sub-ticks (1 and 3) between 1-Hz bursts on 0 and 2. */
+static inline bool raw_stream_is_quiet_subtick(uint8_t div_4hz)
+{
+    return (div_4hz == 1u) || (div_4hz == 3u);
+}
+
+/**@brief Returns the minimum MMA8652FC FIFO count required for pass index (0 or 1)
+ *        on a quiet sub-tick so 50 Hz (25 samples / 500 ms) drains as <= 2 packets without overflow.
+ */
+static inline uint8_t raw_accel_drain_min_for_pass(uint8_t pass_idx)
+{
+    return (pass_idx == 0u) ? RAW_ACCEL_DRAIN_MIN_SAMPLES : 1u;
+}
 
 /**@brief Advances 4-Hz zero-speed idle timeout while raw streaming is active.
  * @return true once idle timeout (120 s) expires so caller auto-stops streams before WDT.

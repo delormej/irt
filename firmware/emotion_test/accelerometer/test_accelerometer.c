@@ -74,6 +74,12 @@ typedef struct {
     uint8_t  reset_polls_remaining; /* Number of CTRL_REG2 reads still returning RST=1 */
     bool     force_pin_shake_low;   /* Simulate stuck PIN_SHAKE=0 */
     uint8_t  pending_reg_addr;      /* For twi_master_transfer write-then-read */
+    bool     fifo_mock_enabled;
+    uint8_t  fifo_count;
+    bool     fifo_ovr;
+    int8_t   fifo_samples[32];
+    uint8_t  fifo_read_idx;
+    bool     fail_sd_read;
 } mock_mma_t;
 
 static mock_mma_t s_mma;
@@ -182,6 +188,10 @@ static void mock_mma_apply_write(uint8_t reg, uint8_t val)
 
 static uint8_t mock_mma_apply_read(uint8_t reg)
 {
+    if (reg == REG_STATUS && s_mma.fifo_mock_enabled)
+    {
+        return (uint8_t)((s_mma.fifo_ovr ? 0x80u : 0u) | (s_mma.fifo_count & 0x3Fu));
+    }
     if (reg == REG_CTRL_REG2)
     {
         if ((s_mma.regs[REG_CTRL_REG2] & BIT_RST) != 0u)
@@ -277,6 +287,31 @@ bool twi_master_transfer(uint8_t address, uint8_t *data, uint8_t data_length, bo
     {
         /* Read */
         s_mma.sd_twi_read_count++;
+        if (s_mma.fail_sd_read)
+        {
+            return false;
+        }
+        if (s_mma.fifo_mock_enabled && s_mma.pending_reg_addr == REG_OUT_X_MSB)
+        {
+            uint8_t n = (uint8_t)(data_length / 3u);
+            for (uint8_t i = 0u; i < n; i++)
+            {
+                int8_t s = s_mma.fifo_samples[(s_mma.fifo_read_idx + i) & 31u];
+                data[(uint8_t)(3u * i)]      = (uint8_t)s;       /* X (BOARD_IRT_V2_REV_A1 / IRT_REV_2A1_H) */
+                data[(uint8_t)(3u * i + 1u)] = (uint8_t)(s + 1); /* Y */
+                data[(uint8_t)(3u * i + 2u)] = (uint8_t)(s - 1); /* Z */
+            }
+            s_mma.fifo_read_idx = (uint8_t)((s_mma.fifo_read_idx + n) & 31u);
+            if (n >= s_mma.fifo_count)
+            {
+                s_mma.fifo_count = 0u;
+            }
+            else
+            {
+                s_mma.fifo_count = (uint8_t)(s_mma.fifo_count - n);
+            }
+            return true;
+        }
         for (uint8_t i = 0u; i < data_length; i++)
         {
             data[i] = mock_mma_apply_read((uint8_t)(s_mma.pending_reg_addr + i));
@@ -597,6 +632,75 @@ static void test_accel_stream_stop_preserves_dirty_flag_on_twi_failure(CuTest *t
     CuAssertTrue(tc, accelerometer_stream_was_dirty());
 }
 
+static void test_accel_stream_poll_min_two_packet_drain_and_errors(CuTest *tc)
+{
+    uint8_t pkt[RAW_STREAM_MAX_PKT_LEN];
+    mock_mma_reset_all();
+    accelerometer_init();
+    CuAssertTrue(tc, accelerometer_stream_start());
+
+    s_mma.fifo_mock_enabled = true;
+    for (int i = 0; i < 32; i++)
+    {
+        s_mma.fifo_samples[i] = (int8_t)(i - 10);
+    }
+
+    /* 50 Hz over 500 ms = 25 samples -> drains cleanly as 16 + 9 leaving 0 (25 < 32 next cycle). */
+    s_mma.fifo_count    = 25u;
+    s_mma.fifo_ovr      = false;
+    s_mma.fifo_read_idx = 0u;
+
+    uint8_t len1 = accelerometer_stream_poll(pkt); /* backward compat: min = 12 */
+    CuAssertIntEquals(tc, 20, (int)len1);
+    CuAssertIntEquals(tc, RAW_STREAM_PAGE_F9, (int)pkt[0]);
+    CuAssertIntEquals(tc, 0, (int)pkt[1]);
+    CuAssertIntEquals(tc, 16, (int)(pkt[2] & 0x1Fu));
+    CuAssertIntEquals(tc, 0, (int)(pkt[2] & 0x80u));
+    CuAssertIntEquals(tc, (int)((RAW_ACCEL_ODR_50HZ << 4u) | (RAW_ACCEL_AXIS_X << 2u) | RAW_ACCEL_FS_2G), (int)pkt[3]);
+    CuAssertIntEquals(tc, -10, (int)(int8_t)pkt[4]);
+    CuAssertIntEquals(tc, 5, (int)(int8_t)pkt[19]);
+    CuAssertIntEquals(tc, 9, (int)s_mma.fifo_count);
+
+    /* Pass 2 with min_samples = 1 drains remaining 9 samples. */
+    uint8_t len2 = accelerometer_stream_poll_min(pkt, 1u);
+    CuAssertIntEquals(tc, 13, (int)len2);
+    CuAssertIntEquals(tc, 1, (int)pkt[1]);
+    CuAssertIntEquals(tc, 9, (int)(pkt[2] & 0x1Fu));
+    CuAssertIntEquals(tc, 6, (int)(int8_t)pkt[4]);
+    CuAssertIntEquals(tc, 14, (int)(int8_t)pkt[12]);
+    CuAssertIntEquals(tc, 0, (int)s_mma.fifo_count);
+
+    /* Empty FIFO returns 0 even if min_samples == 0 (never emits 0-sample packet). */
+    CuAssertIntEquals(tc, 0, (int)accelerometer_stream_poll_min(pkt, 0u));
+
+    /* Below RAW_ACCEL_DRAIN_MIN_SAMPLES (11 < 12) returns 0. */
+    s_mma.fifo_count = 11u;
+    CuAssertIntEquals(tc, 0, (int)accelerometer_stream_poll(pkt));
+    CuAssertIntEquals(tc, 11, (int)s_mma.fifo_count);
+
+    /* 14 samples drains in 1 packet; 2nd pass sees 0 and returns 0. */
+    s_mma.fifo_count    = 14u;
+    s_mma.fifo_read_idx = 0u;
+    CuAssertIntEquals(tc, 18, (int)accelerometer_stream_poll_min(pkt, RAW_ACCEL_DRAIN_MIN_SAMPLES));
+    CuAssertIntEquals(tc, 0, (int)accelerometer_stream_poll_min(pkt, 1u));
+
+    /* Full 32-sample FIFO with F_OVR drains completely as 16 + 16 in one quiet tick. */
+    s_mma.fifo_count    = 32u;
+    s_mma.fifo_ovr      = true;
+    s_mma.fifo_read_idx = 0u;
+    CuAssertIntEquals(tc, 20, (int)accelerometer_stream_poll_min(pkt, RAW_ACCEL_DRAIN_MIN_SAMPLES));
+    CuAssertIntEquals(tc, 0x90, (int)pkt[2]); /* bit7 F_OVR | 16 */
+    CuAssertIntEquals(tc, 20, (int)accelerometer_stream_poll_min(pkt, 1u));
+    CuAssertIntEquals(tc, 0, (int)s_mma.fifo_count);
+
+    /* TWI read failure returns 0 cleanly without APP_ERROR_CHECK. */
+    s_mma.fifo_count   = 20u;
+    s_mma.fail_sd_read = true;
+    CuAssertIntEquals(tc, 0, (int)accelerometer_stream_poll_min(pkt, 1u));
+    CuAssertIntEquals(tc, 0, (int)s_mma.app_error_count);
+    CuAssertIntEquals(tc, 0, (int)accelerometer_stream_poll_min(NULL, 1u));
+}
+
 int main(void)
 {
     CuString *output = CuStringNew();
@@ -614,6 +718,7 @@ int main(void)
     SUITE_ADD_TEST(suite, test_accel_restore_wakeup_soft_reset_timeout_skips_config_and_falls_back);
     SUITE_ADD_TEST(suite, test_accel_reset_clears_dirty_flag);
     SUITE_ADD_TEST(suite, test_accel_stream_stop_preserves_dirty_flag_on_twi_failure);
+    SUITE_ADD_TEST(suite, test_accel_stream_poll_min_two_packet_drain_and_errors);
 
     CuSuiteRun(suite);
     CuSuiteSummary(suite, output);

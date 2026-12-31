@@ -53,8 +53,14 @@ bool accelerometer_stream_is_enabled(void);
  */
 bool accelerometer_stream_was_dirty(void);
 
+/**@brief Drains up to 16 fore-aft 8-bit samples from FIFO into a 0xF9 packet when
+ *        at least min_samples (clamped >= 1) are queued (stack I2C buf, non-fatal TWI).
+ * @return Encoded packet length (5..20), or 0 if not ready / TWI error.
+ */
+uint8_t accelerometer_stream_poll_min(uint8_t out_pkt[20], uint8_t min_samples);
+
 /**@brief Drains 12..16 fore-aft 8-bit samples from FIFO into a 0xF9 packet (stack I2C buf).
- * @return Encoded packet length (4..20), or 0 if not ready / TWI error.
+ * @return Encoded packet length (16..20), or 0 if not ready / TWI error.
  */
 uint8_t accelerometer_stream_poll(uint8_t out_pkt[20]);
 

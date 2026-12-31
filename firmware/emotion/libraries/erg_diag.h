@@ -44,6 +44,9 @@
 #define ERG_STANDING_ASSERT_THRESH_SQ       0.04f     /* (0.20 m/s)^2 assert threshold */
 #define ERG_STANDING_RELEASE_THRESH_SQ      0.0225f   /* (0.15 m/s)^2 release threshold */
 #define ERG_STANDING_MAX_DT_S               0.50f     /* Reset gate on large sample gap */
+#define ERG_STANDING_ASSERT_STREAK_MIN      2u        /* Require 2 consecutive 4 Hz ticks (0.5 s) */
+#define ERG_STANDING_MAX_ABS_D2V_MPS        1.5f      /* Treat |d2v| > 1.5 m/s as shift spike */
+#define ERG_STANDING_SHIFT_BLANK_TICKS      4u        /* Hold off 4 ticks (1.0 s) on shift spike */
 
 /**@brief Compact 4-Hz EMA (d2v)^2 standing oscillation detector (12 B static RAM). */
 typedef struct
@@ -53,6 +56,8 @@ typedef struct
     uint16_t v_prev2_mmps;
     uint8_t  sample_count;
     bool     active;
+    uint8_t  assert_streak;
+    uint8_t  blank_ticks;
 } erg_standing_gate_t;
 
 /**@brief Compact quantized snapshot of the last resistance_adjust_internal() (14 B RAM). */
@@ -73,6 +78,9 @@ typedef struct
 /* ---- Phase 19D-Fast Standing Freeze Gate ---- */
 
 void erg_standing_gate_reset(erg_standing_gate_t * p_gate);
+
+/**@brief Clears active/streak/EMA and holds off standing detection for at least ticks calls. */
+void erg_standing_gate_blank(erg_standing_gate_t * p_gate, uint8_t ticks);
 
 /**@brief Feeds one 4-Hz flywheel speed sample and updates standing freeze hysteresis.
  * @return Current standing_freeze state after incorporating this sample.

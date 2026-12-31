@@ -7,6 +7,7 @@
 #define BOOT_DIAG_MAGIC             0x49525442UL /* "IRTB" */
 #define BOOT_DIAG_GPREG_ERROR       0x02UL       /* Matches IRT_GPREG_ERROR in main.c */
 #define BOOT_DIAG_PAGE_NUMBER       0xF4u        /* Matches ANT_IRT_PAGE_DIAGNOSTICS */
+#define BOOT_DIAG_EXT_PAGE_NUMBER   0xFAu        /* Matches ANT_IRT_PAGE_DIAGNOSTICS_EXT (BLE Admin) */
 #define BOOT_DIAG_MAX_UPTIME_S      255u
 #define BOOT_DIAG_HARDFAULT_CODE    0xDEADUL     /* Matches FATAL_FAULT in PWA bootDiagnosticsInfo.ts */
 #define BOOT_DIAG_RAPID_FAULT_LIMIT 3u           /* Enter SYSTEMOFF after N consecutive rapid fault boots */
@@ -47,6 +48,7 @@ uint16_t boot_diag_hash_filename(const char *file_name);
 void     boot_diag_on_boot(irt_boot_diag_t *diag, uint32_t raw_resetreas, uint32_t raw_gpregret);
 void     boot_diag_latch_error(irt_boot_diag_t *diag, uint32_t error_code, uint32_t line_num, const char *file_name);
 void     boot_diag_encode_page_f4(const irt_boot_diag_t *diag, uint8_t uptime_s, uint8_t out_page[8]);
+void     boot_diag_encode_page_fa(const irt_boot_diag_t *diag, uint8_t out_page[8]);
 bool     boot_diag_is_rapid_fault_loop(const irt_boot_diag_t *diag);
 
 /* Firmware singleton wrappers (.NoInit storage + 4 Hz uptime counter). */
@@ -56,6 +58,7 @@ void     boot_diag_tick_4hz(void);
 uint8_t  boot_diag_uptime_s(void);
 const irt_boot_diag_t *boot_diag_get(void);
 void     boot_diag_fill_page_f4(uint8_t out_page[8]);
+void     boot_diag_fill_page_fa(uint8_t out_page[8]);
 bool     boot_diag_rapid_fault_limit_reached(void);
 
 #endif /* BOOT_DIAG_H__ */

@@ -505,10 +505,17 @@ static void raw_stream_drain_accel(void)
 	}
 
 	uint8_t pkt[RAW_STREAM_MAX_PKT_LEN];
-	uint8_t pkt_len = accelerometer_stream_poll(pkt);
-	if (pkt_len > 0u)
+	for (uint8_t i = 0u; i < RAW_ACCEL_QUIET_DRAIN_MAX_PKTS; i++)
 	{
-		(void)ble_ant_admin_notify_raw(pkt, pkt_len);
+		uint8_t pkt_len = accelerometer_stream_poll_min(pkt, raw_accel_drain_min_for_pass(i));
+		if (pkt_len == 0u)
+		{
+			break;
+		}
+		if (ble_ant_admin_notify_raw(pkt, pkt_len) != NRF_SUCCESS)
+		{
+			break;
+		}
 	}
 }
 
@@ -638,9 +645,13 @@ static void ant_4hz_timeout_handler(void * p_context)
             on_raw_stream_stop();
         }
 
-        // Flush partial 0xF8 tick batch and drain 50 Hz 0xF9 accelerometer FIFO (opt-in).
-        raw_stream_drain_ticks(true);
-        raw_stream_drain_accel();
+        // Flush partial 0xF8 tick batch and drain 50 Hz 0xF9 accelerometer FIFO (opt-in)
+        // only on quiet sub-ticks (1 and 3) between 0x2A63/0x2AD2/0xF1 (0) and 0xF6/0xF7 (2).
+        if (ble_ant_is_quiet_subtick())
+        {
+            raw_stream_drain_ticks(true);
+            raw_stream_drain_accel();
+        }
     }
 
 	// Flush deferred battery reads outside the calibration branch so calibration cannot starve them.

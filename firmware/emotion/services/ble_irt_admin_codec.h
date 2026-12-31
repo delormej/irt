@@ -50,6 +50,7 @@
 #define BLE_IRT_ADMIN_PAGE_POWER_ADJUST         0xF3u
 #define BLE_IRT_ADMIN_PAGE_ERG_DIAG_F6          0xF6u
 #define BLE_IRT_ADMIN_PAGE_ERG_DIAG_F7          0xF7u
+#define BLE_IRT_ADMIN_PAGE_BOOT_DIAG_EXT        0xFAu
 
 /* Page 0xF0 vendor sub-commands (byte 1) */
 #define BLE_IRT_ADMIN_CMD_MOVE_SERVO            0x61u
@@ -107,7 +108,7 @@ typedef struct
 } ble_irt_admin_decoded_t;
 
 /**@brief Returns true iff page_id is in the Page 0x46 Admin allowlist:
- *        {0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7}.
+ *        {0x37, 0x52, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xFA}.
  */
 bool ble_irt_admin_page46_is_allowed(uint8_t page_id);
 

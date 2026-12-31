@@ -38,6 +38,8 @@
 #include "ble_irt_admin.h"
 #include "ble_gap.h"
 #include "calibration.h"
+#include "boot_diag.h"
+#include "raw_stream.h"
 #include "app_util.h"
 #include "debug.h"
 
@@ -403,6 +405,15 @@ static void ble_ftms_service_init(void) {
 
 static bool admin_encode_page(uint8_t page_id, uint8_t out[BLE_IRT_ADMIN_CMD_LEN])
 {
+	if (page_id == ANT_IRT_PAGE_DIAGNOSTICS_EXT)
+	{
+		if (out == NULL)
+		{
+			return false;
+		}
+		boot_diag_fill_page_fa(out);
+		return true;
+	}
 	return ant_fec_encode_page(page_id, mp_ctx, out);
 }
 
@@ -910,6 +921,15 @@ bool ble_ant_admin_is_notify_enabled(void)
 #if defined(BLE_ENABLED)
 	return (m_conn_handle != BLE_CONN_HANDLE_INVALID) &&
 	       ble_irt_admin_is_notify_enabled(&m_irt_admin);
+#else
+	return false;
+#endif
+}
+
+bool ble_ant_is_quiet_subtick(void)
+{
+#if defined(BLE_ENABLED)
+	return raw_stream_is_quiet_subtick(m_1hz_div);
 #else
 	return false;
 #endif

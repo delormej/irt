@@ -17,6 +17,7 @@ bool ble_irt_admin_page46_is_allowed(uint8_t page_id)
         case 0xF5u:
         case 0xF6u:
         case 0xF7u:
+        case BLE_IRT_ADMIN_PAGE_BOOT_DIAG_EXT:
             return true;
 
         default:

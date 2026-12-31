@@ -35,6 +35,7 @@
 #define ANT_IRT_PAGE_MAG_CAL				0xF5   // Manufacturer specific page sending magnet calibration factors.
 #define ANT_IRT_PAGE_ERG_DIAG_F6			0xF6   // Manufacturer specific page sending ERG/PM loop state.
 #define ANT_IRT_PAGE_ERG_DIAG_F7			0xF7   // Manufacturer specific page sending ERG actuation & thermal context.
+#define ANT_IRT_PAGE_DIAGNOSTICS_EXT		0xFAu  // Read-only BLE Admin extended boot/error diagnostics page.
 
 #define ANT_COMMON_PAGE_80          		0x50u   /**< Manufacturer's identification common data page. */
 #define ANT_COMMON_PAGE_81          		0x51u   /**< Product information common data page. */
@@ -153,6 +154,7 @@ void ble_ant_ftms_notify_spindown(uint8_t status);
 void ble_ant_process_pending_dfu(void);
 void ble_ant_erg_diag_poll(void);
 bool ble_ant_admin_is_notify_enabled(void);
+bool ble_ant_is_quiet_subtick(void);
 uint32_t ble_ant_admin_notify_raw(const uint8_t * p_data, uint16_t len);
 void ble_ant_ftms_notify_resistance(uint8_t level_0_100);
 void ble_ant_ftms_notify_target_power(int16_t watts);

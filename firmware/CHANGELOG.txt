@@ -1,9 +1,60 @@
 e-Motion Firmware Changelog
 ===========================
 
-Releases covered: 2.10.1 down to 1.15.6 (newest first)
+Releases covered: 2.10.2 down to 1.15.6 (newest first)
 Platform: Inside Ride e-Motion (nRF51422, S310 SoftDevice 2.0.1, nRF51 SDK 7.2)
 All dates are commit dates from repository history.
+
+--------------------------------------------------------------------------------
+Version 2.10.2  (2026-12-31)  [Ext Boot Diag Page 0xFA, Sub-tick Raw Stream Stagger & TWI/Gate Hardening]
+--------------------------------------------------------------------------------
+Added
+  - Read-only BLE Admin extended boot diagnostics Page `0xFA` (`0 B` static RAM,
+    `0xF4` and 16 B `irt_boot_diag_t` unchanged): encodes `[0xFA, boot_count,
+    last_file_hash LE, (last_error_code >> 16) LE, last_line_num LE]` on BLE
+    Admin Page `0x46` request so future `APP_ERROR` resets reveal the crashing
+    filename hash and full 32-bit error code without SWD (`boot_diag.c`,
+    `ble_irt_admin_codec.c`, `ble_irt_admin.c`, `ble_ant.c`).
+  - `ble_ant_is_quiet_subtick()`, `raw_stream_is_quiet_subtick()`,
+    `raw_accel_drain_min_for_pass()`, and `accelerometer_stream_poll_min()`
+    helpers for quiet sub-tick scheduling and 2-packet FIFO draining.
+  - `erg_standing_gate_blank()` helper for explicit shift/mode blanking.
+
+Changed
+  - Staggered `raw_stream_drain_ticks(true)` and `raw_stream_drain_accel()`
+    onto quiet 4 Hz sub-ticks `1` and `3` (off sub-tick `0` `0x2A63`/`0x2AD2`/
+    `0xF1` and sub-tick `2` `0xF6`/`0xF7`) to reduce peak SoftDevice S310 TX
+    contention during concurrent Zwift ANT+ FE-C control. Drains up to two
+    `0xF9` packets per quiet tick (`min=12`, then `min=1` on HVX success,
+    stopping on first error). `raw_stream_idle_tick_4hz()` remains at 4 Hz.
+  - Hardened `erg_standing_gate_update()` inside the existing 12 B static RAM
+    budget (using the 2 B struct padding for `assert_streak` and `blank_ticks`):
+    requires 2 consecutive 4 Hz ticks above `0.04f` to assert `active`, and
+    blanks for 4 ticks (`1.0 s`) while clearing `ema_d2v_sq` on
+    `fabsf(d2v) > 1.5 m/s` discontinuities (single-precision only).
+
+Fixed
+  - Hardened `sd_twi_hw_master.c`: added `MAX_TIMEOUT_LOOPS` bound on
+    `EVENTS_STOPPED` wait in `twi_master_write()`, checked return codes on all
+    `sd_ppi_channel_assign()` / `enable_set()` / `enable_clr()` calls, cleared
+    PPI CH6 on every error exit via `twi_master_recover()`, and removed both
+    `ASSERT()` calls in `twi_master_init()` (returning `false` with
+    `NRF_TWI1->ENABLE` disabled on SoftDevice PPI error).
+
+Verification & Artifacts
+  - Release build (`IRT_V2_REV_A1_C_2_10_2`):
+      * `.bin`: `57,464 B` (`+316 B` vs `2.10.1`'s `57,148 B`; `64,392 B`
+        headroom under `121,856 B` DFU ceiling).
+      * `.zip`: `57,967 B` (`+316 B` vs `2.10.1`'s `57,651 B`).
+      * Free RAM (`__StackLimit - __HeapLimit`): `576 B` (`0 B` delta vs
+        `2.10.1`; `__HeapLimit=0x20003540`, `__StackLimit=0x20003780`).
+      * `__aeabi_d*` soft-float double symbols: `0`; `sqrtf` symbols: `0`.
+  - Automated tests: `244/244` firmware CuTest passing (`+5` new tests); clean
+    debug build passing, clean release restored in `_build/`.
+  - Hardware smoke test: **skipped** (no ANT+ USB stick attached on host).
+    Before flashing `#14927`, verify cold-boot TWI/accel initialization
+    (`twi_master_init()` pre-`s310_init()`) and run a 15-min concurrent
+    `0xF9` + `0xF6`/`0xF7` + Zwift ANT+ FE-C soak watching `0xF4` / `0xFA`.
 
 --------------------------------------------------------------------------------
 Version 2.10.1  (2026-12-30)  [Fix v2.10.0 WDT SYSTEMOFF Self-Wake Loop & Sleep Regression Tests]

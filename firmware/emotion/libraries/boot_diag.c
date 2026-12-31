@@ -126,6 +126,30 @@ void boot_diag_encode_page_f4(const irt_boot_diag_t *diag, uint8_t uptime_s, uin
     out_page[7] = uptime_s;
 }
 
+void boot_diag_encode_page_fa(const irt_boot_diag_t *diag, uint8_t out_page[8])
+{
+    if (out_page == NULL) {
+        return;
+    }
+
+    if (diag == NULL) {
+        memset(out_page, 0, 8u);
+        out_page[0] = BOOT_DIAG_EXT_PAGE_NUMBER;
+        return;
+    }
+
+    uint16_t err_hi = (uint16_t)((diag->last_error_code >> 16) & 0xFFFFu);
+
+    out_page[0] = BOOT_DIAG_EXT_PAGE_NUMBER;
+    out_page[1] = diag->boot_count;
+    out_page[2] = (uint8_t)(diag->last_file_hash & 0xFFu);
+    out_page[3] = (uint8_t)((diag->last_file_hash >> 8) & 0xFFu);
+    out_page[4] = (uint8_t)(err_hi & 0xFFu);
+    out_page[5] = (uint8_t)((err_hi >> 8) & 0xFFu);
+    out_page[6] = (uint8_t)(diag->last_line_num & 0xFFu);
+    out_page[7] = (uint8_t)((diag->last_line_num >> 8) & 0xFFu);
+}
+
 void boot_diag_init(uint32_t raw_resetreas, uint32_t raw_gpregret)
 {
     boot_diag_on_boot(&m_boot_diag, raw_resetreas, raw_gpregret);
@@ -160,6 +184,11 @@ const irt_boot_diag_t *boot_diag_get(void)
 void boot_diag_fill_page_f4(uint8_t out_page[8])
 {
     boot_diag_encode_page_f4(&m_boot_diag, boot_diag_uptime_s(), out_page);
+}
+
+void boot_diag_fill_page_fa(uint8_t out_page[8])
+{
+    boot_diag_encode_page_fa(&m_boot_diag, out_page);
 }
 
 bool boot_diag_rapid_fault_limit_reached(void)

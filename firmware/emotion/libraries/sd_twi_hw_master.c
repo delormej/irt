@@ -25,6 +25,22 @@
  * This is optimized way instead of using timers, this is not power aware. */
 #define MAX_TIMEOUT_LOOPS             (20000UL)        /**< MAX while loops to wait for RXD/TXD event */
 
+static void twi_master_recover(void)
+{
+    // Recover the peripheral as indicated by PAN 56: "TWI: TWI module lock-up." found at
+    // Product Anomaly Notification document found at
+    // https://www.nordicsemi.com/eng/Products/Bluetooth-R-low-energy/nRF51822/#Downloads
+    (void)sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
+    NRF_TWI1->EVENTS_ERROR = 0;
+    NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+    NRF_TWI1->POWER        = 0;
+    nrf_delay_us(5);
+    NRF_TWI1->POWER        = 1;
+    NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
+
+    (void)twi_master_init();
+}
+
 static bool twi_master_write(uint8_t *data, uint8_t data_length, bool issue_stop_condition)
 {
     uint32_t timeout = MAX_TIMEOUT_LOOPS;   /* max loops to wait for EVENTS_TXDSENT event*/
@@ -48,17 +64,7 @@ static bool twi_master_write(uint8_t *data, uint8_t data_length, bool issue_stop
 
         if (timeout == 0 || NRF_TWI1->EVENTS_ERROR != 0)
         {
-          // Recover the peripheral as indicated by PAN 56: "TWI: TWI module lock-up." found at 
-          // Product Anomaly Notification document found at 
-          // https://www.nordicsemi.com/eng/Products/Bluetooth-R-low-energy/nRF51822/#Downloads
-          NRF_TWI1->EVENTS_ERROR = 0;
-          NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos; 
-          NRF_TWI1->POWER        = 0; 
-          nrf_delay_us(5); 
-          NRF_TWI1->POWER        = 1; 
-          NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
-
-          (void)twi_master_init();          
+          twi_master_recover();
 
           return false;
         }
@@ -77,10 +83,16 @@ static bool twi_master_write(uint8_t *data, uint8_t data_length, bool issue_stop
         NRF_TWI1->EVENTS_STOPPED = 0; 
         NRF_TWI1->TASKS_STOP     = 1; 
         /* Wait until stop sequence is sent */ 
-        while(NRF_TWI1->EVENTS_STOPPED == 0) 
+        timeout = MAX_TIMEOUT_LOOPS;
+        while(NRF_TWI1->EVENTS_STOPPED == 0 && (--timeout)) 
         { 
             // Do nothing.
-        } 
+        }
+        if (timeout == 0)
+        {
+            twi_master_recover();
+            return false;
+        }
     }
     return true;
 }
@@ -91,6 +103,7 @@ static bool twi_master_write(uint8_t *data, uint8_t data_length, bool issue_stop
 static bool twi_master_read(uint8_t *data, uint8_t data_length, bool issue_stop_condition)
 {
     uint32_t timeout = MAX_TIMEOUT_LOOPS;   /* max loops to wait for RXDREADY event*/
+    uint32_t err_code;
 
     if (data_length == 0)
     {
@@ -100,20 +113,31 @@ static bool twi_master_read(uint8_t *data, uint8_t data_length, bool issue_stop_
     else if (data_length == 1)
     {
         //NRF_PPI->CH[0].TEP = (uint32_t)&NRF_TWI1->TASKS_STOP;
-		sd_ppi_channel_assign(6,
-			&(NRF_TWI1->EVENTS_BB),
-			&(NRF_TWI1->TASKS_STOP));
+        err_code = sd_ppi_channel_assign(6,
+            &(NRF_TWI1->EVENTS_BB),
+            &(NRF_TWI1->TASKS_STOP));
     }
     else
     {
         //NRF_PPI->CH[0].TEP = (uint32_t)&NRF_TWI1->TASKS_SUSPEND;
-		sd_ppi_channel_assign(6,
-			&(NRF_TWI1->EVENTS_BB),
-			&(NRF_TWI1->TASKS_SUSPEND));
+        err_code = sd_ppi_channel_assign(6,
+            &(NRF_TWI1->EVENTS_BB),
+            &(NRF_TWI1->TASKS_SUSPEND));
+    }
+
+    if (err_code != NRF_SUCCESS)
+    {
+        (void)sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
+        return false;
     }
     
     //NRF_PPI->CHENSET          = PPI_CHENSET_CH0_Msk;
-	sd_ppi_channel_enable_set(PPI_CHEN_CH6_Msk);
+    err_code = sd_ppi_channel_enable_set(PPI_CHEN_CH6_Msk);
+    if (err_code != NRF_SUCCESS)
+    {
+        (void)sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
+        return false;
+    }
     NRF_TWI1->EVENTS_RXDREADY = 0;
     NRF_TWI1->TASKS_STARTRX   = 1;
     
@@ -128,17 +152,7 @@ static bool twi_master_read(uint8_t *data, uint8_t data_length, bool issue_stop_
 
         if (timeout == 0 || NRF_TWI1->EVENTS_ERROR != 0)
         {
-          // Recover the peripheral as indicated by PAN 56: "TWI: TWI module lock-up." found at 
-          // Product Anomaly Notification document found at 
-          // https://www.nordicsemi.com/eng/Products/Bluetooth-R-low-energy/nRF51822/#Downloads
-          NRF_TWI1->EVENTS_ERROR = 0;
-          NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos; 
-          NRF_TWI1->POWER        = 0; 
-          nrf_delay_us(5); 
-          NRF_TWI1->POWER        = 1; 
-          NRF_TWI1->ENABLE       = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
-
-          (void)twi_master_init();          
+          twi_master_recover();
           
           return false;
         }
@@ -149,9 +163,14 @@ static bool twi_master_read(uint8_t *data, uint8_t data_length, bool issue_stop_
         if (--data_length == 1)
         {
             //NRF_PPI->CH[0].TEP = (uint32_t)&NRF_TWI1->TASKS_STOP;
-			sd_ppi_channel_assign(6,
-				&(NRF_TWI1->EVENTS_BB),
-				&(NRF_TWI1->TASKS_STOP));
+            err_code = sd_ppi_channel_assign(6,
+                &(NRF_TWI1->EVENTS_BB),
+                &(NRF_TWI1->TASKS_STOP));
+            if (err_code != NRF_SUCCESS)
+            {
+                twi_master_recover();
+                return false;
+            }
         }
 
         if (data_length == 0)
@@ -177,7 +196,16 @@ static bool twi_master_read(uint8_t *data, uint8_t data_length, bool issue_stop_
     NRF_TWI1->EVENTS_STOPPED = 0;
 
     //NRF_PPI->CHENCLR = PPI_CHENCLR_CH0_Msk;
-	sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
+    err_code = sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
+    if (timeout == 0)
+    {
+        twi_master_recover();
+        return false;
+    }
+    if (err_code != NRF_SUCCESS)
+    {
+        return false;
+    }
 
     return true;
 }
@@ -294,10 +322,18 @@ bool twi_master_init(void)
 	err_code = sd_ppi_channel_assign(6,
 		&(NRF_TWI1->EVENTS_BB),
 		&(NRF_TWI1->TASKS_SUSPEND));
-	ASSERT(err_code == NRF_SUCCESS);
+	if (err_code != NRF_SUCCESS)
+	{
+		NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+		return false;
+	}
 
 	err_code = sd_ppi_channel_enable_clr(PPI_CHEN_CH6_Msk);
-	ASSERT(err_code == NRF_SUCCESS);
+	if (err_code != NRF_SUCCESS)
+	{
+		NRF_TWI1->ENABLE = TWI_ENABLE_ENABLE_Disabled << TWI_ENABLE_ENABLE_Pos;
+		return false;
+	}
 
     NRF_TWI1->ENABLE          = TWI_ENABLE_ENABLE_Enabled << TWI_ENABLE_ENABLE_Pos;
 
