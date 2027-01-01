@@ -146,10 +146,21 @@ What Phase D actually changes (and why):
 | **Phase A** | `useCloudStream`, `cloudStreamManager`, `cloudConfigStorage`, `live_erg.py`, `app.py` | ✅ Done & audited (0 blockers) | `pwa`: 555/555 + build; `backend`: 89/89; `59c84222` RMSE `73.13 → 15.41 W` |
 | **Phase B** | `App.tsx` + `rawStreamPolicy.ts` `0xF9` lifecycle, `standingValidator.ts` suppression/release | ✅ Done & audited (0 blockers) | `pwa`: 555/555 + build (calibration `ERR_BUSY_CAL` gate verified) |
 | **Phase C** | Offline replay + `0.7–3.8 Hz` RBJ Butterworth band-pass in `standingValidator.ts` | ✅ Done & audited (0 blockers) | TS replay: `59c84222` `100.0% → 2.3%`, `20dfb010` `100.0% → 28.6%` |
-| **Phase D** | `boot_diag` `0xFA`, quiet sub-tick `1`/`3` raw drain, `sd_twi_hw_master.c` hardening, `erg_standing_gate` `12 B` streak/blanking | ✅ Code/builds audited (0 blockers, 6 WARNs); **hardware soak pending** | CuTest `244/244`; `.bin` `57,468 B` (`64,388 B` margin); `576 B` free RAM; `0` `__aeabi_d*`; clean debug build & release restored |
+| **Phase D** | `boot_diag` `0xFA`, quiet sub-tick `1`/`3` raw drain, `sd_twi_hw_master.c` hardening, `erg_standing_gate` `12 B` streak/blanking (`v2.10.2`) | ✅ Released & `#62350` smoke-tested; **`#14927` soak pending** | CuTest `244/244`; `.bin` `57,464 B` (`64,392 B` margin); `576 B` free RAM; `0` `__aeabi_d*`; `irt-emotion.cloud.run` live (`cddaf3b2`); `#62350` passed `37/37` ANT+/BLE/DFU/`0xFA` + level `SYSTEMOFF` (`372.6 s` → `120 s` silent) |
 
-### Phase D Hardware Follow-Up Gates (Before Tagging / Flashing Release)
+### `#62350` `v2.10.2` Hardware Smoke & A/B Tilt-Sleep Results
 
-- **Cold-boot TWI/accel check (Audit D3-W1):** Confirm `twi_master_init()` -> `sd_ppi_channel_assign(6, ...)` before `s310_init()` succeeds cleanly on cold boot and accelerometer wake/sleep works.
-- **15-min concurrent S310 bench soak (Audit D3-W2):** Run BLE Admin (`0xF9` ON + `0xF6`/`0xF7` + `0x2AD2` + `0x2A63`) + simulated Zwift ANT+ FE-C ERG control while watching `0xF4` `bootCount`/`hasErrorReset` (and `0xFA` `last_file_hash` if any fault occurs).
-- **Remaining Phase D audit WARNs tracked:** `0xF9` 1-time startup `F_OVR` if enabled just before tick 1 (`D2-W1`), popped `0xF9` batch drop on `BLE_ERROR_NO_TX_BUFFERS` (`D2-W2`), superloop full `0xF8` packets on ticks 0/2 at high speed (`D2-W3`), `twi_master_recover()` enable ordering (`D3-W2`), and `erg_standing_gate` single-tick `0.51..1.5 m/s` spike / 65 rpm threshold tuning (`D4-W1`, deferred to Phase 19D observe-first validation).
+- **DFU & Cold Boot (`D3-W1` verified):** Flashed `IRT_V2_REV_A1_C_2_10_2.zip` (`57,464 B`, CRC16 `0x9096`) cleanly; cold boot (`reason=0x10` `OFF`, `boot=1`, `err=0x0000`), buttonless Admin DFU (`0xF0:0x64` `ACK_OK` at `dt=537 ms`), and clean re-flash passed.
+- **Full ANT+ & BLE Coexistence + `0xFA`:** `37/37` passed (`0xF9` zero overruns / zero leaked packets on stop and BLE disconnect); Page `0xFA` verified live (`00 06 FA 02 00 00 00 00 00 00`).
+- **A/B Tilt vs. Level WDT `SYSTEMOFF` Soak:**
+  - Tilted (`0xF9` resting X `-0.1968 g`, only `0.055 g` margin to DC-coupled `0.252 g` `FF_MT`): run 1 stayed awake `> 440 s` (`boot=1`); run 2 entered `SYSTEMOFF` at `373.2 s` then woke at `+115.3 s` (`reason=0x10` `OFF`).
+  - Level (`0xF9` resting X `-0.0149 g`, `0.237 g` margin): entered `SYSTEMOFF` cleanly at `372.6 s` and stayed completely silent (ANT+ & BLE) across the full `120 s` soak.
+
+### Roadmap Follow-Up Steps
+
+1. **Flash `v2.10.2` onto `#14927` & run 15-min ride/soak:** Update `E-Motion 14927` via `https://irt-emotion.cloud.run/` and run a 15-min Zwift ANT+ FE-C + BLE `0xF9` session — verifying zero `0xBEEF` resets on `0xF4` (and reading `0xFA` `last_file_hash` if any fault occurs), silent `0xF9` auto-restart on motion, and the `0.7–3.8 Hz` band-pass standing pill.
+2. **`v2.10.3` — Tilt-immune HPF `TRANSIENT` wake-on-motion:** Switch normal `accelerometer_config()` and `m_wake_restore_seq` (`firmware/emotion/libraries/accelerometer.c:250-415`) from DC-coupled `FF_MT` (`0.252 g`, sensitive to static X-axis tilt) to the HPF-filtered `TRANSIENT` wake config already used in bare-metal WDT restore (`HPF_BYP = 0`, `0.252 g` relative to gravity), so rollers stored tilted sleep and stay asleep reliably.
+
+### Remaining Phase D Audit WARNs Tracked
+
+- `0xF9` 1-time startup `F_OVR` if enabled just before tick 1 (`D2-W1`), popped `0xF9` batch drop on `BLE_ERROR_NO_TX_BUFFERS` (`D2-W2`), superloop full `0xF8` packets on ticks 0/2 at high speed (`D2-W3`), `twi_master_recover()` enable ordering (`D3-W2`), and `erg_standing_gate` single-tick `0.51..1.5 m/s` spike / 65 rpm threshold tuning (`D4-W1`, deferred to Phase 19D observe-first validation).
